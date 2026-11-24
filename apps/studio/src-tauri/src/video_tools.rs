@@ -1,0 +1,1390 @@
+//! 本地视频合成（标题卡式 slideshow）：图片序列 + 缓慢推拉 + 淡入淡出 + 配乐 → mp4。
+//!
+//! 为什么是「本地合成」而不是「AI 文生视频」：
+//! - 当前没有接任何视频模型（模型中心只有类型登记），接了就按条计费；
+//! - 本机已装 ffmpeg，本地合成 0 元、不联网，能立刻把已有图片变成可发布的片子。
+//!
+//! 入参全部是用户本地文件；输出落 `<dataDir>/videos/`，不覆盖任何素材。
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use serde::{Deserialize, Serialize};
+use yz_kernel::UserData;
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VideoClip {
+    /// 图片绝对路径
+    pub path: String,
+    /// 每张停留秒数（1–15）
+    pub duration: f64,
+    /// none / in / out / left / right
+    pub motion: String,
+    /// 烧进画面的字幕（可空）
+    #[serde(default)]
+    pub caption: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VideoPlan {
+    pub clips: Vec<VideoClip>,
+    pub width: u32,
+    pub height: u32,
+    pub fps: u32,
+    /// none = 硬切；fade = 每段淡入淡出；slide / up / zoom = xfade 转场（左滑 / 上滑 / 推近）
+    pub transition: String,
+    /// 转场重叠时长（秒，0.1–3.0）；缺省 0.6。
+    ///
+    /// 只对 slide / up / zoom（xfade 重叠）有意义：它是**同一份**时长数学的唯一定义处，
+    /// filter 的 xfade duration/offset、成片总时长、SRT 时间轴三处都必须读它。
+    /// 硬切没有转场；淡入淡出是每段自身淡入淡出 0.35s（不重叠，总时长不缩），不受它影响。
+    #[serde(default)]
+    pub transition_duration: Option<f64>,
+    /// 配乐（可空）；缺省 = 无配乐。助手合成不带配乐，缺省必须能反序列化。
+    #[serde(default)]
+    pub music: Option<String>,
+    /// 配乐音量（0–1.5，1 = 原声）；缺省按 1 处理
+    #[serde(default)]
+    pub music_volume: Option<f64>,
+    /// cover = 铺满裁切；contain = 完整显示留黑边（默认 cover）
+    #[serde(default)]
+    pub fit: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VideoResult {
+    pub path: String,
+    pub width: u32,
+    pub height: u32,
+    pub duration: f64,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VideoEntry {
+    pub path: String,
+    pub name: String,
+    pub size: u64,
+    /// 修改时间（Unix 毫秒）；拿不到时为 0
+    pub modified_ms: u64,
+}
+
+/// 列出 `<dataDir>/videos/` 下的 mp4（新的在前，最多 30 条）。
+pub fn list_videos_in(dir: &Path) -> Vec<VideoEntry> {
+    let mut entries = Vec::new();
+    let Ok(read) = std::fs::read_dir(dir) else {
+        return entries;
+    };
+    for item in read.flatten() {
+        let path = item.path();
+        let is_mp4 = path
+            .extension()
+            .and_then(|value| value.to_str())
+            .is_some_and(|value| value.eq_ignore_ascii_case("mp4"));
+        if !is_mp4 {
+            continue;
+        }
+        let Ok(meta) = item.metadata() else {
+            continue;
+        };
+        let modified_ms = meta
+            .modified()
+            .ok()
+            .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|duration| duration.as_millis() as u64)
+            .unwrap_or(0);
+        entries.push(VideoEntry {
+            path: path.to_string_lossy().to_string(),
+            name: item.file_name().to_string_lossy().to_string(),
+            size: meta.len(),
+            modified_ms,
+        });
+    }
+    entries.sort_by(|a, b| b.modified_ms.cmp(&a.modified_ms));
+    entries.truncate(30);
+    entries
+}
+
+pub fn list_videos(data: &UserData) -> Vec<VideoEntry> {
+    list_videos_in(&data.root().join("videos"))
+}
+
+const MAX_CLIPS: usize = 50;
+/// 成片总时长上限（秒）：50 段 × 15 秒 = 750 秒，渲染时间和临时文件都吃不消（P2-12）。
+const MAX_TOTAL_SECONDS: f64 = 180.0;
+/// 单次渲染超时：ffmpeg 卡住时不能无限等，超时就杀掉并清半成品（P2-12）。
+const RENDER_TIMEOUT: Duration = Duration::from_secs(600);
+const MAX_EDGE: u32 = 1920;
+const FADE_SECONDS: f64 = 0.35;
+/// xfade 类转场的默认重叠时长（xfade duration）；用户在界面上可改，见 `transition_seconds`
+const XFADE_SECONDS: f64 = 0.6;
+/// 转场重叠时长允许范围（秒）
+const TRANSITION_MIN: f64 = 0.1;
+const TRANSITION_MAX: f64 = 3.0;
+/// 配乐收尾淡出（秒）：不让音乐在成片末尾被硬切
+const MUSIC_FADE_SECONDS: f64 = 1.2;
+
+/// 转场名 → ffmpeg `xfade` 的 transition 名；硬切与淡入淡出不走 xfade。
+fn xfade_name(transition: &str) -> Option<&'static str> {
+    match transition {
+        "slide" => Some("slideleft"),
+        "up" => Some("slideup"),
+        "zoom" => Some("zoomin"),
+        _ => None,
+    }
+}
+
+/// 至少两段才谈得上转场。
+fn uses_xfade(plan: &VideoPlan) -> bool {
+    xfade_name(&plan.transition).is_some() && plan.clips.len() > 1
+}
+
+/// 转场重叠时长（秒）：用户设了就照用，没设就是 0.6。
+///
+/// 这是转场时长的**唯一**来源 —— filter 的 xfade duration/offset、`output_duration`
+/// 的总时长、`build_srt` 的时间轴都必须从这里取值，三处不许各写一份。
+pub fn transition_seconds(plan: &VideoPlan) -> f64 {
+    plan.transition_duration.unwrap_or(XFADE_SECONDS)
+}
+
+/// 成片时长：xfade 会重叠，比各段时长之和短 `转场时长 × (段数 - 1)`。
+pub fn output_duration(plan: &VideoPlan) -> f64 {
+    let total: f64 = plan.clips.iter().map(|clip| clip.duration).sum();
+    if uses_xfade(plan) {
+        (total - transition_seconds(plan) * (plan.clips.len() - 1) as f64).max(0.1)
+    } else {
+        total
+    }
+}
+
+/// 配乐滤镜：音量 + 收尾淡出。
+pub fn audio_filter(volume: f64, fade_start: f64) -> String {
+    format!("volume={volume:.2},afade=t=out:st={fade_start:.3}:d={MUSIC_FADE_SECONDS}")
+}
+
+/// 只允许操作 `<dataDir>/videos/` 下的 mp4：规范化后比较，杜绝 `..\` 绕过。
+pub fn within_videos(data: &UserData, path: &str) -> Result<PathBuf, String> {
+    let root = data
+        .root()
+        .join("videos")
+        .canonicalize()
+        .map_err(|error| format!("视频目录不可用：{error}"))?;
+    let target = Path::new(path)
+        .canonicalize()
+        .map_err(|error| format!("找不到这个文件：{error}"))?;
+    if !target.starts_with(&root) {
+        return Err("只能操作视频目录里的成片".to_owned());
+    }
+    let is_mp4 = target
+        .extension()
+        .and_then(|value| value.to_str())
+        .is_some_and(|value| value.eq_ignore_ascii_case("mp4"));
+    if !is_mp4 {
+        return Err("只能操作 mp4 成片".to_owned());
+    }
+    Ok(target)
+}
+
+fn validate(plan: &VideoPlan) -> Result<(), String> {
+    if plan.clips.is_empty() {
+        return Err("至少放一张图片".to_owned());
+    }
+    if plan.clips.len() > MAX_CLIPS {
+        return Err(format!("一次最多 {MAX_CLIPS} 张图片"));
+    }
+    // 总量校验：单张 ≤15 秒是段级限制，50 段叠起来能到 12 分钟，
+    // 渲染耗时与临时文件都会失控。这里给成片一个总时长上限。
+    let total: f64 = plan.clips.iter().map(|clip| clip.duration.max(0.0)).sum();
+    if total > MAX_TOTAL_SECONDS {
+        return Err(format!(
+            "成片总时长 {} 秒超过上限 {} 秒：减少图片数量或缩短每张停留时间",
+            total.round(),
+            MAX_TOTAL_SECONDS
+        ));
+    }
+    if plan.width < 160 || plan.height < 160 || plan.width > MAX_EDGE || plan.height > MAX_EDGE {
+        return Err(format!("输出尺寸要在 160–{MAX_EDGE}px 之间"));
+    }
+    if plan.width % 2 != 0 || plan.height % 2 != 0 {
+        return Err("输出宽高必须是偶数（H.264 要求）".to_owned());
+    }
+    if !matches!(plan.fps, 24 | 25 | 30) {
+        return Err("帧率只支持 24 / 25 / 30".to_owned());
+    }
+    if plan.transition != "fade" && plan.transition != "none" && xfade_name(&plan.transition).is_none()
+    {
+        return Err("转场只支持 none / fade / slide / up / zoom".to_owned());
+    }
+    if let Some(volume) = plan.music_volume {
+        if !(0.0..=1.5).contains(&volume) {
+            return Err("配乐音量要在 0–1.5 之间（1 = 原声）".to_owned());
+        }
+    }
+    if let Some(fit) = &plan.fit {
+        if fit != "cover" && fit != "contain" {
+            return Err("画面适配只支持 cover / contain".to_owned());
+        }
+    }
+    for (index, clip) in plan.clips.iter().enumerate() {
+        if !(1.0..=15.0).contains(&clip.duration) {
+            return Err(format!("第 {} 张的时长要在 1–15 秒之间", index + 1));
+        }
+        if !matches!(clip.motion.as_str(), "none" | "in" | "out" | "left" | "right") {
+            return Err(format!("第 {} 张的运镜参数不认识：{}", index + 1, clip.motion));
+        }
+        if clip.caption.as_deref().unwrap_or("").chars().count() > 120 {
+            return Err(format!("第 {} 张的字幕超过 120 字", index + 1));
+        }
+        if !Path::new(&clip.path).is_file() {
+            return Err(format!("找不到第 {} 段素材：{}", index + 1, clip.path));
+        }
+    }
+    if let Some(duration) = plan.transition_duration {
+        if !(TRANSITION_MIN..=TRANSITION_MAX).contains(&duration) {
+            return Err(format!(
+                "转场时长要在 {TRANSITION_MIN}–{TRANSITION_MAX} 秒之间（现在是 {duration:.2}s）"
+            ));
+        }
+    }
+    if uses_xfade(plan) {
+        // xfade 的重叠不能吃掉整段：转场时长必须比最短的那一段短，否则时间轴会倒退
+        let shortest = plan
+            .clips
+            .iter()
+            .map(|clip| clip.duration)
+            .fold(f64::INFINITY, f64::min);
+        if transition_seconds(plan) > shortest - 0.05 {
+            return Err(format!(
+                "转场时长要比最短的镜头短（最短 {shortest:.2}s，转场 {:.2}s），否则转场会吃掉整段",
+                transition_seconds(plan)
+            ));
+        }
+    }
+    if let Some(music) = &plan.music {
+        if !music.is_empty() && !Path::new(music).is_file() {
+            return Err(format!("找不到配乐文件：{music}"));
+        }
+    }
+    Ok(())
+}
+
+fn srt_timestamp(seconds: f64) -> String {
+    let ms = (seconds.max(0.0) * 1000.0).round() as u64;
+    format!(
+        "{:02}:{:02}:{:02},{:03}",
+        ms / 3_600_000,
+        (ms / 60_000) % 60,
+        (ms / 1000) % 60,
+        ms % 1000
+    )
+}
+
+/// 根据镜头时长生成 SRT（只包含写了字幕的镜头）。时间轴与 concat/xfade 后的视频一致。
+pub fn build_srt(plan: &VideoPlan) -> Option<String> {
+    let mut cues: Vec<String> = Vec::new();
+    let overlap = uses_xfade(plan);
+    // 和 filter / output_duration 读同一份转场时长，不许在这里另写一个常数
+    let overlap_seconds = transition_seconds(plan);
+    let mut start = 0.0;
+    for (index, clip) in plan.clips.iter().enumerate() {
+        let caption = clip.caption.as_deref().unwrap_or("").trim();
+        if !caption.is_empty() {
+            // xfade 转场时，后一段开头和前一秒尾巴都在转场里，字幕避开重叠区
+            let from = start + if overlap && index > 0 { overlap_seconds } else { 0.10 };
+            let to = if overlap && index + 1 < plan.clips.len() {
+                start + clip.duration - overlap_seconds
+            } else {
+                start + clip.duration - 0.10
+            };
+            if to > from + 0.2 {
+                cues.push(format!(
+                    "{}\n{} --> {}\n{}\n",
+                    cues.len() + 1,
+                    srt_timestamp(from),
+                    srt_timestamp(to),
+                    caption
+                ));
+            }
+        }
+        start += clip.duration;
+        if overlap {
+            start -= overlap_seconds;
+        }
+    }
+    if cues.is_empty() {
+        None
+    } else {
+        Some(cues.join("\n"))
+    }
+}
+
+/// 素材是视频还是图片：按扩展名判断，视频段渲染时不做 zoompan 静帧运镜。
+pub(crate) fn is_video_path(path: &str) -> bool {
+    let lower = path.to_lowercase();
+    [".mp4", ".mov", ".webm", ".mkv", ".avi", ".m4v"]
+        .iter()
+        .any(|ext| lower.ends_with(ext))
+}
+
+/// 纯函数：拼 ffmpeg filter_complex，便于单测（不跑进程）。
+/// 返回 (filtergraph, 最终视频标签)。
+pub fn build_filter(
+    plan: &VideoPlan,
+    subtitle: Option<&Path>,
+) -> Result<(String, String), String> {
+    validate(plan)?;
+    let width = plan.width;
+    let height = plan.height;
+    let fps = plan.fps;
+    let mut parts: Vec<String> = Vec::new();
+    for (index, clip) in plan.clips.iter().enumerate() {
+        let frames = ((clip.duration * fps as f64).round() as u32).max(1);
+        let (z, x, y) = match clip.motion.as_str() {
+            "in" => (
+                format!("1+0.12*on/{frames}"),
+                "iw/2-(iw/zoom/2)".to_owned(),
+                "ih/2-(ih/zoom/2)".to_owned(),
+            ),
+            "out" => (
+                format!("1.12-0.12*on/{frames}"),
+                "iw/2-(iw/zoom/2)".to_owned(),
+                "ih/2-(ih/zoom/2)".to_owned(),
+            ),
+            "left" => (
+                "1.08".to_owned(),
+                format!("(iw-iw/zoom)*on/{frames}"),
+                "ih/2-(ih/zoom/2)".to_owned(),
+            ),
+            "right" => (
+                "1.08".to_owned(),
+                format!("(iw-iw/zoom)*(1-on/{frames})"),
+                "ih/2-(ih/zoom/2)".to_owned(),
+            ),
+            _ => (
+                "1".to_owned(),
+                "iw/2-(iw/zoom/2)".to_owned(),
+                "ih/2-(ih/zoom/2)".to_owned(),
+            ),
+        };
+        let ratio = if plan.fit.as_deref() == Some("contain") { "decrease" } else { "increase" };
+        let fit_chain = if plan.fit.as_deref() == Some("contain") {
+            format!("pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:color=0x15191d")
+        } else {
+            format!("crop={width}:{height}")
+        };
+        let mut chain = if is_video_path(&clip.path) {
+            // 视频段：裁剪时长、从 0 重新计时，按目标画幅缩放；不做静帧 zoompan。
+            format!(
+                "[{index}:v]trim=duration={dur:.3},setpts=PTS-STARTPTS,scale={width}:{height}:force_original_aspect_ratio={ratio},{fit_chain},setsar=1,fps={fps}",
+                dur = clip.duration
+            )
+        } else {
+            format!(
+                "[{index}:v]scale={width}:{height}:force_original_aspect_ratio={ratio},{fit_chain},\
+                 setsar=1,zoompan=z={z}:x={x}:y={y}:d={frames}:s={width}x{height}:fps={fps}"
+            )
+        };
+        if plan.transition == "fade" {
+            let fade_out_at = (clip.duration - FADE_SECONDS).max(0.0);
+            chain.push_str(&format!(
+                ",fade=t=in:st=0:d={FADE_SECONDS},fade=t=out:st={fade_out_at:.3}:d={FADE_SECONDS}"
+            ));
+        }
+        chain.push_str(",format=yuv420p");
+        chain.push_str(&format!("[v{index}]"));
+        parts.push(chain);
+    }
+    let mut graph;
+    let mut video_label: String;
+    if let Some(transition) = xfade_name(&plan.transition).filter(|_| plan.clips.len() > 1) {
+        graph = parts.join(";");
+        // 和 SRT / output_duration 同一份重叠时长
+        let overlap_seconds = transition_seconds(plan);
+        let mut previous = "[v0]".to_string();
+        let mut accumulated = plan.clips[0].duration;
+        for index in 1..plan.clips.len() {
+            let offset = (accumulated - overlap_seconds).max(0.0);
+            let label = format!("[x{index}]");
+            graph.push_str(&format!(
+                ";{previous}[v{index}]xfade=transition={transition}:duration={overlap_seconds:.3}:offset={offset:.3}{label}"
+            ));
+            accumulated += plan.clips[index].duration - overlap_seconds;
+            previous = label;
+        }
+        video_label = previous;
+    } else if xfade_name(&plan.transition).is_some() {
+        // 只有一段：没有可拼的对象，直接用它自己
+        graph = parts.join(";");
+        video_label = "[v0]".to_owned();
+    } else {
+        let inputs: String = (0..plan.clips.len()).map(|index| format!("[v{index}]")).collect();
+        parts.push(format!(
+            "{inputs}concat=n={}:v=1:a=0[vout]",
+            plan.clips.len()
+        ));
+        graph = parts.join(";");
+        video_label = "[vout]".to_owned();
+    }
+    if let Some(path) = subtitle {
+        // Windows 路径进 filtergraph：反斜杠换正斜杠，冒号转义；值用单引号包住
+        let escaped = path.to_string_lossy().replace('\\', "/").replace(':', "\\:");
+        let font_size = ((plan.height as f64) / 22.0).round().clamp(14.0, 60.0) as u32;
+        graph.push_str(&format!(
+            ";{video_label}subtitles='{escaped}':force_style='FontName=Microsoft YaHei,FontSize={font_size},PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,Outline=1,Shadow=0,MarginV=18'[outv]"
+        ));
+        video_label = "[outv]".to_owned();
+    }
+    Ok((graph, video_label))
+}
+
+pub(crate) fn ffmpeg_path() -> Result<PathBuf, String> {
+    if let Ok(custom) = std::env::var("YC_FFMPEG") {
+        let path = PathBuf::from(&custom);
+        if path.is_file() {
+            return Ok(path);
+        }
+    }
+    if let Ok(paths) = std::env::var("PATH") {
+        for dir in paths.split(';') {
+            let candidate = Path::new(dir).join("ffmpeg.exe");
+            if candidate.is_file() {
+                return Ok(candidate);
+            }
+        }
+    }
+    // 常见 WinGet 安装位置（用户机器上就是这里）
+    if let Ok(local) = std::env::var("LOCALAPPDATA") {
+        let packages = Path::new(&local).join("Microsoft").join("WinGet").join("Packages");
+        if let Ok(entries) = std::fs::read_dir(&packages) {
+            for entry in entries.flatten() {
+                let dir = entry.path();
+                if !dir.file_name().and_then(|name| name.to_str()).unwrap_or("").contains("FFmpeg") {
+                    continue;
+                }
+                let candidates = [
+                    dir.join("bin").join("ffmpeg.exe"),
+                    dir.join("ffmpeg-8.0.1-full_build").join("bin").join("ffmpeg.exe"),
+                ];
+                for candidate in candidates {
+                    if candidate.is_file() {
+                        return Ok(candidate);
+                    }
+                }
+            }
+        }
+    }
+    Err("找不到 ffmpeg.exe：装一个（winget install Gyan.FFmpeg），或把 YC_FFMPEG 指向它".to_owned())
+}
+
+/// 本地合成：输入图片 → mp4。调用 ffmpeg，不联网、不调用任何付费服务。
+/// 渲染句柄：取消标志、编码进度文件和导出类型对应的进度来源。
+#[derive(Clone)]
+struct RenderHandle {
+    cancel: Arc<AtomicBool>,
+    progress: PathBuf,
+    total_ms: u64,
+    drawing: Option<Arc<DrawingFrames>>,
+}
+
+/// 正在跑的渲染：id → 句柄。进程内单例，命令层据此取消 / 读进度。
+fn renders() -> &'static std::sync::Mutex<std::collections::HashMap<String, RenderHandle>> {
+    static CELL: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<String, RenderHandle>>,
+    > = std::sync::OnceLock::new();
+    CELL.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+fn register_render(id: &str, handle: RenderHandle) -> Result<(), String> {
+    let mut map = renders().lock().map_err(|_| "无法登记渲染任务".to_owned())?;
+    match map.entry(id.to_owned()) {
+        std::collections::hash_map::Entry::Occupied(_) => Err("渲染任务已在运行".to_owned()),
+        std::collections::hash_map::Entry::Vacant(entry) => {
+            entry.insert(handle);
+            Ok(())
+        }
+    }
+}
+
+/// 取消一次渲染：只置标志，真正的 kill 与清理在渲染循环里做（避免锁里杀进程）。
+pub(crate) fn cancel_render(id: &str) -> bool {
+    let Ok(map) = renders().lock() else {
+        return false;
+    };
+    match map.get(id) {
+        Some(handle) => {
+            handle.cancel.store(true, std::sync::atomic::Ordering::SeqCst);
+            true
+        }
+        None => false,
+    }
+}
+
+/// 读一次进度：返回（已渲染毫秒，总毫秒）。读不到就返回 None（UI 显示"进行中"而不是瞎编百分比）。
+pub(crate) fn render_progress(id: &str) -> Option<(u64, u64)> {
+    let handle = renders().lock().ok()?.get(id)?.clone();
+    if handle.drawing.is_some() {
+        return None;
+    }
+    let total = handle.total_ms;
+    let text = std::fs::read_to_string(&handle.progress).ok()?;
+    let mut out_ms = 0u64;
+    for line in text.lines() {
+        if let Some(value) = line.strip_prefix("out_time_ms=") {
+            if let Ok(parsed) = value.trim().parse::<u64>() {
+                // ffmpeg 的 out_time_ms 实际是微秒（历史包袱），换算成毫秒。
+                out_ms = parsed / 1000;
+            }
+        }
+    }
+    Some((out_ms, total))
+}
+
+struct DrawingFrames {
+    written: AtomicU32,
+    total: u32,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct DrawingRenderProgress {
+    stage: &'static str,
+    rendered_frames: u32,
+    total_frames: u32,
+    encoded_frames: Option<u32>,
+    cancel_requested: bool,
+}
+
+pub(crate) fn drawing_render_progress(id: &str) -> Option<DrawingRenderProgress> {
+    let handle = renders().lock().ok()?.get(id)?.clone();
+    let frames = handle.drawing?;
+    let written = frames.written.load(Ordering::Acquire);
+    let encoding = written == frames.total;
+    let encoded_frames = if encoding {
+        std::fs::read_to_string(&handle.progress).ok().and_then(|text| {
+            text.lines().rev().find_map(|line| {
+                line.strip_prefix("frame=")?
+                    .trim()
+                    .parse::<u32>()
+                    .ok()
+                    .map(|count| count.min(frames.total))
+            })
+        })
+    } else {
+        None
+    };
+    Some(DrawingRenderProgress {
+        stage: if encoding { "encoding" } else { "drawing" },
+        rendered_frames: written,
+        total_frames: frames.total,
+        encoded_frames,
+        cancel_requested: handle.cancel.load(Ordering::Acquire),
+    })
+}
+
+pub(crate) struct DrawingRenderTicket {
+    id: Option<String>,
+    cancel: Arc<AtomicBool>,
+    frames: Arc<DrawingFrames>,
+}
+
+impl DrawingRenderTicket {
+    pub(crate) fn start(id: Option<&str>, progress: &Path, total: u32) -> Result<Self, String> {
+        let cancel = Arc::new(AtomicBool::new(false));
+        let frames = Arc::new(DrawingFrames {
+            written: AtomicU32::new(0),
+            total,
+        });
+        if let Some(id) = id {
+            register_render(
+                id,
+                RenderHandle {
+                    cancel: cancel.clone(),
+                    progress: progress.to_owned(),
+                    total_ms: 0,
+                    drawing: Some(frames.clone()),
+                },
+            )?;
+        }
+        Ok(Self {
+            id: id.map(str::to_owned),
+            cancel,
+            frames,
+        })
+    }
+
+    pub(crate) fn is_cancelled(&self) -> bool {
+        self.cancel.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn frame_written(&self, count: u32) {
+        self.frames.written.store(count, Ordering::Release);
+    }
+
+    /// 先撤销句柄的取消入口，再读取最后一次取消状态，确定是否发布成片。
+    pub(crate) fn finish(mut self) -> bool {
+        self.unregister();
+        !self.is_cancelled()
+    }
+
+    fn unregister(&mut self) {
+        if let Some(id) = self.id.take() {
+            if let Ok(mut map) = renders().lock() {
+                map.remove(&id);
+            }
+        }
+    }
+}
+
+impl Drop for DrawingRenderTicket {
+    fn drop(&mut self) {
+        self.unregister();
+    }
+}
+
+/// 带 id 的渲染入口：注册句柄 → 渲染 → 注销。前端用 id 取消或读进度。
+pub fn render_tracked(
+    data: &UserData,
+    plan: &VideoPlan,
+    render_id: Option<&str>,
+) -> Result<VideoResult, String> {
+    let Some(id) = render_id.filter(|value| !value.trim().is_empty()) else {
+        return render(data, plan);
+    };
+    validate(plan)?;
+    let total_ms = {
+        let raw: f64 = plan.clips.iter().map(|clip| clip.duration.max(0.0)).sum();
+        (raw * 1000.0).round() as u64
+    };
+    let progress = data.root().join("videos").join(format!("progress-{id}.txt"));
+    let handle = RenderHandle {
+        cancel: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        progress: progress.clone(),
+        total_ms,
+        drawing: None,
+    };
+    let cancel = handle.cancel.clone();
+    register_render(id, handle)?;
+    let result = render_with(data, plan, Some((id, progress.as_path(), cancel)));
+    if let Ok(mut map) = renders().lock() {
+        map.remove(id);
+    }
+    let _ = std::fs::remove_file(&progress);
+    result
+}
+pub fn render(data: &UserData, plan: &VideoPlan) -> Result<VideoResult, String> {
+    render_with(data, plan, None)
+}
+
+/// 真正的实现。`track` 非空时附带：进度文件 + 取消标志。
+fn render_with(
+    data: &UserData,
+    plan: &VideoPlan,
+    track: Option<(&str, &Path, std::sync::Arc<std::sync::atomic::AtomicBool>)>,
+) -> Result<VideoResult, String> {
+    validate(plan)?;
+    let ffmpeg = ffmpeg_path()?;
+    let output_dir = data.root().join("videos");
+    std::fs::create_dir_all(&output_dir).map_err(|error| format!("创建视频目录失败：{error}"))?;
+    let id = uuid::Uuid::new_v4().simple().to_string();
+    let output = output_dir.join(format!("render-{id}.mp4"));
+    let subtitle = match build_srt(plan) {
+        Some(content) => {
+            let path = output_dir.join(format!("subs-{id}.srt"));
+            std::fs::write(&path, content).map_err(|error| format!("写字幕文件失败：{error}"))?;
+            Some(path)
+        }
+        None => None,
+    };
+    let (mut graph, video_label) = build_filter(plan, subtitle.as_deref())?;
+    // xfade 转场会重叠，成片比时长总和短；duration 要给真实值（界面/最近列表都看它）
+    let output_total = output_duration(plan);
+    let music = plan.music.as_deref().filter(|value| !value.is_empty());
+    if music.is_some() {
+        // 音量与收尾淡出写进同一个 filter_complex，输出 [aout]
+        let audio_index = plan.clips.len();
+        let volume = plan.music_volume.unwrap_or(1.0).clamp(0.0, 1.5);
+        let fade_start = (output_total - MUSIC_FADE_SECONDS).max(0.0);
+        graph.push_str(&format!(
+            ";[{audio_index}:a]{}[aout]",
+            audio_filter(volume, fade_start)
+        ));
+    }
+
+    let mut command = Command::new(&ffmpeg);
+    command.args(["-y", "-hide_banner", "-loglevel", "error"]);
+    // 有 track 就把进度写文件：UI 轮询 `render_progress` 得到真实进度，
+    // 而不是拿"转了多久"骗人。
+    if let Some((_, progress_path, _)) = &track {
+        // 先落到 String：`["-progress", &Cow<str>]` 数组元素类型不一致，编译不过。
+        let progress_arg = progress_path.to_string_lossy().to_string();
+        command.args(["-progress", progress_arg.as_str()]);
+    }
+    for clip in &plan.clips {
+        if is_video_path(&clip.path) {
+            command.args(["-t", &format!("{:.3}", clip.duration)]);
+        }
+        command.args(["-i", &clip.path]);
+    }
+    if let Some(music) = music {
+        command.args(["-stream_loop", "-1", "-i", music]);
+    }
+    command.args(["-filter_complex", &graph, "-map", &video_label]);
+    if music.is_some() {
+        command.args(["-map", "[aout]", "-c:a", "aac", "-b:a", "192k", "-shortest"]);
+    } else {
+        command.arg("-an");
+    }
+    command.args([
+        "-c:v",
+        "libx264",
+        "-pix_fmt",
+        "yuv420p",
+        "-preset",
+        "veryfast",
+        "-crf",
+        "20",
+        "-movflags",
+        "+faststart",
+        "-r",
+        &plan.fps.to_string(),
+        "-t",
+        &format!("{output_total:.3}"),
+    ]);
+    command.arg(&output);
+
+    // 不用 `.output()`：它在 ffmpeg 卡住时会一直阻塞，且 stderr 全进内存。
+    // 这里把 stderr 落到临时文件（避免管道写满死锁），并轮询等待 + 超时杀进程。
+    let err_path = output.with_extension("ffmpeg.log");
+    let err_file = std::fs::File::create(&err_path)
+        .map_err(|error| format!("建 ffmpeg 日志失败：{error}"))?;
+    let mut child = command
+        .stdout(Stdio::null())
+        .stderr(Stdio::from(err_file))
+        .spawn()
+        .map_err(|error| format!("启动 ffmpeg 失败：{error}"))?;
+
+    let deadline = Instant::now() + RENDER_TIMEOUT;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) => {
+                if let Some((_, _, cancel)) = &track {
+                    if cancel.load(std::sync::atomic::Ordering::SeqCst) {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        let _ = std::fs::remove_file(&err_path);
+                        let _ = std::fs::remove_file(&output);
+                        if let Some(path) = &subtitle {
+                            let _ = std::fs::remove_file(path);
+                        }
+                        return Err("已取消合成".to_owned());
+                    }
+                }
+                if Instant::now() > deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    let _ = std::fs::remove_file(&err_path);
+                    let _ = std::fs::remove_file(&output);
+                    if let Some(path) = &subtitle {
+                        let _ = std::fs::remove_file(path);
+                    }
+                    return Err(format!(
+                        "合成超过 {} 分钟仍未完成，已中止并清理半成品（图片太多或机器太慢）",
+                        RENDER_TIMEOUT.as_secs() / 60
+                    ));
+                }
+                std::thread::sleep(Duration::from_millis(200));
+            }
+            Err(error) => {
+                let _ = std::fs::remove_file(&err_path);
+                return Err(format!("等待 ffmpeg 失败：{error}"));
+            }
+        }
+    };
+    let stderr = std::fs::read_to_string(&err_path).unwrap_or_default();
+    let _ = std::fs::remove_file(&err_path);
+
+    if let Some(path) = &subtitle {
+        let _ = std::fs::remove_file(path);
+    }
+    if !status.success() {
+        // 失败时清掉 ffmpeg 可能已经写了一半的输出，避免被"最近合成"当成成片列出。
+        let _ = std::fs::remove_file(&output);
+        return Err(format!("ffmpeg 合成失败：{}", stderr.trim()));
+    }
+    if !output.is_file() {
+        return Err("ffmpeg 没有生成输出文件".to_owned());
+    }
+    Ok(VideoResult {
+        path: output.to_string_lossy().to_string(),
+        width: plan.width,
+        height: plan.height,
+        duration: output_total,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn accepts_assistant_plan_without_music_or_fit() {
+        // 助手执行器发的就是这个形状（无 music/fit，只有 5 个必填字段 + 转场时长）。
+        let json = r#"{
+            "clips":[{"path":"C:\\in.png","duration":2.5,"motion":"in"},
+                     {"path":"C:\\in2.png","duration":2.5,"motion":"in"}],
+            "width":1280,"height":720,"fps":30,
+            "transition":"fade","transitionDuration":0.6
+        }"#;
+        let parsed: VideoPlan = serde_json::from_str(json).expect("assistant plan must deserialize");
+        assert_eq!(parsed.width, 1280);
+        assert_eq!(parsed.height, 720);
+        assert_eq!(parsed.fps, 30);
+        assert_eq!(parsed.transition, "fade");
+        assert!(parsed.music.is_none());
+        assert!(parsed.fit.is_none());
+    }
+
+    fn plan() -> VideoPlan {
+        VideoPlan {
+            clips: vec![
+                VideoClip {
+                    path: "a.png".to_owned(),
+                    duration: 3.0,
+                    motion: "in".to_owned(),
+                    caption: None,
+                },
+                VideoClip {
+                    path: "b.png".to_owned(),
+                    duration: 2.0,
+                    motion: "left".to_owned(),
+                    caption: None,
+                },
+            ],
+            width: 1280,
+            height: 720,
+            fps: 30,
+            transition: "fade".to_owned(),
+            transition_duration: None,
+            music: None,
+            music_volume: None,
+            fit: None,
+        }
+    }
+
+    #[test]
+    fn video_clip_filter_uses_trim_instead_of_zoompan() {
+        let path = std::env::temp_dir().join(format!("yuncai-video-clip-{}.mp4", std::process::id()));
+        std::fs::write(&path, b"not-a-real-video").unwrap();
+        let plan = VideoPlan {
+            clips: vec![VideoClip {
+                path: path.to_string_lossy().to_string(),
+                duration: 2.0,
+                motion: "in".to_owned(),
+                caption: None,
+            }],
+            width: 640,
+            height: 360,
+            fps: 24,
+            transition: "none".to_owned(),
+            transition_duration: Some(0.6),
+            music: None,
+            music_volume: None,
+            fit: Some("cover".to_owned()),
+        };
+        let (graph, label) = build_filter(&plan, None).unwrap();
+        assert_eq!(label, "[vout]");
+        assert!(graph.contains("trim=duration=2.000"), "graph={graph}");
+        assert!(graph.contains("setpts=PTS-STARTPTS"), "graph={graph}");
+        assert!(!graph.contains("zoompan"), "graph={graph}");
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn filter_graph_has_each_clip_and_concat() {
+        // 用临时文件满足「路径必须存在」的校验
+        let dir = std::env::temp_dir().join(format!("yc-video-test-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let a = dir.join("a.png");
+        let b = dir.join("b.png");
+        std::fs::write(&a, b"x").unwrap();
+        std::fs::write(&b, b"x").unwrap();
+        let mut value = plan();
+        value.clips[0].path = a.to_string_lossy().to_string();
+        value.clips[1].path = b.to_string_lossy().to_string();
+        let graph = build_filter(&value, None).unwrap().0;
+        assert!(graph.contains("zoompan=z=1+0.12*on/90"));
+        assert!(graph.contains("concat=n=2:v=1:a=0[vout]"));
+        assert!(graph.contains("fade=t=in"));
+        assert!(graph.contains("format=yuv420p"));
+
+        // contain：改为缩放后 pad，不裁切
+        value.fit = Some("contain".to_owned());
+        let (padded, _) = build_filter(&value, None).unwrap();
+        assert!(padded.contains("force_original_aspect_ratio=decrease"));
+        assert!(padded.contains("pad=1280:720"));
+
+        // slide：xfade 链，不再用 concat；offset = 前一段累计 - 默认转场 0.6
+        value.fit = None;
+        value.transition = "slide".to_owned();
+        let (slid, label) = build_filter(&value, None).unwrap();
+        assert_eq!(label, "[x1]");
+        assert!(slid.contains("xfade=transition=slideleft:duration=0.600:offset=2.400"));
+        assert!(!slid.contains("concat=n=2"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn validation_rejects_bad_input() {
+        let mut value = plan();
+        assert!(validate(&value).is_err()); // 文件不存在
+        value.clips.clear();
+        assert!(validate(&value).is_err()); // 空
+        value.clips.push(VideoClip {
+            path: "x".to_owned(),
+            duration: 0.2,
+            motion: "in".to_owned(),
+            caption: None,
+        });
+        assert!(validate(&value).is_err()); // 时长越界
+        value.clips[0].duration = 2.0;
+        value.fit = Some("stretch".to_owned());
+        assert!(validate(&value).is_err()); // 不认识的适配模式
+    }
+
+    #[test]
+    fn srt_uses_cumulative_timings_and_skips_empty_captions() {
+        let mut value = plan();
+        value.clips[0].caption = Some("第一张".to_owned());
+        value.clips[1].caption = Some("第二张".to_owned());
+        let srt = build_srt(&value).unwrap();
+        assert!(srt.contains("00:00:00,100 --> 00:00:02,900"));
+        assert!(srt.contains("00:00:03,100 --> 00:00:04,900"));
+        assert!(srt.contains("第一张"));
+        value.clips[0].caption = None;
+        let only_second = build_srt(&value).unwrap();
+        assert!(!only_second.contains("第一张"));
+        assert!(only_second.contains("第二张"));
+        value.clips[1].caption = Some("   ".to_owned());
+        assert!(build_srt(&value).is_none());
+    }
+
+    #[test]
+    fn srt_avoids_slide_overlap_edges() {
+        let mut value = plan();
+        value.transition = "slide".to_owned();
+        value.clips[0].caption = Some("第一张".to_owned());
+        value.clips[1].caption = Some("第二张".to_owned());
+        let srt = build_srt(&value).unwrap();
+        // 第一段 0.1–2.4；第二段从 2.4+0.6=3.0 开始，到 4.3
+        assert!(srt.contains("00:00:00,100 --> 00:00:02,400"));
+        assert!(srt.contains("00:00:03,000 --> 00:00:04,300"));
+    }
+
+    #[test]
+    fn subtitle_filter_escapes_windows_path_and_adds_style() {
+        let dir = std::env::temp_dir().join(format!("yc-video-subs-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let a = dir.join("a.png");
+        let b = dir.join("b.png");
+        std::fs::write(&a, b"x").unwrap();
+        std::fs::write(&b, b"x").unwrap();
+        let mut value = plan();
+        value.clips[0].path = a.to_string_lossy().to_string();
+        value.clips[1].path = b.to_string_lossy().to_string();
+        let subtitle = Path::new("C:\\Users\\me\\subs.srt");
+        let (graph, label) = build_filter(&value, Some(subtitle)).unwrap();
+        assert_eq!(label, "[outv]");
+        assert!(graph.contains("subtitles='C\\:/Users/me/subs.srt'"));
+        assert!(graph.contains("FontName=Microsoft YaHei"));
+        let (plain, plain_label) = build_filter(&value, None).unwrap();
+        assert_eq!(plain_label, "[vout]");
+        assert!(!plain.contains("subtitles="));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn lists_only_mp4_newest_first() {
+        let dir = std::env::temp_dir().join(format!("yc-video-list-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a.mp4"), b"a").unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(15));
+        std::fs::write(dir.join("b.mp4"), b"bb").unwrap();
+        std::fs::write(dir.join("note.txt"), b"x").unwrap();
+        let entries = list_videos_in(&dir);
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].name, "b.mp4");
+        assert_eq!(entries[0].size, 2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn xfade_transitions_share_timing_rules() {
+        let dir =
+            std::env::temp_dir().join(format!("yc-video-xfade-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let a = dir.join("a.png");
+        let b = dir.join("b.png");
+        std::fs::write(&a, b"x").unwrap();
+        std::fs::write(&b, b"x").unwrap();
+        let mut value = plan();
+        value.clips[0].path = a.to_string_lossy().to_string();
+        value.clips[1].path = b.to_string_lossy().to_string();
+
+        // 上滑 / 推近与左滑共用同一套重叠与偏移规则
+        value.transition = "up".to_owned();
+        let (up, up_label) = build_filter(&value, None).unwrap();
+        assert_eq!(up_label, "[x1]");
+        assert!(up.contains("xfade=transition=slideup:duration=0.600:offset=2.400"));
+        assert!((output_duration(&value) - 4.4).abs() < 0.001);
+
+        value.transition = "zoom".to_owned();
+        let (zoom, _) = build_filter(&value, None).unwrap();
+        assert!(zoom.contains("xfade=transition=zoomin"));
+        assert!(!zoom.contains("concat=n=2"));
+
+        // 只有一段：没有可拼的对象，不加 xfade，也不缩时长
+        value.clips.truncate(1);
+        let (single, single_label) = build_filter(&value, None).unwrap();
+        assert_eq!(single_label, "[v0]");
+        assert!(!single.contains("xfade="));
+        assert!((output_duration(&value) - 3.0).abs() < 0.001);
+
+        // 硬切 / 淡入淡出仍旧 concat，时长不缩
+        value.clips[0].duration = 2.0;
+        value.clips.push(VideoClip {
+            path: b.to_string_lossy().to_string(),
+            duration: 2.0,
+            motion: "none".to_owned(),
+            caption: None,
+        });
+        value.transition = "fade".to_owned();
+        let (faded, faded_label) = build_filter(&value, None).unwrap();
+        assert_eq!(faded_label, "[vout]");
+        assert!(faded.contains("concat=n=2:v=1:a=0[vout]"));
+        assert!((output_duration(&value) - 4.0).abs() < 0.001);
+
+        // 不认识的转场名直接拒绝
+        value.transition = "spin".to_owned();
+        assert!(validate(&value).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 转场时长：一处定义（`transition_seconds`），三处一致（filter / 成片总时长 / SRT 时间轴）。
+    #[test]
+    fn custom_transition_duration_flows_into_filter_total_and_srt() {
+        let dir =
+            std::env::temp_dir().join(format!("yc-video-tdur-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let a = dir.join("a.png");
+        let b = dir.join("b.png");
+        std::fs::write(&a, b"x").unwrap();
+        std::fs::write(&b, b"x").unwrap();
+        let mut value = plan(); // 3.0 + 2.0
+        value.clips[0].path = a.to_string_lossy().to_string();
+        value.clips[1].path = b.to_string_lossy().to_string();
+        value.clips[0].caption = Some("第一张".to_owned());
+        value.clips[1].caption = Some("第二张".to_owned());
+        value.transition = "slide".to_owned();
+
+        // 不传 = 老行为（0.6s），旧成片不会被改口径
+        assert!((transition_seconds(&value) - 0.6).abs() < 0.001);
+        assert!((output_duration(&value) - 4.4).abs() < 0.001);
+
+        // 设成 1.2s：filter 的 duration/offset、总时长、SRT 必须一起变
+        value.transition_duration = Some(1.2);
+        let (graph, label) = build_filter(&value, None).unwrap();
+        assert_eq!(label, "[x1]");
+        assert!(
+            graph.contains("xfade=transition=slideleft:duration=1.200:offset=1.800"),
+            "filter 没吃到自定义转场时长：{graph}"
+        );
+        let total = output_duration(&value);
+        assert!((total - 3.8).abs() < 0.001, "总时长应为 5.0 - 1.2 = 3.8，实际 {total}");
+
+        let srt = build_srt(&value).unwrap();
+        // 第一段 0.1 → 3.0-1.2 = 1.8；第二段 3.0-1.2+1.2 = 3.0 → 1.8+2.0-0.1 = 3.7
+        assert!(srt.contains("00:00:00,100 --> 00:00:01,800"), "{srt}");
+        assert!(srt.contains("00:00:03,000 --> 00:00:03,700"), "{srt}");
+        // 最后一条字幕收尾 + 0.1 正好落在成片末尾：SRT 与总时长不许各算一套
+        assert!((total - 3.7 - 0.1).abs() < 0.001);
+
+        // 硬切 / 淡入淡出没有重叠：设了转场时长也不缩总时长，也不进 filter
+        for hard in ["none", "fade"] {
+            value.transition = hard.to_owned();
+            assert!((output_duration(&value) - 5.0).abs() < 0.001, "{hard} 不该缩时长");
+            let (graph, _) = build_filter(&value, None).unwrap();
+            assert!(!graph.contains("xfade="), "{hard} 不该出现 xfade");
+        }
+
+        // 越界与「转场比镜头还长」都拒掉（后者会让时间轴倒退）
+        value.transition = "slide".to_owned();
+        for bad in [0.05, 3.5, 2.0] {
+            value.transition_duration = Some(bad);
+            assert!(validate(&value).is_err(), "{bad}s 应该被拒");
+        }
+        value.transition_duration = Some(1.5);
+        assert!(validate(&value).is_ok());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn music_volume_is_validated_and_faded() {
+        let dir =
+            std::env::temp_dir().join(format!("yc-video-audio-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let a = dir.join("a.png");
+        let b = dir.join("b.png");
+        std::fs::write(&a, b"x").unwrap();
+        std::fs::write(&b, b"x").unwrap();
+        let mut value = plan();
+        value.clips[0].path = a.to_string_lossy().to_string();
+        value.clips[1].path = b.to_string_lossy().to_string();
+        value.music_volume = Some(1.8);
+        assert!(validate(&value).is_err());
+        value.music_volume = Some(0.6);
+        assert!(validate(&value).is_ok());
+
+        let filter = audio_filter(0.6, 3.2);
+        assert!(filter.contains("volume=0.60"));
+        assert!(filter.contains("afade=t=out:st=3.200:d=1.2"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn within_videos_guards_paths() {
+        let dir =
+            std::env::temp_dir().join(format!("yc-video-guard-{}", uuid::Uuid::new_v4().simple()));
+        let data = UserData::at(dir.join("data"));
+        let videos = data.root().join("videos");
+        std::fs::create_dir_all(&videos).unwrap();
+        let inside = videos.join("render-a.mp4");
+        std::fs::write(&inside, b"x").unwrap();
+        let outside = dir.join("outside.mp4");
+        std::fs::write(&outside, b"x").unwrap();
+        let note = videos.join("note.txt");
+        std::fs::write(&note, b"x").unwrap();
+
+        assert!(within_videos(&data, &inside.to_string_lossy()).is_ok());
+        assert!(within_videos(&data, &outside.to_string_lossy()).is_err());
+        assert!(within_videos(&data, &note.to_string_lossy()).is_err());
+        assert!(within_videos(&data, "not-a-file.mp4").is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 真跑一次 ffmpeg（忽略的集成测试，手动 `--ignored` 跑）。
+    #[test]
+    #[ignore]
+    fn renders_two_clips_to_mp4() {
+        use image::{Rgba, RgbaImage};
+        let dir = std::env::temp_dir().join(format!("yc-video-render-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut a = RgbaImage::new(320, 180);
+        for pixel in a.pixels_mut() {
+            *pixel = Rgba([200, 120, 60, 255]);
+        }
+        let mut b = RgbaImage::new(320, 180);
+        for pixel in b.pixels_mut() {
+            *pixel = Rgba([60, 120, 200, 255]);
+        }
+        let pa = dir.join("a.png");
+        let pb = dir.join("b.png");
+        a.save(&pa).unwrap();
+        b.save(&pb).unwrap();
+        let data = UserData::at(dir.join("data"));
+        let plan = VideoPlan {
+            clips: vec![
+                VideoClip {
+                    path: pa.to_string_lossy().to_string(),
+                    duration: 1.0,
+                    motion: "in".to_owned(),
+                    caption: Some("第一张字幕".to_owned()),
+                },
+                VideoClip {
+                    path: pb.to_string_lossy().to_string(),
+                    duration: 1.0,
+                    motion: "left".to_owned(),
+                    caption: None,
+                },
+            ],
+            width: 320,
+            height: 180,
+            fps: 24,
+            transition: "slide".to_owned(),
+            transition_duration: None,
+            music: None,
+            music_volume: None,
+            fit: None,
+        };
+        let result = render(&data, &plan).unwrap();
+        assert!((result.duration - 1.4).abs() < 0.01, "slide 成片时长应为 1.4s");
+        let size = std::fs::metadata(&result.path).unwrap().len();
+        assert!(size > 1000, "输出太小：{size} bytes");
+
+        // 上滑转场 + 配乐音量：走 [N:a] → volume/afade → [aout] 这条支路
+        let music = dir.join("music.wav");
+        let generated = std::process::Command::new(ffmpeg_path().unwrap())
+            .args([
+                "-y",
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=440:duration=3",
+                "-c:a",
+                "pcm_s16le",
+            ])
+            .arg(&music)
+            .status()
+            .unwrap();
+        assert!(generated.success(), "生成测试配乐失败");
+        let music_plan = VideoPlan {
+            clips: vec![
+                VideoClip {
+                    path: pa.to_string_lossy().to_string(),
+                    duration: 1.0,
+                    motion: "in".to_owned(),
+                    caption: None,
+                },
+                VideoClip {
+                    path: pb.to_string_lossy().to_string(),
+                    duration: 1.0,
+                    motion: "left".to_owned(),
+                    caption: None,
+                },
+            ],
+            width: 320,
+            height: 180,
+            fps: 24,
+            transition: "up".to_owned(),
+            transition_duration: None,
+            music: Some(music.to_string_lossy().to_string()),
+            music_volume: Some(0.4),
+            fit: None,
+        };
+        let mixed = render(&data, &music_plan).unwrap();
+        assert!((mixed.duration - 1.4).abs() < 0.01, "上滑成片时长应为 1.4s");
+        let mixed_size = std::fs::metadata(&mixed.path).unwrap().len();
+        assert!(mixed_size > 1000, "带配乐输出太小：{mixed_size} bytes");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 有 ffprobe 就量一下真实成片长度；机器上没装 ffprobe 时返回 None，
+    /// 不把「装没装 ffprobe」算成失败。
+    fn probe_duration(path: &str) -> Option<f64> {
+        let ffmpeg = ffmpeg_path().ok()?;
+        let ffprobe = ffmpeg.parent()?.join("ffprobe.exe");
+        if !ffprobe.is_file() {
+            return None;
+        }
+        let output = std::process::Command::new(ffprobe)
+            .args([
+                "-v",
+                "error",
+                "-show_entries",
+                "format=duration",
+                "-of",
+                "default=nw=1:nk=1",
+            ])
+            .arg(path)
+            .output()
+            .ok()?;
+        if !output.status.success() {
+            return None;
+        }
+        String::from_utf8_lossy(&output.stdout).trim().parse::<f64>().ok()
+    }
+
+    /// 真跑 ffmpeg：自定义转场时长 + 片头卡的支路。
+    ///
+    /// 片头卡在应用里是前端 Canvas 画出来的 PNG，后端只当普通图片用；
+    /// 这里用生成的图代替，验证「片头卡 + 自定义转场」拼起来时长数学与 SRT 都对得上。
+    #[test]
+    #[ignore]
+    fn renders_custom_transition_duration_with_title_card() {
+        use image::{Rgba, RgbaImage};
+        let dir = std::env::temp_dir().join(format!("yc-video-card-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut card = RgbaImage::new(320, 180);
+        for (x, _y, pixel) in card.enumerate_pixels_mut() {
+            *pixel = if x % 40 < 20 {
+                Rgba([21, 25, 29, 255])
+            } else {
+                Rgba([232, 115, 74, 255])
+            };
+        }
+        let card_path = dir.join("title-card.png");
+        card.save(&card_path).unwrap();
+        let mut a = RgbaImage::new(320, 180);
+        for pixel in a.pixels_mut() {
+            *pixel = Rgba([200, 120, 60, 255]);
+        }
+        let mut b = RgbaImage::new(320, 180);
+        for pixel in b.pixels_mut() {
+            *pixel = Rgba([60, 120, 200, 255]);
+        }
+        let pa = dir.join("a.png");
+        let pb = dir.join("b.png");
+        a.save(&pa).unwrap();
+        b.save(&pb).unwrap();
+        let data = UserData::at(dir.join("data"));
+        let plan = VideoPlan {
+            clips: vec![
+                // 片头卡（静止、无字幕）
+                VideoClip {
+                    path: card_path.to_string_lossy().to_string(),
+                    duration: 1.5,
+                    motion: "none".to_owned(),
+                    caption: None,
+                },
+                VideoClip {
+                    path: pa.to_string_lossy().to_string(),
+                    // 中间镜头要长于「转场 × 2 + 缓冲」，否则字幕窗口整个落进转场重叠区
+                    duration: 3.0,
+                    motion: "in".to_owned(),
+                    caption: Some("第一张字幕".to_owned()),
+                },
+                VideoClip {
+                    path: pb.to_string_lossy().to_string(),
+                    duration: 2.0,
+                    motion: "left".to_owned(),
+                    caption: None,
+                },
+            ],
+            width: 320,
+            height: 180,
+            fps: 24,
+            transition: "slide".to_owned(),
+            transition_duration: Some(1.2),
+            music: None,
+            music_volume: None,
+            fit: None,
+        };
+        // 1.5 + 3.0 + 2.0 = 6.5，减去转场重叠 1.2 × 2 = 4.1
+        assert!((output_duration(&plan) - 4.1).abs() < 0.001);
+        let srt = build_srt(&plan).unwrap();
+        // 片头卡占 0 → 1.5-1.2=0.3；素材段从 0.3+1.2=1.5 起，
+        // 到 0.3+3.0-1.2=2.1（后面 1.2s 是它与下一张的转场重叠）
+        assert!(srt.contains("00:00:01,500 --> 00:00:02,100"), "{srt}");
+
+        let result = render(&data, &plan).unwrap();
+        assert!((result.duration - 4.1).abs() < 0.01, "成片时长应为 4.1s");
+        let size = std::fs::metadata(&result.path).unwrap().len();
+        assert!(size > 1000, "输出太小：{size} bytes");
+        if let Some(actual) = probe_duration(&result.path) {
+            assert!(
+                (actual - 4.1).abs() < 0.3,
+                "ffprobe 实测 {actual}s，应约 4.1s（转场重叠没算对就会偏）"
+            );
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

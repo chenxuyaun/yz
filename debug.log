@@ -1,0 +1,493 @@
+[50964:48500:1122/172443.937:INFO:pyimmwrapper.cpp(622)] init:UE log
+
+[50964:48500:1122/172443.938:INFO:pyimmwrapper.cpp(647)] init:user env
+
+[50964:48500:1122/172443.938:INFO:pyimmwrapper.cpp(662)] init:env
+
+[50964:48500:1122/172443.938:INFO:pyimmwrapper.cpp(674)] init:uiresource
+
+[50964:48500:1122/172443.938:INFO:mainutils.cpp(78)] init:gdi plus
+[50964:48500:1122/172443.938:INFO:mainutils.cpp(89)] init:ui
+[50964:48500:1122/172443.938:INFO:pyimmwrapper.cpp(687)] init:add ui functin
+
+[50964:48500:1122/172443.938:INFO:pyimmwrapper.cpp(692)] init:load dict
+
+[50964:48500:1122/172443.939:INFO:shell_worker_thread.cpp(39)] [ShellWorkerThread] Started successfully
+[50964:48500:1122/172443.939:INFO:task_producer.cpp(145)] [TaskProducer] TaskRunner set, DeliverTasks will run asynchronously
+[50964:49792:1122/172443.941:INFO:mojo_client.cpp(168)] [MojoClient] connected successfully
+[50964:49792:1122/172443.941:INFO:kernel_service_proxy.cpp(153)] [KernelServiceProxy] Mojo connected, ensure event client
+[50964:49792:1122/172443.941:INFO:kernel_service_proxy.cpp(189)] [KernelServiceProxy] SetEventClient dispatched to Server
+[50964:48500:1122/172443.984:INFO:kernel_lifecycle.cpp(152)] [kernel_lifecycle] Initialize succeeded dur_total=42ms dur_pb=1ms dur_kernel=42ms product_id=1.0.0.6233 platform=Windows 10.0.0.26200 ()
+[50964:48500:1122/172443.984:INFO:kernel_wrap.cc(135)] [kernel_wrap::InitEngine] success=1 status=0 dur_total=42ms dur_pb=1ms dur_kernel=42ms pb_ok=1
+[50964:48500:1122/172443.984:INFO:Utility.cpp(275)] correct_rule:0x1f00000
+[50964:48500:1122/172443.984:INFO:Utility.cpp(283)] fuzzy_rule:0
+[50964:48500:1122/172443.985:INFO:input_context.cpp(67)] OnProcessInited: yuncai-studio.exe
+[50964:48500:1122/172443.985:INFO:pyimmwrapper.cpp(796)] init:load plugin
+
+[50964:48500:1122/172443.985:INFO:pyimmwrapper.cpp(800)] init:user timer
+
+[50964:48500:1122/172444.124:INFO:pyimmwrapper.cpp(1042)] ImeSelect On
+[50964:48500:1122/172444.125:INFO:pyimmwrapper.cpp(1077)] ImeSetContext On
+[50964:48500:1122/172444.125:INFO:pyimmwrapper.cpp(1088)] [uidcache] OnFocus cache uid=1
+[50964:48500:1122/172444.125:INFO:bridge_policy_reader.cpp(113)] [BridgePolicyReader] no config json in registry, using defaults
+[50964:48500:1122/172444.125:INFO:bridge_supervisor.cpp(180)] [BridgeSupervisor] ctor, conn_blocked=0 proc=yuncai-studio.exe
+[50964:49792:1122/172444.125:INFO:bridge_supervisor.cpp(604)] [BridgeSupervisor] switch to backend=mojo
+[50964:49792:1122/172444.125:INFO:bridge_supervisor.cpp(233)] [BridgeSupervisor] init done, mojo_connected=1 backend=mojo
+[50964:48500:1122/172444.129:INFO:kernel_config_util.cpp(88)] correct_rule:0x1f00000
+[50964:48500:1122/172444.129:INFO:kernel_config_util.cpp(95)] fuzzy_rule:0
+[50964:48500:1122/172444.129:INFO:kernel_parameter_setter.cc(341)] [BatchSetter] Commit ok, item_count=32 bytes=276
+[50964:48500:1122/172444.129:INFO:kernel_parameter_setter.cc(146)] [KernelParameterSetter] NotifyKeyboardTypeChanged ok, keyboard_type=1
+[50964:48500:1122/172444.129:WARNING:kernel_parameter_setter.cc(150)] [KernelParameterSetter] NotifyDoublePinyinSchemeChanged failed, scheme=XiaoHe status=1
+[50964:48500:1122/172444.130:INFO:t_wndui.cpp(2001)] t_wndUi::OnSetContext:Focused
+[50964:48500:1122/172444.130:WARNING:t_skinfilemap.cpp(63)] SGRenderLog:CheckUpdate newMem.OpenMem Suc, szNewMem:Local\Fyime_skin.v2.filemap.chatterflyime
+[50964:48500:1122/172444.130:WARNING:t_skinfilemap.cpp(65)] SGRenderLog:CheckUpdate finish: old version:1
+[50964:48500:1122/172444.130:WARNING:t_skinfilemap.cpp(67)] SGRenderLog:CheckUpdate finish: new version:2
+[50964:48500:1122/172444.158:WARNING:t_uiextra.cpp(81)] [CANDHIDE] IsShowComp -> HIDE reason=comp_reset_delay_false process=yuncai-studio.exe
+[50964:48500:1122/172444.158:WARNING:t_uiextra.cpp(594)] [CANDHIDE] t_uiExtra::HideComp(delay-redraw) forceHide=0 thread=48500
+[50964:48500:1122/172444.161:INFO:t_wndui.cpp(2005)] t_wndUi::OnSetContext:UpdateStatus
+
+[50964:48500:1122/172444.161:WARNING:t_uiextra.cpp(594)] [CANDHIDE] t_uiExtra::HideComp(delay-redraw) forceHide=0 thread=48500
+[55124:55964:1122/172929.381:INFO:pyimmwrapper.cpp(622)] init:UE log
+
+[55124:55964:1122/172929.382:INFO:pyimmwrapper.cpp(647)] init:user env
+
+[55124:55964:1122/172929.382:INFO:pyimmwrapper.cpp(662)] init:env
+
+[55124:55964:1122/172929.382:INFO:pyimmwrapper.cpp(674)] init:uiresource
+
+[55124:55964:1122/172929.382:INFO:mainutils.cpp(78)] init:gdi plus
+[55124:55964:1122/172929.382:INFO:mainutils.cpp(89)] init:ui
+[55124:55964:1122/172929.382:INFO:pyimmwrapper.cpp(687)] init:add ui functin
+
+[55124:55964:1122/172929.382:INFO:pyimmwrapper.cpp(692)] init:load dict
+
+[55124:55964:1122/172929.383:INFO:shell_worker_thread.cpp(39)] [ShellWorkerThread] Started successfully
+[55124:55964:1122/172929.383:INFO:task_producer.cpp(145)] [TaskProducer] TaskRunner set, DeliverTasks will run asynchronously
+[55124:47520:1122/172929.386:INFO:mojo_client.cpp(168)] [MojoClient] connected successfully
+[55124:47520:1122/172929.386:INFO:kernel_service_proxy.cpp(153)] [KernelServiceProxy] Mojo connected, ensure event client
+[55124:47520:1122/172929.386:INFO:kernel_service_proxy.cpp(189)] [KernelServiceProxy] SetEventClient dispatched to Server
+[55124:55964:1122/172929.425:INFO:kernel_lifecycle.cpp(152)] [kernel_lifecycle] Initialize succeeded dur_total=39ms dur_pb=1ms dur_kernel=39ms product_id=1.0.0.6233 platform=Windows 10.0.0.26200 ()
+[55124:55964:1122/172929.425:INFO:kernel_wrap.cc(135)] [kernel_wrap::InitEngine] success=1 status=0 dur_total=39ms dur_pb=1ms dur_kernel=39ms pb_ok=1
+[55124:55964:1122/172929.425:INFO:Utility.cpp(275)] correct_rule:0x1f00000
+[55124:55964:1122/172929.425:INFO:Utility.cpp(283)] fuzzy_rule:0
+[55124:55964:1122/172929.425:INFO:input_context.cpp(67)] OnProcessInited: yuncai-studio.exe
+[55124:55964:1122/172929.426:INFO:pyimmwrapper.cpp(796)] init:load plugin
+
+[55124:55964:1122/172929.426:INFO:pyimmwrapper.cpp(800)] init:user timer
+
+[55124:55964:1122/172929.519:INFO:pyimmwrapper.cpp(1042)] ImeSelect On
+[55124:55964:1122/172929.520:INFO:pyimmwrapper.cpp(1077)] ImeSetContext On
+[55124:55964:1122/172929.520:INFO:pyimmwrapper.cpp(1088)] [uidcache] OnFocus cache uid=1
+[55124:55964:1122/172929.520:INFO:bridge_policy_reader.cpp(113)] [BridgePolicyReader] no config json in registry, using defaults
+[55124:55964:1122/172929.520:INFO:bridge_supervisor.cpp(180)] [BridgeSupervisor] ctor, conn_blocked=0 proc=yuncai-studio.exe
+[55124:47520:1122/172929.520:INFO:bridge_supervisor.cpp(604)] [BridgeSupervisor] switch to backend=mojo
+[55124:47520:1122/172929.520:INFO:bridge_supervisor.cpp(233)] [BridgeSupervisor] init done, mojo_connected=1 backend=mojo
+[55124:55964:1122/172929.523:INFO:kernel_config_util.cpp(88)] correct_rule:0x1f00000
+[55124:55964:1122/172929.523:INFO:kernel_config_util.cpp(95)] fuzzy_rule:0
+[55124:55964:1122/172929.523:INFO:kernel_parameter_setter.cc(341)] [BatchSetter] Commit ok, item_count=32 bytes=276
+[55124:55964:1122/172929.523:INFO:kernel_parameter_setter.cc(146)] [KernelParameterSetter] NotifyKeyboardTypeChanged ok, keyboard_type=1
+[55124:55964:1122/172929.523:WARNING:kernel_parameter_setter.cc(150)] [KernelParameterSetter] NotifyDoublePinyinSchemeChanged failed, scheme=XiaoHe status=1
+[55124:55964:1122/172929.523:INFO:t_wndui.cpp(2001)] t_wndUi::OnSetContext:Focused
+[55124:55964:1122/172929.523:WARNING:t_skinfilemap.cpp(63)] SGRenderLog:CheckUpdate newMem.OpenMem Suc, szNewMem:Local\Fyime_skin.v3.filemap.chatterflyime
+[55124:55964:1122/172929.523:WARNING:t_skinfilemap.cpp(65)] SGRenderLog:CheckUpdate finish: old version:1
+[55124:55964:1122/172929.523:WARNING:t_skinfilemap.cpp(67)] SGRenderLog:CheckUpdate finish: new version:3
+[55124:55964:1122/172929.541:WARNING:t_uiextra.cpp(81)] [CANDHIDE] IsShowComp -> HIDE reason=comp_reset_delay_false process=yuncai-studio.exe
+[55124:55964:1122/172929.541:WARNING:t_uiextra.cpp(594)] [CANDHIDE] t_uiExtra::HideComp(delay-redraw) forceHide=0 thread=55964
+[55124:55964:1122/172929.543:INFO:t_wndui.cpp(2005)] t_wndUi::OnSetContext:UpdateStatus
+
+[55124:55964:1122/172929.543:WARNING:t_uiextra.cpp(594)] [CANDHIDE] t_uiExtra::HideComp(delay-redraw) forceHide=0 thread=55964
+[55124:55964:1122/172930.432:INFO:context_whitelist.cpp(150)] [ContextWhitelist] No cloud config, use defaults
+[55124:55964:1122/172930.432:INFO:pyimmwrapper.cpp(1186)] ImeSetContext Off
+[55124:55964:1122/172930.434:INFO:pyimmwrapper.cpp(1286)] [uidcache] OnKillFocus clear cache
+[55124:55964:1122/172930.435:WARNING:t_wndui.cpp(1487)] [CANDHIDE] t_wndUi::OnLostFocus, isInputing=0
+[55124:55964:1122/172930.435:WARNING:t_uiextra.cpp(938)] [CANDHIDE] t_uiExtra::HideAll thread=55964
+[55124:55964:1122/172930.435:WARNING:t_uiextra.cpp(594)] [CANDHIDE] t_uiExtra::HideComp(delay-redraw) forceHide=1 thread=55964
+[54564:56556:1122/173054.165:INFO:pyimmwrapper.cpp(622)] init:UE log
+
+[54564:56556:1122/173054.165:INFO:pyimmwrapper.cpp(647)] init:user env
+
+[54564:56556:1122/173054.165:INFO:pyimmwrapper.cpp(662)] init:env
+
+[54564:56556:1122/173054.165:INFO:pyimmwrapper.cpp(674)] init:uiresource
+
+[54564:56556:1122/173054.165:INFO:mainutils.cpp(78)] init:gdi plus
+[54564:56556:1122/173054.165:INFO:mainutils.cpp(89)] init:ui
+[54564:56556:1122/173054.166:INFO:pyimmwrapper.cpp(687)] init:add ui functin
+
+[54564:56556:1122/173054.166:INFO:pyimmwrapper.cpp(692)] init:load dict
+
+[54564:56556:1122/173054.167:INFO:shell_worker_thread.cpp(39)] [ShellWorkerThread] Started successfully
+[54564:56556:1122/173054.167:INFO:task_producer.cpp(145)] [TaskProducer] TaskRunner set, DeliverTasks will run asynchronously
+[54564:59324:1122/173054.168:INFO:mojo_client.cpp(168)] [MojoClient] connected successfully
+[54564:59324:1122/173054.168:INFO:kernel_service_proxy.cpp(153)] [KernelServiceProxy] Mojo connected, ensure event client
+[54564:59324:1122/173054.168:INFO:kernel_service_proxy.cpp(189)] [KernelServiceProxy] SetEventClient dispatched to Server
+[54564:56556:1122/173054.207:INFO:kernel_lifecycle.cpp(152)] [kernel_lifecycle] Initialize succeeded dur_total=37ms dur_pb=1ms dur_kernel=37ms product_id=1.0.0.6233 platform=Windows 10.0.0.26200 ()
+[54564:56556:1122/173054.207:INFO:kernel_wrap.cc(135)] [kernel_wrap::InitEngine] success=1 status=0 dur_total=37ms dur_pb=1ms dur_kernel=37ms pb_ok=1
+[54564:56556:1122/173054.207:INFO:Utility.cpp(275)] correct_rule:0x1f00000
+[54564:56556:1122/173054.207:INFO:Utility.cpp(283)] fuzzy_rule:0
+[54564:56556:1122/173054.207:INFO:input_context.cpp(67)] OnProcessInited: yuncai-studio.exe
+[54564:56556:1122/173054.208:INFO:pyimmwrapper.cpp(796)] init:load plugin
+
+[54564:56556:1122/173054.208:INFO:pyimmwrapper.cpp(800)] init:user timer
+
+[54564:56556:1122/173054.299:INFO:pyimmwrapper.cpp(1042)] ImeSelect On
+[54564:56556:1122/173054.300:INFO:pyimmwrapper.cpp(1077)] ImeSetContext On
+[54564:56556:1122/173054.300:INFO:pyimmwrapper.cpp(1088)] [uidcache] OnFocus cache uid=1
+[54564:56556:1122/173054.300:INFO:bridge_policy_reader.cpp(113)] [BridgePolicyReader] no config json in registry, using defaults
+[54564:56556:1122/173054.301:INFO:bridge_supervisor.cpp(180)] [BridgeSupervisor] ctor, conn_blocked=0 proc=yuncai-studio.exe
+[54564:59324:1122/173054.301:INFO:bridge_supervisor.cpp(604)] [BridgeSupervisor] switch to backend=mojo
+[54564:59324:1122/173054.301:INFO:bridge_supervisor.cpp(233)] [BridgeSupervisor] init done, mojo_connected=1 backend=mojo
+[54564:56556:1122/173054.304:INFO:kernel_config_util.cpp(88)] correct_rule:0x1f00000
+[54564:56556:1122/173054.304:INFO:kernel_config_util.cpp(95)] fuzzy_rule:0
+[54564:56556:1122/173054.304:INFO:kernel_parameter_setter.cc(341)] [BatchSetter] Commit ok, item_count=32 bytes=276
+[54564:56556:1122/173054.304:INFO:kernel_parameter_setter.cc(146)] [KernelParameterSetter] NotifyKeyboardTypeChanged ok, keyboard_type=1
+[54564:56556:1122/173054.304:WARNING:kernel_parameter_setter.cc(150)] [KernelParameterSetter] NotifyDoublePinyinSchemeChanged failed, scheme=XiaoHe status=1
+[54564:56556:1122/173054.305:INFO:t_wndui.cpp(2001)] t_wndUi::OnSetContext:Focused
+[54564:56556:1122/173054.305:WARNING:t_skinfilemap.cpp(63)] SGRenderLog:CheckUpdate newMem.OpenMem Suc, szNewMem:Local\Fyime_skin.v3.filemap.chatterflyime
+[54564:56556:1122/173054.305:WARNING:t_skinfilemap.cpp(65)] SGRenderLog:CheckUpdate finish: old version:1
+[54564:56556:1122/173054.306:WARNING:t_skinfilemap.cpp(67)] SGRenderLog:CheckUpdate finish: new version:3
+[54564:56556:1122/173054.324:WARNING:t_uiextra.cpp(81)] [CANDHIDE] IsShowComp -> HIDE reason=comp_reset_delay_false process=yuncai-studio.exe
+[54564:56556:1122/173054.324:WARNING:t_uiextra.cpp(594)] [CANDHIDE] t_uiExtra::HideComp(delay-redraw) forceHide=0 thread=56556
+[54564:56556:1122/173054.326:INFO:t_wndui.cpp(2005)] t_wndUi::OnSetContext:UpdateStatus
+
+[54564:56556:1122/173054.326:WARNING:t_uiextra.cpp(594)] [CANDHIDE] t_uiExtra::HideComp(delay-redraw) forceHide=0 thread=56556
+[54564:56556:1122/173055.327:INFO:context_whitelist.cpp(150)] [ContextWhitelist] No cloud config, use defaults
+[54564:56556:1122/173055.328:INFO:pyimmwrapper.cpp(1186)] ImeSetContext Off
+[54564:56556:1122/173055.328:INFO:pyimmwrapper.cpp(1286)] [uidcache] OnKillFocus clear cache
+[54564:56556:1122/173055.328:WARNING:t_wndui.cpp(1487)] [CANDHIDE] t_wndUi::OnLostFocus, isInputing=0
+[54564:56556:1122/173055.328:WARNING:t_uiextra.cpp(938)] [CANDHIDE] t_uiExtra::HideAll thread=56556
+[54564:56556:1122/173055.328:WARNING:t_uiextra.cpp(594)] [CANDHIDE] t_uiExtra::HideComp(delay-redraw) forceHide=1 thread=56556
+[36884:59872:1122/173701.710:INFO:pyimmwrapper.cpp(622)] init:UE log
+
+[36884:59872:1122/173701.710:INFO:pyimmwrapper.cpp(647)] init:user env
+
+[36884:59872:1122/173701.710:INFO:pyimmwrapper.cpp(662)] init:env
+
+[36884:59872:1122/173701.710:INFO:pyimmwrapper.cpp(674)] init:uiresource
+
+[36884:59872:1122/173701.710:INFO:mainutils.cpp(78)] init:gdi plus
+[36884:59872:1122/173701.710:INFO:mainutils.cpp(89)] init:ui
+[36884:59872:1122/173701.710:INFO:pyimmwrapper.cpp(687)] init:add ui functin
+
+[36884:59872:1122/173701.710:INFO:pyimmwrapper.cpp(692)] init:load dict
+
+[36884:59872:1122/173701.711:INFO:shell_worker_thread.cpp(39)] [ShellWorkerThread] Started successfully
+[36884:59872:1122/173701.711:INFO:task_producer.cpp(145)] [TaskProducer] TaskRunner set, DeliverTasks will run asynchronously
+[36884:47724:1122/173701.712:INFO:mojo_client.cpp(168)] [MojoClient] connected successfully
+[36884:47724:1122/173701.712:INFO:kernel_service_proxy.cpp(153)] [KernelServiceProxy] Mojo connected, ensure event client
+[36884:47724:1122/173701.712:INFO:kernel_service_proxy.cpp(189)] [KernelServiceProxy] SetEventClient dispatched to Server
+[36884:59872:1122/173701.745:INFO:kernel_lifecycle.cpp(152)] [kernel_lifecycle] Initialize succeeded dur_total=31ms dur_pb=1ms dur_kernel=31ms product_id=1.0.0.6233 platform=Windows 10.0.0.26200 ()
+[36884:59872:1122/173701.745:INFO:kernel_wrap.cc(135)] [kernel_wrap::InitEngine] success=1 status=0 dur_total=31ms dur_pb=1ms dur_kernel=31ms pb_ok=1
+[36884:59872:1122/173701.745:INFO:Utility.cpp(275)] correct_rule:0x1f00000
+[36884:59872:1122/173701.745:INFO:Utility.cpp(283)] fuzzy_rule:0
+[36884:59872:1122/173701.746:INFO:input_context.cpp(67)] OnProcessInited: yuncai-studio.exe
+[36884:59872:1122/173701.746:INFO:pyimmwrapper.cpp(796)] init:load plugin
+
+[36884:59872:1122/173701.746:INFO:pyimmwrapper.cpp(800)] init:user timer
+
+[36884:59872:1122/173701.826:INFO:pyimmwrapper.cpp(1042)] ImeSelect On
+[36884:59872:1122/173701.827:INFO:pyimmwrapper.cpp(1077)] ImeSetContext On
+[36884:59872:1122/173701.827:INFO:pyimmwrapper.cpp(1088)] [uidcache] OnFocus cache uid=1
+[36884:59872:1122/173701.827:INFO:bridge_policy_reader.cpp(113)] [BridgePolicyReader] no config json in registry, using defaults
+[36884:59872:1122/173701.827:INFO:bridge_supervisor.cpp(180)] [BridgeSupervisor] ctor, conn_blocked=0 proc=yuncai-studio.exe
+[36884:47724:1122/173701.827:INFO:bridge_supervisor.cpp(604)] [BridgeSupervisor] switch to backend=mojo
+[36884:47724:1122/173701.827:INFO:bridge_supervisor.cpp(233)] [BridgeSupervisor] init done, mojo_connected=1 backend=mojo
+[36884:59872:1122/173701.829:INFO:kernel_config_util.cpp(88)] correct_rule:0x1f00000
+[36884:59872:1122/173701.829:INFO:kernel_config_util.cpp(95)] fuzzy_rule:0
+[36884:59872:1122/173701.829:INFO:kernel_parameter_setter.cc(341)] [BatchSetter] Commit ok, item_count=32 bytes=276
+[36884:59872:1122/173701.829:INFO:kernel_parameter_setter.cc(146)] [KernelParameterSetter] NotifyKeyboardTypeChanged ok, keyboard_type=1
+[36884:59872:1122/173701.829:WARNING:kernel_parameter_setter.cc(150)] [KernelParameterSetter] NotifyDoublePinyinSchemeChanged failed, scheme=XiaoHe status=1
+[36884:59872:1122/173701.829:INFO:t_wndui.cpp(2001)] t_wndUi::OnSetContext:Focused
+[36884:59872:1122/173701.830:WARNING:t_skinfilemap.cpp(63)] SGRenderLog:CheckUpdate newMem.OpenMem Suc, szNewMem:Local\Fyime_skin.v3.filemap.chatterflyime
+[36884:59872:1122/173701.830:WARNING:t_skinfilemap.cpp(65)] SGRenderLog:CheckUpdate finish: old version:1
+[36884:59872:1122/173701.830:WARNING:t_skinfilemap.cpp(67)] SGRenderLog:CheckUpdate finish: new version:3
+[36884:59872:1122/173701.849:WARNING:t_uiextra.cpp(81)] [CANDHIDE] IsShowComp -> HIDE reason=comp_reset_delay_false process=yuncai-studio.exe
+[36884:59872:1122/173701.849:WARNING:t_uiextra.cpp(594)] [CANDHIDE] t_uiExtra::HideComp(delay-redraw) forceHide=0 thread=59872
+[36884:59872:1122/173701.852:INFO:t_wndui.cpp(2005)] t_wndUi::OnSetContext:UpdateStatus
+
+[36884:59872:1122/173701.852:WARNING:t_uiextra.cpp(594)] [CANDHIDE] t_uiExtra::HideComp(delay-redraw) forceHide=0 thread=59872
+[36884:59872:1122/173702.622:INFO:context_whitelist.cpp(150)] [ContextWhitelist] No cloud config, use defaults
+[36884:59872:1122/173702.623:INFO:pyimmwrapper.cpp(1186)] ImeSetContext Off
+[36884:59872:1122/173702.624:INFO:pyimmwrapper.cpp(1286)] [uidcache] OnKillFocus clear cache
+[36884:59872:1122/173702.624:WARNING:t_wndui.cpp(1487)] [CANDHIDE] t_wndUi::OnLostFocus, isInputing=0
+[36884:59872:1122/173702.624:WARNING:t_uiextra.cpp(938)] [CANDHIDE] t_uiExtra::HideAll thread=59872
+[36884:59872:1122/173702.624:WARNING:t_uiextra.cpp(594)] [CANDHIDE] t_uiExtra::HideComp(delay-redraw) forceHide=1 thread=59872
+[58760:52192:1122/173837.491:INFO:pyimmwrapper.cpp(622)] init:UE log
+
+[58760:52192:1122/173837.491:INFO:pyimmwrapper.cpp(647)] init:user env
+
+[58760:52192:1122/173837.491:INFO:pyimmwrapper.cpp(662)] init:env
+
+[58760:52192:1122/173837.491:INFO:pyimmwrapper.cpp(674)] init:uiresource
+
+[58760:52192:1122/173837.491:INFO:mainutils.cpp(78)] init:gdi plus
+[58760:52192:1122/173837.491:INFO:mainutils.cpp(89)] init:ui
+[58760:52192:1122/173837.491:INFO:pyimmwrapper.cpp(687)] init:add ui functin
+
+[58760:52192:1122/173837.491:INFO:pyimmwrapper.cpp(692)] init:load dict
+
+[58760:52192:1122/173837.493:INFO:shell_worker_thread.cpp(39)] [ShellWorkerThread] Started successfully
+[58760:52192:1122/173837.493:INFO:task_producer.cpp(145)] [TaskProducer] TaskRunner set, DeliverTasks will run asynchronously
+[58760:49448:1122/173837.494:INFO:mojo_client.cpp(168)] [MojoClient] connected successfully
+[58760:49448:1122/173837.495:INFO:kernel_service_proxy.cpp(153)] [KernelServiceProxy] Mojo connected, ensure event client
+[58760:49448:1122/173837.495:INFO:kernel_service_proxy.cpp(189)] [KernelServiceProxy] SetEventClient dispatched to Server
+[58760:52192:1122/173837.527:INFO:kernel_lifecycle.cpp(152)] [kernel_lifecycle] Initialize succeeded dur_total=30ms dur_pb=1ms dur_kernel=30ms product_id=1.0.0.6233 platform=Windows 10.0.0.26200 ()
+[58760:52192:1122/173837.527:INFO:kernel_wrap.cc(135)] [kernel_wrap::InitEngine] success=1 status=0 dur_total=30ms dur_pb=1ms dur_kernel=30ms pb_ok=1
+[58760:52192:1122/173837.527:INFO:Utility.cpp(275)] correct_rule:0x1f00000
+[58760:52192:1122/173837.527:INFO:Utility.cpp(283)] fuzzy_rule:0
+[58760:52192:1122/173837.527:INFO:input_context.cpp(67)] OnProcessInited: yuncai-studio.exe
+[58760:52192:1122/173837.528:INFO:pyimmwrapper.cpp(796)] init:load plugin
+
+[58760:52192:1122/173837.528:INFO:pyimmwrapper.cpp(800)] init:user timer
+
+[58760:52192:1122/173837.609:INFO:pyimmwrapper.cpp(1042)] ImeSelect On
+[58760:52192:1122/173837.609:INFO:pyimmwrapper.cpp(1077)] ImeSetContext On
+[58760:52192:1122/173837.609:INFO:pyimmwrapper.cpp(1088)] [uidcache] OnFocus cache uid=1
+[58760:52192:1122/173837.609:INFO:bridge_policy_reader.cpp(113)] [BridgePolicyReader] no config json in registry, using defaults
+[58760:52192:1122/173837.609:INFO:bridge_supervisor.cpp(180)] [BridgeSupervisor] ctor, conn_blocked=0 proc=yuncai-studio.exe
+[58760:49448:1122/173837.609:INFO:bridge_supervisor.cpp(604)] [BridgeSupervisor] switch to backend=mojo
+[58760:49448:1122/173837.609:INFO:bridge_supervisor.cpp(233)] [BridgeSupervisor] init done, mojo_connected=1 backend=mojo
+[58760:52192:1122/173837.612:INFO:kernel_config_util.cpp(88)] correct_rule:0x1f00000
+[58760:52192:1122/173837.612:INFO:kernel_config_util.cpp(95)] fuzzy_rule:0
+[58760:52192:1122/173837.612:INFO:kernel_parameter_setter.cc(341)] [BatchSetter] Commit ok, item_count=32 bytes=276
+[58760:52192:1122/173837.612:INFO:kernel_parameter_setter.cc(146)] [KernelParameterSetter] NotifyKeyboardTypeChanged ok, keyboard_type=1
+[58760:52192:1122/173837.612:WARNING:kernel_parameter_setter.cc(150)] [KernelParameterSetter] NotifyDoublePinyinSchemeChanged failed, scheme=XiaoHe status=1
+[58760:52192:1122/173837.613:INFO:t_wndui.cpp(2001)] t_wndUi::OnSetContext:Focused
+[58760:52192:1122/173837.613:WARNING:t_skinfilemap.cpp(56)] SGRenderLog:CheckUpdate newMem.OpenMem failed, szNewMem:Local\Fyime_skin.v4.filemap.chatterflyime err:系统错误2: 系统找不到指定的文件。  
+打开Filemap失败: Local\Fyime_skin.v4.filemap.chatterflyime623384f4557
+[58760:52192:1122/173837.613:WARNING:t_skinfilemap.cpp(65)] SGRenderLog:CheckUpdate finish: old version:1
+[58760:52192:1122/173837.613:WARNING:t_skinfilemap.cpp(67)] SGRenderLog:CheckUpdate finish: new version:4
+[58760:52192:1122/173837.635:WARNING:t_uiextra.cpp(81)] [CANDHIDE] IsShowComp -> HIDE reason=comp_reset_delay_false process=yuncai-studio.exe
+[58760:52192:1122/173837.635:WARNING:t_uiextra.cpp(594)] [CANDHIDE] t_uiExtra::HideComp(delay-redraw) forceHide=0 thread=52192
+[58760:52192:1122/173837.637:INFO:t_wndui.cpp(2005)] t_wndUi::OnSetContext:UpdateStatus
+
+[58760:52192:1122/173837.638:WARNING:t_uiextra.cpp(594)] [CANDHIDE] t_uiExtra::HideComp(delay-redraw) forceHide=0 thread=52192
+[58760:52192:1122/173838.687:INFO:context_whitelist.cpp(150)] [ContextWhitelist] No cloud config, use defaults
+[58760:52192:1122/173838.687:INFO:pyimmwrapper.cpp(1186)] ImeSetContext Off
+[58760:52192:1122/173838.687:INFO:pyimmwrapper.cpp(1286)] [uidcache] OnKillFocus clear cache
+[58760:52192:1122/173838.687:WARNING:t_wndui.cpp(1487)] [CANDHIDE] t_wndUi::OnLostFocus, isInputing=0
+[58760:52192:1122/173838.687:WARNING:t_uiextra.cpp(938)] [CANDHIDE] t_uiExtra::HideAll thread=52192
+[58760:52192:1122/173838.687:WARNING:t_uiextra.cpp(594)] [CANDHIDE] t_uiExtra::HideComp(delay-redraw) forceHide=1 thread=52192
+[57272:12220:1122/174132.161:INFO:pyimmwrapper.cpp(622)] init:UE log
+
+[57272:12220:1122/174132.161:INFO:pyimmwrapper.cpp(647)] init:user env
+
+[57272:12220:1122/174132.161:INFO:pyimmwrapper.cpp(662)] init:env
+
+[57272:12220:1122/174132.161:INFO:pyimmwrapper.cpp(674)] init:uiresource
+
+[57272:12220:1122/174132.161:INFO:mainutils.cpp(78)] init:gdi plus
+[57272:12220:1122/174132.161:INFO:mainutils.cpp(89)] init:ui
+[57272:12220:1122/174132.162:INFO:pyimmwrapper.cpp(687)] init:add ui functin
+
+[57272:12220:1122/174132.162:INFO:pyimmwrapper.cpp(692)] init:load dict
+
+[57272:12220:1122/174132.162:INFO:shell_worker_thread.cpp(39)] [ShellWorkerThread] Started successfully
+[57272:12220:1122/174132.163:INFO:task_producer.cpp(145)] [TaskProducer] TaskRunner set, DeliverTasks will run asynchronously
+[57272:52332:1122/174132.164:INFO:mojo_client.cpp(168)] [MojoClient] connected successfully
+[57272:52332:1122/174132.164:INFO:kernel_service_proxy.cpp(153)] [KernelServiceProxy] Mojo connected, ensure event client
+[57272:52332:1122/174132.164:INFO:kernel_service_proxy.cpp(189)] [KernelServiceProxy] SetEventClient dispatched to Server
+[57272:12220:1122/174132.202:INFO:kernel_lifecycle.cpp(152)] [kernel_lifecycle] Initialize succeeded dur_total=34ms dur_pb=1ms dur_kernel=34ms product_id=1.0.0.6233 platform=Windows 10.0.0.26200 ()
+[57272:12220:1122/174132.202:INFO:kernel_wrap.cc(135)] [kernel_wrap::InitEngine] success=1 status=0 dur_total=34ms dur_pb=1ms dur_kernel=34ms pb_ok=1
+[57272:12220:1122/174132.202:INFO:Utility.cpp(275)] correct_rule:0x1f00000
+[57272:12220:1122/174132.202:INFO:Utility.cpp(283)] fuzzy_rule:0
+[57272:12220:1122/174132.202:INFO:input_context.cpp(67)] OnProcessInited: yuncai-studio.exe
+[57272:12220:1122/174132.203:INFO:pyimmwrapper.cpp(796)] init:load plugin
+
+[57272:12220:1122/174132.203:INFO:pyimmwrapper.cpp(800)] init:user timer
+
+[57272:12220:1122/174132.289:INFO:pyimmwrapper.cpp(1042)] ImeSelect On
+[57272:12220:1122/174132.289:INFO:pyimmwrapper.cpp(1077)] ImeSetContext On
+[57272:12220:1122/174132.289:INFO:pyimmwrapper.cpp(1088)] [uidcache] OnFocus cache uid=1
+[57272:12220:1122/174132.289:INFO:bridge_policy_reader.cpp(113)] [BridgePolicyReader] no config json in registry, using defaults
+[57272:12220:1122/174132.289:INFO:bridge_supervisor.cpp(180)] [BridgeSupervisor] ctor, conn_blocked=0 proc=yuncai-studio.exe
+[57272:52332:1122/174132.289:INFO:bridge_supervisor.cpp(604)] [BridgeSupervisor] switch to backend=mojo
+[57272:52332:1122/174132.289:INFO:bridge_supervisor.cpp(233)] [BridgeSupervisor] init done, mojo_connected=1 backend=mojo
+[57272:12220:1122/174132.292:INFO:kernel_config_util.cpp(88)] correct_rule:0x1f00000
+[57272:12220:1122/174132.292:INFO:kernel_config_util.cpp(95)] fuzzy_rule:0
+[57272:12220:1122/174132.292:INFO:kernel_parameter_setter.cc(341)] [BatchSetter] Commit ok, item_count=32 bytes=276
+[57272:12220:1122/174132.292:INFO:kernel_parameter_setter.cc(146)] [KernelParameterSetter] NotifyKeyboardTypeChanged ok, keyboard_type=1
+[57272:12220:1122/174132.292:WARNING:kernel_parameter_setter.cc(150)] [KernelParameterSetter] NotifyDoublePinyinSchemeChanged failed, scheme=XiaoHe status=1
+[57272:12220:1122/174132.293:INFO:t_wndui.cpp(2001)] t_wndUi::OnSetContext:Focused
+[57272:12220:1122/174132.293:WARNING:t_skinfilemap.cpp(56)] SGRenderLog:CheckUpdate newMem.OpenMem failed, szNewMem:Local\Fyime_skin.v4.filemap.chatterflyime err:系统错误2: 系统找不到指定的文件。  
+打开Filemap失败: Local\Fyime_skin.v4.filemap.chatterflyime623384f4557
+[57272:12220:1122/174132.293:WARNING:t_skinfilemap.cpp(65)] SGRenderLog:CheckUpdate finish: old version:1
+[57272:12220:1122/174132.293:WARNING:t_skinfilemap.cpp(67)] SGRenderLog:CheckUpdate finish: new version:4
+[57272:12220:1122/174132.311:WARNING:t_uiextra.cpp(81)] [CANDHIDE] IsShowComp -> HIDE reason=comp_reset_delay_false process=yuncai-studio.exe
+[57272:12220:1122/174132.311:WARNING:t_uiextra.cpp(594)] [CANDHIDE] t_uiExtra::HideComp(delay-redraw) forceHide=0 thread=12220
+[57272:12220:1122/174132.313:INFO:t_wndui.cpp(2005)] t_wndUi::OnSetContext:UpdateStatus
+
+[57272:12220:1122/174132.314:WARNING:t_uiextra.cpp(594)] [CANDHIDE] t_uiExtra::HideComp(delay-redraw) forceHide=0 thread=12220
+[57272:12220:1122/174133.278:INFO:context_whitelist.cpp(150)] [ContextWhitelist] No cloud config, use defaults
+[57272:12220:1122/174133.280:INFO:pyimmwrapper.cpp(1186)] ImeSetContext Off
+[57272:12220:1122/174133.281:INFO:pyimmwrapper.cpp(1286)] [uidcache] OnKillFocus clear cache
+[57272:12220:1122/174133.281:WARNING:t_wndui.cpp(1487)] [CANDHIDE] t_wndUi::OnLostFocus, isInputing=0
+[57272:12220:1122/174133.281:WARNING:t_uiextra.cpp(938)] [CANDHIDE] t_uiExtra::HideAll thread=12220
+[57272:12220:1122/174133.281:WARNING:t_uiextra.cpp(594)] [CANDHIDE] t_uiExtra::HideComp(delay-redraw) forceHide=1 thread=12220
+[49004:48172:1122/174340.932:INFO:pyimmwrapper.cpp(622)] init:UE log
+
+[49004:48172:1122/174340.933:INFO:pyimmwrapper.cpp(647)] init:user env
+
+[49004:48172:1122/174340.933:INFO:pyimmwrapper.cpp(662)] init:env
+
+[49004:48172:1122/174340.933:INFO:pyimmwrapper.cpp(674)] init:uiresource
+
+[49004:48172:1122/174340.933:INFO:mainutils.cpp(78)] init:gdi plus
+[49004:48172:1122/174340.933:INFO:mainutils.cpp(89)] init:ui
+[49004:48172:1122/174340.933:INFO:pyimmwrapper.cpp(687)] init:add ui functin
+
+[49004:48172:1122/174340.933:INFO:pyimmwrapper.cpp(692)] init:load dict
+
+[49004:48172:1122/174340.934:INFO:shell_worker_thread.cpp(39)] [ShellWorkerThread] Started successfully
+[49004:48172:1122/174340.934:INFO:task_producer.cpp(145)] [TaskProducer] TaskRunner set, DeliverTasks will run asynchronously
+[49004:52816:1122/174340.936:INFO:mojo_client.cpp(168)] [MojoClient] connected successfully
+[49004:52816:1122/174340.936:INFO:kernel_service_proxy.cpp(153)] [KernelServiceProxy] Mojo connected, ensure event client
+[49004:52816:1122/174340.936:INFO:kernel_service_proxy.cpp(189)] [KernelServiceProxy] SetEventClient dispatched to Server
+[49004:48172:1122/174340.965:INFO:kernel_lifecycle.cpp(152)] [kernel_lifecycle] Initialize succeeded dur_total=29ms dur_pb=1ms dur_kernel=29ms product_id=1.0.0.6233 platform=Windows 10.0.0.26200 ()
+[49004:48172:1122/174340.965:INFO:kernel_wrap.cc(135)] [kernel_wrap::InitEngine] success=1 status=0 dur_total=29ms dur_pb=1ms dur_kernel=29ms pb_ok=1
+[49004:48172:1122/174340.965:INFO:Utility.cpp(275)] correct_rule:0x1f00000
+[49004:48172:1122/174340.965:INFO:Utility.cpp(283)] fuzzy_rule:0
+[49004:48172:1122/174340.965:INFO:input_context.cpp(67)] OnProcessInited: yuncai-studio.exe
+[49004:48172:1122/174340.967:INFO:pyimmwrapper.cpp(796)] init:load plugin
+
+[49004:48172:1122/174340.967:INFO:pyimmwrapper.cpp(800)] init:user timer
+
+[49004:48172:1122/174341.053:INFO:pyimmwrapper.cpp(1042)] ImeSelect On
+[49004:48172:1122/174341.053:INFO:pyimmwrapper.cpp(1077)] ImeSetContext On
+[49004:48172:1122/174341.053:INFO:pyimmwrapper.cpp(1088)] [uidcache] OnFocus cache uid=1
+[49004:48172:1122/174341.054:INFO:bridge_policy_reader.cpp(113)] [BridgePolicyReader] no config json in registry, using defaults
+[49004:48172:1122/174341.054:INFO:bridge_supervisor.cpp(180)] [BridgeSupervisor] ctor, conn_blocked=0 proc=yuncai-studio.exe
+[49004:52816:1122/174341.054:INFO:bridge_supervisor.cpp(604)] [BridgeSupervisor] switch to backend=mojo
+[49004:52816:1122/174341.054:INFO:bridge_supervisor.cpp(233)] [BridgeSupervisor] init done, mojo_connected=1 backend=mojo
+[49004:48172:1122/174341.056:INFO:kernel_config_util.cpp(88)] correct_rule:0x1f00000
+[49004:48172:1122/174341.056:INFO:kernel_config_util.cpp(95)] fuzzy_rule:0
+[49004:48172:1122/174341.057:INFO:kernel_parameter_setter.cc(341)] [BatchSetter] Commit ok, item_count=32 bytes=276
+[49004:48172:1122/174341.057:INFO:kernel_parameter_setter.cc(146)] [KernelParameterSetter] NotifyKeyboardTypeChanged ok, keyboard_type=1
+[49004:48172:1122/174341.057:WARNING:kernel_parameter_setter.cc(150)] [KernelParameterSetter] NotifyDoublePinyinSchemeChanged failed, scheme=XiaoHe status=1
+[49004:48172:1122/174341.058:INFO:t_wndui.cpp(2001)] t_wndUi::OnSetContext:Focused
+[49004:48172:1122/174341.058:WARNING:t_skinfilemap.cpp(56)] SGRenderLog:CheckUpdate newMem.OpenMem failed, szNewMem:Local\Fyime_skin.v4.filemap.chatterflyime err:系统错误2: 系统找不到指定的文件。  
+打开Filemap失败: Local\Fyime_skin.v4.filemap.chatterflyime623384f4557
+[49004:48172:1122/174341.058:WARNING:t_skinfilemap.cpp(65)] SGRenderLog:CheckUpdate finish: old version:1
+[49004:48172:1122/174341.058:WARNING:t_skinfilemap.cpp(67)] SGRenderLog:CheckUpdate finish: new version:4
+[49004:48172:1122/174341.078:WARNING:t_uiextra.cpp(81)] [CANDHIDE] IsShowComp -> HIDE reason=comp_reset_delay_false process=yuncai-studio.exe
+[49004:48172:1122/174341.078:WARNING:t_uiextra.cpp(594)] [CANDHIDE] t_uiExtra::HideComp(delay-redraw) forceHide=0 thread=48172
+[49004:48172:1122/174341.081:INFO:t_wndui.cpp(2005)] t_wndUi::OnSetContext:UpdateStatus
+
+[49004:48172:1122/174341.081:WARNING:t_uiextra.cpp(594)] [CANDHIDE] t_uiExtra::HideComp(delay-redraw) forceHide=0 thread=48172
+[49004:48172:1122/174342.043:INFO:context_whitelist.cpp(150)] [ContextWhitelist] No cloud config, use defaults
+[49004:48172:1122/174342.045:INFO:pyimmwrapper.cpp(1186)] ImeSetContext Off
+[49004:48172:1122/174342.045:INFO:pyimmwrapper.cpp(1286)] [uidcache] OnKillFocus clear cache
+[49004:48172:1122/174342.045:WARNING:t_wndui.cpp(1487)] [CANDHIDE] t_wndUi::OnLostFocus, isInputing=0
+[49004:48172:1122/174342.045:WARNING:t_uiextra.cpp(938)] [CANDHIDE] t_uiExtra::HideAll thread=48172
+[49004:48172:1122/174342.045:WARNING:t_uiextra.cpp(594)] [CANDHIDE] t_uiExtra::HideComp(delay-redraw) forceHide=1 thread=48172
+[57128:56968:1122/174458.152:INFO:pyimmwrapper.cpp(622)] init:UE log
+
+[57128:56968:1122/174458.152:INFO:pyimmwrapper.cpp(647)] init:user env
+
+[57128:56968:1122/174458.152:INFO:pyimmwrapper.cpp(662)] init:env
+
+[57128:56968:1122/174458.152:INFO:pyimmwrapper.cpp(674)] init:uiresource
+
+[57128:56968:1122/174458.153:INFO:mainutils.cpp(78)] init:gdi plus
+[57128:56968:1122/174458.153:INFO:mainutils.cpp(89)] init:ui
+[57128:56968:1122/174458.153:INFO:pyimmwrapper.cpp(687)] init:add ui functin
+
+[57128:56968:1122/174458.153:INFO:pyimmwrapper.cpp(692)] init:load dict
+
+[57128:56968:1122/174458.153:INFO:shell_worker_thread.cpp(39)] [ShellWorkerThread] Started successfully
+[57128:56968:1122/174458.153:INFO:task_producer.cpp(145)] [TaskProducer] TaskRunner set, DeliverTasks will run asynchronously
+[57128:55032:1122/174458.154:INFO:mojo_client.cpp(168)] [MojoClient] connected successfully
+[57128:55032:1122/174458.154:INFO:kernel_service_proxy.cpp(153)] [KernelServiceProxy] Mojo connected, ensure event client
+[57128:55032:1122/174458.154:INFO:kernel_service_proxy.cpp(189)] [KernelServiceProxy] SetEventClient dispatched to Server
+[57128:56968:1122/174458.187:INFO:kernel_lifecycle.cpp(152)] [kernel_lifecycle] Initialize succeeded dur_total=32ms dur_pb=1ms dur_kernel=32ms product_id=1.0.0.6233 platform=Windows 10.0.0.26200 ()
+[57128:56968:1122/174458.187:INFO:kernel_wrap.cc(135)] [kernel_wrap::InitEngine] success=1 status=0 dur_total=32ms dur_pb=1ms dur_kernel=32ms pb_ok=1
+[57128:56968:1122/174458.187:INFO:Utility.cpp(275)] correct_rule:0x1f00000
+[57128:56968:1122/174458.187:INFO:Utility.cpp(283)] fuzzy_rule:0
+[57128:56968:1122/174458.187:INFO:input_context.cpp(67)] OnProcessInited: yuncai-studio.exe
+[57128:56968:1122/174458.187:INFO:pyimmwrapper.cpp(796)] init:load plugin
+
+[57128:56968:1122/174458.187:INFO:pyimmwrapper.cpp(800)] init:user timer
+
+[57128:56968:1122/174458.273:INFO:pyimmwrapper.cpp(1042)] ImeSelect On
+[57128:56968:1122/174458.274:INFO:pyimmwrapper.cpp(1077)] ImeSetContext On
+[57128:56968:1122/174458.274:INFO:pyimmwrapper.cpp(1088)] [uidcache] OnFocus cache uid=1
+[57128:56968:1122/174458.274:INFO:bridge_policy_reader.cpp(113)] [BridgePolicyReader] no config json in registry, using defaults
+[57128:56968:1122/174458.274:INFO:bridge_supervisor.cpp(180)] [BridgeSupervisor] ctor, conn_blocked=0 proc=yuncai-studio.exe
+[57128:55032:1122/174458.274:INFO:bridge_supervisor.cpp(604)] [BridgeSupervisor] switch to backend=mojo
+[57128:55032:1122/174458.274:INFO:bridge_supervisor.cpp(233)] [BridgeSupervisor] init done, mojo_connected=1 backend=mojo
+[57128:56968:1122/174458.277:INFO:kernel_config_util.cpp(88)] correct_rule:0x1f00000
+[57128:56968:1122/174458.277:INFO:kernel_config_util.cpp(95)] fuzzy_rule:0
+[57128:56968:1122/174458.277:INFO:kernel_parameter_setter.cc(341)] [BatchSetter] Commit ok, item_count=32 bytes=276
+[57128:56968:1122/174458.277:INFO:kernel_parameter_setter.cc(146)] [KernelParameterSetter] NotifyKeyboardTypeChanged ok, keyboard_type=1
+[57128:56968:1122/174458.277:WARNING:kernel_parameter_setter.cc(150)] [KernelParameterSetter] NotifyDoublePinyinSchemeChanged failed, scheme=XiaoHe status=1
+[57128:56968:1122/174458.278:INFO:t_wndui.cpp(2001)] t_wndUi::OnSetContext:Focused
+[57128:56968:1122/174458.278:WARNING:t_skinfilemap.cpp(56)] SGRenderLog:CheckUpdate newMem.OpenMem failed, szNewMem:Local\Fyime_skin.v4.filemap.chatterflyime err:系统错误2: 系统找不到指定的文件。  
+打开Filemap失败: Local\Fyime_skin.v4.filemap.chatterflyime623384f4557
+[57128:56968:1122/174458.278:WARNING:t_skinfilemap.cpp(65)] SGRenderLog:CheckUpdate finish: old version:1
+[57128:56968:1122/174458.278:WARNING:t_skinfilemap.cpp(67)] SGRenderLog:CheckUpdate finish: new version:4
+[57128:56968:1122/174458.299:WARNING:t_uiextra.cpp(81)] [CANDHIDE] IsShowComp -> HIDE reason=comp_reset_delay_false process=yuncai-studio.exe
+[57128:56968:1122/174458.299:WARNING:t_uiextra.cpp(594)] [CANDHIDE] t_uiExtra::HideComp(delay-redraw) forceHide=0 thread=56968
+[57128:56968:1122/174458.303:INFO:t_wndui.cpp(2005)] t_wndUi::OnSetContext:UpdateStatus
+
+[57128:56968:1122/174458.303:WARNING:t_uiextra.cpp(594)] [CANDHIDE] t_uiExtra::HideComp(delay-redraw) forceHide=0 thread=56968
+[57128:56968:1122/174459.010:INFO:context_whitelist.cpp(150)] [ContextWhitelist] No cloud config, use defaults
+[57128:56968:1122/174459.011:INFO:pyimmwrapper.cpp(1186)] ImeSetContext Off
+[57128:56968:1122/174459.011:INFO:pyimmwrapper.cpp(1286)] [uidcache] OnKillFocus clear cache
+[57128:56968:1122/174459.011:WARNING:t_wndui.cpp(1487)] [CANDHIDE] t_wndUi::OnLostFocus, isInputing=0
+[57128:56968:1122/174459.011:WARNING:t_uiextra.cpp(938)] [CANDHIDE] t_uiExtra::HideAll thread=56968
+[57128:56968:1122/174459.011:WARNING:t_uiextra.cpp(594)] [CANDHIDE] t_uiExtra::HideComp(delay-redraw) forceHide=1 thread=56968
+[49764:59192:1122/175750.687:INFO:pyimmwrapper.cpp(622)] init:UE log
+
+[49764:59192:1122/175750.687:INFO:pyimmwrapper.cpp(647)] init:user env
+
+[49764:59192:1122/175750.687:INFO:pyimmwrapper.cpp(662)] init:env
+
+[49764:59192:1122/175750.688:INFO:pyimmwrapper.cpp(674)] init:uiresource
+
+[49764:59192:1122/175750.688:INFO:mainutils.cpp(78)] init:gdi plus
+[49764:59192:1122/175750.688:INFO:mainutils.cpp(89)] init:ui
+[49764:59192:1122/175750.688:INFO:pyimmwrapper.cpp(687)] init:add ui functin
+
+[49764:59192:1122/175750.688:INFO:pyimmwrapper.cpp(692)] init:load dict
+
+[49764:59192:1122/175750.688:INFO:shell_worker_thread.cpp(39)] [ShellWorkerThread] Started successfully
+[49764:59192:1122/175750.688:INFO:task_producer.cpp(145)] [TaskProducer] TaskRunner set, DeliverTasks will run asynchronously
+[49764:55316:1122/175750.690:INFO:mojo_client.cpp(168)] [MojoClient] connected successfully
+[49764:55316:1122/175750.690:INFO:kernel_service_proxy.cpp(153)] [KernelServiceProxy] Mojo connected, ensure event client
+[49764:55316:1122/175750.690:INFO:kernel_service_proxy.cpp(189)] [KernelServiceProxy] SetEventClient dispatched to Server
+[49764:59192:1122/175750.735:INFO:kernel_lifecycle.cpp(152)] [kernel_lifecycle] Initialize succeeded dur_total=41ms dur_pb=1ms dur_kernel=41ms product_id=1.0.0.6233 platform=Windows 10.0.0.26200 ()
+[49764:59192:1122/175750.735:INFO:kernel_wrap.cc(135)] [kernel_wrap::InitEngine] success=1 status=0 dur_total=41ms dur_pb=1ms dur_kernel=41ms pb_ok=1
+[49764:59192:1122/175750.735:INFO:Utility.cpp(275)] correct_rule:0x1f00000
+[49764:59192:1122/175750.735:INFO:Utility.cpp(283)] fuzzy_rule:0
+[49764:59192:1122/175750.735:INFO:input_context.cpp(67)] OnProcessInited: yuncai-studio.exe
+[49764:59192:1122/175750.735:INFO:pyimmwrapper.cpp(796)] init:load plugin
+
+[49764:59192:1122/175750.735:INFO:pyimmwrapper.cpp(800)] init:user timer
+
+[49764:59192:1122/175750.864:INFO:pyimmwrapper.cpp(1042)] ImeSelect On
+[49764:59192:1122/175750.865:INFO:pyimmwrapper.cpp(1077)] ImeSetContext On
+[49764:59192:1122/175750.865:INFO:pyimmwrapper.cpp(1088)] [uidcache] OnFocus cache uid=1
+[49764:59192:1122/175750.866:INFO:bridge_policy_reader.cpp(113)] [BridgePolicyReader] no config json in registry, using defaults
+[49764:59192:1122/175750.866:INFO:bridge_supervisor.cpp(180)] [BridgeSupervisor] ctor, conn_blocked=0 proc=yuncai-studio.exe
+[49764:55316:1122/175750.866:INFO:bridge_supervisor.cpp(604)] [BridgeSupervisor] switch to backend=mojo
+[49764:55316:1122/175750.866:INFO:bridge_supervisor.cpp(233)] [BridgeSupervisor] init done, mojo_connected=1 backend=mojo
+[49764:59192:1122/175750.870:INFO:kernel_config_util.cpp(88)] correct_rule:0x1f00000
+[49764:59192:1122/175750.870:INFO:kernel_config_util.cpp(95)] fuzzy_rule:0
+[49764:59192:1122/175750.870:INFO:kernel_parameter_setter.cc(341)] [BatchSetter] Commit ok, item_count=32 bytes=276
+[49764:59192:1122/175750.870:INFO:kernel_parameter_setter.cc(146)] [KernelParameterSetter] NotifyKeyboardTypeChanged ok, keyboard_type=1
+[49764:59192:1122/175750.870:WARNING:kernel_parameter_setter.cc(150)] [KernelParameterSetter] NotifyDoublePinyinSchemeChanged failed, scheme=XiaoHe status=1
+[49764:59192:1122/175750.872:INFO:t_wndui.cpp(2001)] t_wndUi::OnSetContext:Focused
+[49764:59192:1122/175750.872:WARNING:t_skinfilemap.cpp(63)] SGRenderLog:CheckUpdate newMem.OpenMem Suc, szNewMem:Local\Fyime_skin.v5.filemap.chatterflyime
+[49764:59192:1122/175750.872:WARNING:t_skinfilemap.cpp(65)] SGRenderLog:CheckUpdate finish: old version:1
+[49764:59192:1122/175750.872:WARNING:t_skinfilemap.cpp(67)] SGRenderLog:CheckUpdate finish: new version:5
+[49764:59192:1122/175750.896:WARNING:t_uiextra.cpp(81)] [CANDHIDE] IsShowComp -> HIDE reason=comp_reset_delay_false process=yuncai-studio.exe
+[49764:59192:1122/175750.896:WARNING:t_uiextra.cpp(594)] [CANDHIDE] t_uiExtra::HideComp(delay-redraw) forceHide=0 thread=59192
+[49764:59192:1122/175750.901:INFO:t_wndui.cpp(2005)] t_wndUi::OnSetContext:UpdateStatus
+
+[49764:59192:1122/175750.902:WARNING:t_uiextra.cpp(594)] [CANDHIDE] t_uiExtra::HideComp(delay-redraw) forceHide=0 thread=59192
+[49764:59192:1122/175751.969:INFO:context_whitelist.cpp(150)] [ContextWhitelist] No cloud config, use defaults
+[49764:59192:1122/175751.971:INFO:pyimmwrapper.cpp(1186)] ImeSetContext Off
+[49764:59192:1122/175751.971:INFO:pyimmwrapper.cpp(1286)] [uidcache] OnKillFocus clear cache
+[49764:59192:1122/175751.971:WARNING:t_wndui.cpp(1487)] [CANDHIDE] t_wndUi::OnLostFocus, isInputing=0
+[49764:59192:1122/175751.972:WARNING:t_uiextra.cpp(938)] [CANDHIDE] t_uiExtra::HideAll thread=59192
+[49764:59192:1122/175751.972:WARNING:t_uiextra.cpp(594)] [CANDHIDE] t_uiExtra::HideComp(delay-redraw) forceHide=1 thread=59192
