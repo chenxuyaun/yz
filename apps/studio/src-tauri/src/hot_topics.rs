@@ -26,6 +26,7 @@ pub struct LiveHotTopic {
     pub source_type: String,
     pub source_label: String,
     pub original_url: String,
+    pub cover_url: Option<String>,
     pub author_name: String,
     pub likes: Option<u64>,
     pub favorites: Option<u64>,
@@ -138,6 +139,22 @@ fn infer_target_platform(category: &str, default_platform: &str) -> String {
     }
 }
 
+fn normalize_cover_url(raw: Option<&str>) -> Option<String> {
+    let trimmed = raw?.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if trimmed.starts_with("//") {
+        Some(format!("https:{trimmed}"))
+    } else if let Some(rest) = trimmed.strip_prefix("http://") {
+        Some(format!("https://{rest}"))
+    } else if trimmed.starts_with("https://") {
+        Some(trimmed.to_owned())
+    } else {
+        None
+    }
+}
+
 fn format_hot_value(val: u64) -> String {
     if val >= 10_000 {
         format!("{:.1}万", val as f64 / 10_000.0)
@@ -187,6 +204,11 @@ pub fn parse_toutiao_hot(val: &Value, now: u64, limit: usize) -> Vec<LiveHotTopi
                 .filter(|s| s.starts_with("http"))
                 .map(ToOwned::to_owned)
                 .unwrap_or_else(|| format!("https://www.toutiao.com/search/?keyword={}", url_encode(word)));
+            let cover_url = normalize_cover_url(
+                item.pointer("/Image/url")
+                    .and_then(|v| v.as_str())
+                    .or_else(|| item.get("Image").and_then(|v| v.as_str())),
+            );
             let category = infer_category(word);
             let score = ((hot as f64 / 350_000.0).min(100.0).max(60.0)) as u64;
             Some(LiveHotTopic {
@@ -199,6 +221,7 @@ pub fn parse_toutiao_hot(val: &Value, now: u64, limit: usize) -> Vec<LiveHotTopi
                 source_type: "platform".to_owned(),
                 source_label: "今日头条热榜".to_owned(),
                 original_url: url,
+                cover_url,
                 author_name: "今日头条热榜".to_owned(),
                 likes: None,
                 favorites: None,
@@ -247,6 +270,7 @@ pub fn parse_bilibili_popular(val: &Value, now: u64, limit: usize) -> Vec<LiveHo
                 .and_then(|v| v.as_u64())
                 .map(|s| s * 1000)
                 .unwrap_or(now);
+            let cover_url = normalize_cover_url(item.get("pic").and_then(|v| v.as_str()));
             let category = infer_category(&format!("{title} {desc}"));
             let platform = infer_target_platform(category, "douyin");
             let score = ((views as f64 / 20_000.0).min(98.0).max(62.0)) as u64;
@@ -264,6 +288,7 @@ pub fn parse_bilibili_popular(val: &Value, now: u64, limit: usize) -> Vec<LiveHo
                 source_type: "platform".to_owned(),
                 source_label: "B站全站热门".to_owned(),
                 original_url: format!("https://www.bilibili.com/video/{bvid}"),
+                cover_url,
                 author_name: format!("B站 · {owner}"),
                 likes,
                 favorites,
@@ -312,6 +337,7 @@ pub fn parse_baidu_hot(val: &Value, now: u64, limit: usize) -> Vec<LiveHotTopic>
                 .filter(|s| s.starts_with("http"))
                 .map(ToOwned::to_owned)
                 .unwrap_or_else(|| format!("https://www.baidu.com/s?wd={}", url_encode(word)));
+            let cover_url = normalize_cover_url(item.get("img").and_then(|v| v.as_str()));
             let category = infer_category(&format!("{word} {desc}"));
             let platform = infer_target_platform(category, "xiaohongshu");
             let score = ((num as f64 / 75_000.0).min(95.0).max(56.0)) as u64;
@@ -333,6 +359,7 @@ pub fn parse_baidu_hot(val: &Value, now: u64, limit: usize) -> Vec<LiveHotTopic>
                 source_type: "platform".to_owned(),
                 source_label: "百度实时热搜".to_owned(),
                 original_url: url,
+                cover_url,
                 author_name: "百度实时热搜".to_owned(),
                 likes: None,
                 favorites: None,

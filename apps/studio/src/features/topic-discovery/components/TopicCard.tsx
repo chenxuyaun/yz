@@ -95,6 +95,8 @@ export function TopicCard({
           <img
             src={topic.coverUrl}
             alt=""
+            loading="lazy"
+            referrerPolicy="no-referrer"
             className="h-[88px] w-[76px] shrink-0 rounded-[12px] object-cover ring-1 ring-black/[0.04]"
           />
         ) : (

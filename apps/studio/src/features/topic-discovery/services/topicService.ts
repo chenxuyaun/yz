@@ -28,6 +28,7 @@ export interface LiveHotTopicDto {
   sourceType: "platform";
   sourceLabel: string;
   originalUrl: string;
+  coverUrl?: string | null;
   authorName: string;
   likes: number | null;
   favorites: number | null;
@@ -120,6 +121,7 @@ export function mapLiveDtoToTopic(dto: LiveHotTopicDto): Topic {
     platform: dto.platform,
     sourceType: "platform",
     originalUrl: dto.originalUrl,
+    coverUrl: dto.coverUrl || undefined,
     authorName: dto.authorName,
     authorFollowers: null,
     likes: dto.likes,
