@@ -20,14 +20,18 @@ use std::process::{Child, Command, Stdio};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use base64::Engine as _;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use crate::models;
 
 const DSH_WEB_PORT: u16 = 3080;
 const MAGPIE_DEFAULT_BASE: &str = "http://127.0.0.1:3425/v1";
 const MAX_HTTP_ERROR_CHARS: usize = 200;
+const MAX_CHAT_VISION_IMAGES: usize = 4;
+const MAX_CHAT_VISION_IMAGE_BYTES: u64 = 20 * 1024 * 1024;
+const MAX_CHAT_VISION_TOTAL_BYTES: u64 = 40 * 1024 * 1024;
 
 /// DSH Web 守护进程托管（用户主动拉起时才启动，退出时随宿主关闭）。
 static DSH_WEB_CHILD: OnceLock<Mutex<Option<Child>>> = OnceLock::new();
@@ -252,9 +256,8 @@ fn parse_dsh_settings_models_with_env(
     let mut in_models = false;
     let mut current_model: Option<DshYamlModel> = None;
 
-    let flush_model = |prov_id: &str,
-                       prov: &mut PartialProvider,
-                       cur: &mut Option<DshYamlModel>| {
+    let flush_model =
+        |prov_id: &str, prov: &mut PartialProvider, cur: &mut Option<DshYamlModel>| {
         if let Some(mut m) = cur.take() {
             m.provider_key = prov_id.to_owned();
             m.provider_name = if prov.display_name.is_empty() {
@@ -290,7 +293,12 @@ fn parse_dsh_settings_models_with_env(
         let indent = raw.len() - raw.trim_start().len();
 
         if indent == 0 {
-            flush_provider(&mut current_provider_id, &mut current_provider, &mut current_model, &mut out);
+            flush_provider(
+                &mut current_provider_id,
+                &mut current_provider,
+                &mut current_model,
+                &mut out,
+            );
             in_llm_section = stripped.starts_with("llm-pi-ai:");
             in_providers = false;
             in_models = false;
@@ -301,7 +309,12 @@ fn parse_dsh_settings_models_with_env(
         }
 
         if indent == 2 {
-            flush_provider(&mut current_provider_id, &mut current_provider, &mut current_model, &mut out);
+            flush_provider(
+                &mut current_provider_id,
+                &mut current_provider,
+                &mut current_model,
+                &mut out,
+            );
             in_providers = stripped.starts_with("providers:");
             in_models = false;
             continue;
@@ -311,7 +324,12 @@ fn parse_dsh_settings_models_with_env(
         }
 
         if indent == 4 && stripped.ends_with(':') {
-            flush_provider(&mut current_provider_id, &mut current_provider, &mut current_model, &mut out);
+            flush_provider(
+                &mut current_provider_id,
+                &mut current_provider,
+                &mut current_model,
+                &mut out,
+            );
             current_provider_id = Some(stripped.trim_end_matches(':').trim().to_owned());
             in_models = false;
             continue;
@@ -381,13 +399,21 @@ fn parse_dsh_settings_models_with_env(
         }
     }
 
-    flush_provider(&mut current_provider_id, &mut current_provider, &mut current_model, &mut out);
+    flush_provider(
+        &mut current_provider_id,
+        &mut current_provider,
+        &mut current_model,
+        &mut out,
+    );
     // 去重相同 model.id（magpie 与 magpie-responses 可能重用同一 model id）
     let mut seen = BTreeSet::new();
-    out.into_iter().filter(|m| seen.insert(m.id.clone())).collect()
+    out.into_iter()
+        .filter(|m| seen.insert(m.id.clone()))
+        .collect()
 }
 
-static DSH_MODELS_CACHE: OnceLock<Mutex<Option<(PathBuf, Instant, Vec<DshYamlModel>)>>> = OnceLock::new();
+static DSH_MODELS_CACHE: OnceLock<Mutex<Option<(PathBuf, Instant, Vec<DshYamlModel>)>>> =
+    OnceLock::new();
 static ROUTER_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
 
 fn router_mutex() -> &'static Mutex<()> {
@@ -426,6 +452,146 @@ pub fn load_dsh_models_from_disk() -> Vec<DshYamlModel> {
 pub struct ChatMessageInput {
     pub role: String,
     pub content: String,
+}
+
+/// 校验聊天视觉输入路径并返回 canonical 路径。只允许读取应用数据目录内的图片，
+/// 同时限制图片数量、格式、单文件与本轮总大小，避免路径逃逸和超大请求体。
+pub fn validate_chat_image_paths(root: &Path, paths: &[String]) -> Result<Vec<PathBuf>, String> {
+    if paths.len() > MAX_CHAT_VISION_IMAGES {
+        return Err(format!("一次最多发送 {MAX_CHAT_VISION_IMAGES} 张图片"));
+    }
+    let canonical_root = root
+        .canonicalize()
+        .map_err(|_| "无法校验云章数据目录，图片未发送".to_owned())?;
+    let mut total_bytes = 0u64;
+    let mut result = Vec::with_capacity(paths.len());
+    for raw in paths {
+        let raw = raw.trim();
+        if raw.is_empty() {
+            return Err("图片路径为空，请移除后重新添加图片".to_owned());
+        }
+        let path = Path::new(raw)
+            .canonicalize()
+            .map_err(|_| "有一张参考图片已不存在，请重新添加后发送".to_owned())?;
+        if !path.starts_with(&canonical_root) {
+            return Err("出于安全考虑，对话只能读取云章数据目录内的图片".to_owned());
+        }
+        if !path.is_file() {
+            return Err("参考图片不是可读取的文件，请重新添加".to_owned());
+        }
+        let ext = path
+            .extension()
+            .and_then(|value| value.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        if !matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp" | "gif") {
+            return Err("视觉问答仅支持 PNG、JPG、WebP 或 GIF 图片".to_owned());
+        }
+        let size = std::fs::metadata(&path)
+            .map_err(|_| "无法读取参考图片信息，请重新添加".to_owned())?
+            .len();
+        if size == 0 || size > MAX_CHAT_VISION_IMAGE_BYTES {
+            return Err("单张图片为空或超过 20 MB，请更换或压缩后再试".to_owned());
+        }
+        total_bytes = total_bytes.saturating_add(size);
+        if total_bytes > MAX_CHAT_VISION_TOTAL_BYTES {
+            return Err("本轮图片总大小超过 40 MB，请减少图片或先压缩".to_owned());
+        }
+        let normalized = normalize_windows_verbatim_path(&path);
+        if !result.contains(&normalized) {
+            result.push(normalized);
+        }
+    }
+    Ok(result)
+}
+
+/// `canonicalize` returns Windows verbatim paths (`\\?\C:\...`). They work for Rust I/O,
+/// but leaking them into persisted UI attachment paths breaks normal file URL conversion.
+fn normalize_windows_verbatim_path(path: &Path) -> PathBuf {
+    #[cfg(windows)]
+    {
+        let value = path.to_string_lossy();
+        if let Some(unc) = value.strip_prefix(r"\\?\UNC\") {
+            return PathBuf::from(format!(r"\\{unc}"));
+        }
+        if let Some(local) = value.strip_prefix(r"\\?\") {
+            return PathBuf::from(local);
+        }
+    }
+    path.to_path_buf()
+}
+
+fn chat_image_mime(path: &Path) -> &'static str {
+    match path
+        .extension()
+        .and_then(|value| value.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "jpg" | "jpeg" => "image/jpeg",
+        "webp" => "image/webp",
+        "gif" => "image/gif",
+        _ => "image/png",
+    }
+}
+
+fn chat_wire_messages(
+    root: &Path,
+    messages: &[ChatMessageInput],
+    image_paths: &[PathBuf],
+) -> Result<Vec<Value>, String> {
+    if messages.is_empty() {
+        return Err("没有可发送的消息内容".to_owned());
+    }
+    let validated = if image_paths.is_empty() {
+        Vec::new()
+    } else {
+        let raw = image_paths
+            .iter()
+            .map(|path| path.to_string_lossy().into_owned())
+            .collect::<Vec<_>>();
+        validate_chat_image_paths(root, &raw)?
+    };
+    let image_message_index = if validated.is_empty() {
+        None
+    } else {
+        Some(
+            messages
+                .iter()
+                .rposition(|message| message.role == "user")
+                .ok_or_else(|| "视觉输入缺少对应的用户消息".to_owned())?,
+        )
+    };
+    let mut image_parts = Vec::with_capacity(validated.len());
+    for path in &validated {
+        let bytes =
+            std::fs::read(path).map_err(|_| "读取参考图片失败，请重新添加后再试".to_owned())?;
+        let data_url = format!(
+            "data:{};base64,{}",
+            chat_image_mime(path),
+            base64::engine::general_purpose::STANDARD.encode(bytes)
+        );
+        image_parts.push(json!({ "type": "image_url", "image_url": { "url": data_url } }));
+    }
+
+    let mut wire = Vec::with_capacity(messages.len());
+    for (index, message) in messages.iter().enumerate() {
+        if Some(index) == image_message_index {
+            let mut content = Vec::with_capacity(image_parts.len() + 1);
+            if !message.content.trim().is_empty() {
+                content.push(json!({ "type": "text", "text": message.content }));
+            }
+            content.extend(image_parts.iter().cloned());
+            wire.push(json!({ "role": message.role, "content": content }));
+        } else if !message.content.trim().is_empty() {
+            wire.push(json!({ "role": message.role, "content": message.content }));
+        }
+    }
+    if wire.is_empty() {
+        return Err("没有可发送的消息内容".to_owned());
+    }
+    Ok(wire)
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -554,7 +720,10 @@ pub fn resolve_chat_endpoint(
         let base_url = env_base.trim().to_owned();
         if !base_url.is_empty() {
             yz_kernel::validate_credential_url(&base_url, false)?;
-            let key = std::env::var("YC_CHAT_KEY").unwrap_or_default().trim().to_owned();
+            let key = std::env::var("YC_CHAT_KEY")
+                .unwrap_or_default()
+                .trim()
+                .to_owned();
             let env_model = std::env::var("YC_CHAT_MODEL")
                 .ok()
                 .map(|s| s.trim().to_owned())
@@ -597,7 +766,11 @@ pub fn resolve_chat_endpoint(
             let local_magpie = is_local_magpie(&base);
             let key = if !found.api_key_env.is_empty() {
                 resolve_dsh_env_secret(&found.api_key_env)
-                    .or_else(|| local_magpie.then(|| resolve_dsh_env_secret("MAGPIE_GATEWAY_KEY")).flatten())
+                    .or_else(|| {
+                        local_magpie
+                            .then(|| resolve_dsh_env_secret("MAGPIE_GATEWAY_KEY"))
+                            .flatten()
+                    })
                     .unwrap_or_default()
             } else if local_magpie {
                 resolve_dsh_env_secret("MAGPIE_GATEWAY_KEY").unwrap_or_default()
@@ -694,6 +867,33 @@ pub fn chat_complete_v2_stream<F>(
     max_tokens: Option<u32>,
     temperature: Option<f32>,
     cancel: &std::sync::atomic::AtomicBool,
+    on_delta: F,
+) -> Result<ChatStreamOutcome, String>
+where
+    F: FnMut(&str, &str),
+{
+    chat_complete_v2_stream_with_images(
+        root,
+        messages,
+        provider_id,
+        model_override,
+        max_tokens,
+        temperature,
+        cancel,
+        &[],
+        on_delta,
+    )
+}
+
+pub fn chat_complete_v2_stream_with_images<F>(
+    root: &Path,
+    messages: &[ChatMessageInput],
+    provider_id: Option<&str>,
+    model_override: Option<&str>,
+    max_tokens: Option<u32>,
+    temperature: Option<f32>,
+    cancel: &std::sync::atomic::AtomicBool,
+    image_paths: &[PathBuf],
     mut on_delta: F,
 ) -> Result<ChatStreamOutcome, String>
 where
@@ -702,14 +902,7 @@ where
     use std::io::{BufRead, BufReader};
     use std::sync::atomic::Ordering;
 
-    if messages.is_empty() || messages.iter().all(|m| m.content.trim().is_empty()) {
-        return Err("没有可发送的消息内容".to_owned());
-    }
-    let wire_messages: Vec<Value> = messages
-        .iter()
-        .filter(|m| !m.content.trim().is_empty())
-        .map(|m| json!({ "role": m.role, "content": m.content }))
-        .collect();
+    let wire_messages = chat_wire_messages(root, messages, image_paths)?;
 
     let endpoint = match model_override {
         Some(m) => match models::chat_service_by_model(root, m) {
@@ -717,7 +910,12 @@ where
                 let key = resolve_key_with_dsh_fallback(&base_url, maybe_key);
                 if !key.is_empty() || is_local_magpie(&base_url) {
                     yz_kernel::validate_credential_url(&base_url, false)?;
-                    ResolvedChatEndpoint { label, base_url, model, key }
+                    ResolvedChatEndpoint {
+                        label,
+                        base_url,
+                        model,
+                        key,
+                    }
                 } else {
                     resolve_chat_endpoint(root, provider_id, model_override)?
                 }
@@ -740,7 +938,10 @@ where
         payload["temperature"] = json!(temp);
     }
 
-    let url = format!("{}/chat/completions", endpoint.base_url.trim_end_matches('/'));
+    let url = format!(
+        "{}/chat/completions",
+        endpoint.base_url.trim_end_matches('/')
+    );
     let started = Instant::now();
     let mut req = ureq::post(&url)
         .set("Content-Type", "application/json")
@@ -762,6 +963,12 @@ where
             } else {
                 reason.chars().take(MAX_HTTP_ERROR_CHARS).collect()
             };
+            if !image_paths.is_empty() && matches!(code, 400 | 413 | 415 | 422) {
+                return Err(format!(
+                    "带图请求被模型服务拒绝（{}，HTTP {code}）：{brief}。请确认当前模型支持视觉输入，或减少图片大小/数量。",
+                    endpoint.label
+                ));
+            }
             return Err(format!("对话请求失败（{}）：{brief}", endpoint.label));
         }
         Err(ureq::Error::Transport(err)) => {
@@ -777,15 +984,28 @@ where
         let body: Value = response
             .into_json()
             .map_err(|e| format!("模型响应不是有效 JSON：{e}"))?;
-        let choice = body.get("choices").and_then(|c| c.as_array()).and_then(|arr| arr.first());
+        let choice = body
+            .get("choices")
+            .and_then(|c| c.as_array())
+            .and_then(|arr| arr.first());
         let message = choice.and_then(|c| c.get("message"));
         let finish_reason = choice
             .and_then(|c| c.get("finish_reason"))
             .and_then(|v| v.as_str())
             .unwrap_or("stop")
             .to_owned();
-        let raw_content = message.and_then(|m| m.get("content")).and_then(|v| v.as_str()).unwrap_or("").trim().to_owned();
-        let reasoning = message.and_then(|m| m.get("reasoning_content")).and_then(|v| v.as_str()).unwrap_or("").trim().to_owned();
+        let raw_content = message
+            .and_then(|m| m.get("content"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_owned();
+        let reasoning = message
+            .and_then(|m| m.get("reasoning_content"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_owned();
         let content = if !raw_content.is_empty() {
             raw_content
         } else if !reasoning.is_empty() {
@@ -795,9 +1015,18 @@ where
             return Err("模型返回内容为空".to_owned());
         };
         let usage = body.get("usage");
-        let prompt_tokens = usage.and_then(|u| u.get("prompt_tokens")).and_then(|v| v.as_u64()).unwrap_or(0);
-        let completion_tokens = usage.and_then(|u| u.get("completion_tokens")).and_then(|v| v.as_u64()).unwrap_or(0);
-        let total_tokens = usage.and_then(|u| u.get("total_tokens")).and_then(|v| v.as_u64()).unwrap_or(prompt_tokens + completion_tokens);
+        let prompt_tokens = usage
+            .and_then(|u| u.get("prompt_tokens"))
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0);
+        let completion_tokens = usage
+            .and_then(|u| u.get("completion_tokens"))
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0);
+        let total_tokens = usage
+            .and_then(|u| u.get("total_tokens"))
+            .and_then(|v| v.as_u64())
+            .unwrap_or(prompt_tokens + completion_tokens);
         record_model_stat(root, &endpoint.model, true, latency_ms, total_tokens);
         return Ok(ChatStreamOutcome {
             response: ChatV2Response {
@@ -834,7 +1063,9 @@ where
             break;
         }
         line.clear();
-        let n = reader.read_line(&mut line).map_err(|e| format!("读取流式响应中断：{e}"))?;
+        let n = reader
+            .read_line(&mut line)
+            .map_err(|e| format!("读取流式响应中断：{e}"))?;
         if n == 0 {
             break;
         }
@@ -857,21 +1088,41 @@ where
         let Ok(chunk) = serde_json::from_str::<Value>(data) else {
             continue;
         };
-        if let Some(m) = chunk.get("model").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
+        if let Some(m) = chunk
+            .get("model")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+        {
             response_model = m.to_owned();
         }
         if let Some(u) = chunk.get("usage") {
-            prompt_tokens = u.get("prompt_tokens").and_then(|v| v.as_u64()).unwrap_or(prompt_tokens);
-            completion_tokens = u.get("completion_tokens").and_then(|v| v.as_u64()).unwrap_or(completion_tokens);
-            total_tokens = u.get("total_tokens").and_then(|v| v.as_u64()).unwrap_or(prompt_tokens + completion_tokens);
+            prompt_tokens = u
+                .get("prompt_tokens")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(prompt_tokens);
+            completion_tokens = u
+                .get("completion_tokens")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(completion_tokens);
+            total_tokens = u
+                .get("total_tokens")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(prompt_tokens + completion_tokens);
         }
-        if let Some(choice) = chunk.get("choices").and_then(|c| c.as_array()).and_then(|a| a.first()) {
+        if let Some(choice) = chunk
+            .get("choices")
+            .and_then(|c| c.as_array())
+            .and_then(|a| a.first())
+        {
             if let Some(fr) = choice.get("finish_reason").and_then(|v| v.as_str()) {
                 finish_reason = fr.to_owned();
             }
             if let Some(delta) = choice.get("delta") {
                 let dc = delta.get("content").and_then(|v| v.as_str()).unwrap_or("");
-                let dr = delta.get("reasoning_content").and_then(|v| v.as_str()).unwrap_or("");
+                let dr = delta
+                    .get("reasoning_content")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
                 if !dc.is_empty() || !dr.is_empty() {
                     content_acc.push_str(dc);
                     reasoning_acc.push_str(dr);
@@ -923,6 +1174,27 @@ pub fn chat_complete_v2_blocking(
     )
 }
 
+pub fn chat_complete_v2_blocking_with_images(
+    root: &Path,
+    messages: &[ChatMessageInput],
+    provider_id: Option<&str>,
+    model_override: Option<&str>,
+    max_tokens: Option<u32>,
+    temperature: Option<f32>,
+    image_paths: &[PathBuf],
+) -> Result<ChatV2Response, String> {
+    chat_complete_v2_with_timeout_and_images(
+        root,
+        messages,
+        provider_id,
+        model_override,
+        max_tokens,
+        temperature,
+        image_paths,
+        Duration::from_secs(90),
+    )
+}
+
 fn chat_complete_v2_with_timeout(
     root: &Path,
     messages: &[ChatMessageInput],
@@ -932,10 +1204,30 @@ fn chat_complete_v2_with_timeout(
     temperature: Option<f32>,
     timeout: Duration,
 ) -> Result<ChatV2Response, String> {
+    chat_complete_v2_with_timeout_and_images(
+        root,
+        messages,
+        provider_id,
+        model_override,
+        max_tokens,
+        temperature,
+        &[],
+        timeout,
+    )
+}
+
+fn chat_complete_v2_with_timeout_and_images(
+    root: &Path,
+    messages: &[ChatMessageInput],
+    provider_id: Option<&str>,
+    model_override: Option<&str>,
+    max_tokens: Option<u32>,
+    temperature: Option<f32>,
+    image_paths: &[PathBuf],
+    timeout: Duration,
+) -> Result<ChatV2Response, String> {
     if messages.is_empty()
-        || messages
-            .iter()
-            .all(|m| m.content.trim().is_empty())
+        || messages.iter().all(|m| m.content.trim().is_empty()) && image_paths.is_empty()
     {
         return Err("没有可发送的消息内容".to_owned());
     }
@@ -944,8 +1236,14 @@ fn chat_complete_v2_with_timeout(
     // 这里让「未显式指定 provider/model」的调用（saios_store 的 AI 助手、
     // RAG 问答等）按路由器的主模型 + 回退链选择并重试；对话页等显式传了
     // 模型的调用保持原优先级不变。
-    let router_candidates = if provider_id.map(str::trim).filter(|s| !s.is_empty()).is_none()
-        && model_override.map(str::trim).filter(|s| !s.is_empty()).is_none()
+    let router_candidates = if provider_id
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .is_none()
+        && model_override
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .is_none()
     {
         let cfg = load_router_config(root);
         let mut chain: Vec<String> = Vec::new();
@@ -966,16 +1264,17 @@ fn chat_complete_v2_with_timeout(
         Vec::new()
     };
 
-    let wire_messages: Vec<Value> = messages
-        .iter()
-        .filter(|m| !m.content.trim().is_empty())
-        .map(|m| json!({ "role": m.role, "content": m.content }))
-        .collect();
+    let wire_messages = chat_wire_messages(root, messages, image_paths)?;
 
     let candidates: Vec<Option<&str>> = if router_candidates.is_empty() {
         vec![None]
     } else {
-        router_candidates.iter().map(|m| Some(m.as_str())).collect()
+        // 优先尊重「模型中心」当前设置的默认对话服务，失败后再按 model-router.json 回退链重试
+        let mut all: Vec<Option<&str>> = vec![None];
+        for m in &router_candidates {
+            all.push(Some(m.as_str()));
+        }
+        all
     };
     let router_gated = !router_candidates.is_empty();
     let total = candidates.len();
@@ -1068,7 +1367,10 @@ fn chat_once_attempt(
         payload["temperature"] = json!(temp);
     }
 
-    let url = format!("{}/chat/completions", endpoint.base_url.trim_end_matches('/'));
+    let url = format!(
+        "{}/chat/completions",
+        endpoint.base_url.trim_end_matches('/')
+    );
     let started = Instant::now();
     let mut req = ureq::post(&url)
         .set("Content-Type", "application/json")
@@ -1138,8 +1440,14 @@ fn chat_once_attempt(
     };
 
     let usage = body.get("usage");
-    let prompt_tokens = usage.and_then(|u| u.get("prompt_tokens")).and_then(|v| v.as_u64()).unwrap_or(0);
-    let completion_tokens = usage.and_then(|u| u.get("completion_tokens")).and_then(|v| v.as_u64()).unwrap_or(0);
+    let prompt_tokens = usage
+        .and_then(|u| u.get("prompt_tokens"))
+        .and_then(|v| v.as_u64())
+        .unwrap_or(0);
+    let completion_tokens = usage
+        .and_then(|u| u.get("completion_tokens"))
+        .and_then(|v| v.as_u64())
+        .unwrap_or(0);
     let total_tokens = usage
         .and_then(|u| u.get("total_tokens"))
         .and_then(|v| v.as_u64())
@@ -1232,7 +1540,8 @@ pub fn collect_dsh_status() -> DshRuntimeStatus {
         .unwrap_or(0);
     let dsh_models_count = load_dsh_models_from_disk().len();
     // 并发探测 4 个本地端口，避免未启动服务的 TCP 超时串行累加
-    let (magpie_online, bridge_online, dsh_web_online, gateway_proxy_online) = std::thread::scope(|s| {
+    let (magpie_online, bridge_online, dsh_web_online, gateway_proxy_online) =
+        std::thread::scope(|s| {
         let h_magpie = s.spawn(|| probe_local_port(3425));
         let h_bridge = s.spawn(|| probe_local_port(8792));
         let h_web = s.spawn(|| probe_local_port(DSH_WEB_PORT));
@@ -1313,7 +1622,9 @@ pub fn ensure_dsh_web_running() -> Result<Value, String> {
     }
     let exe = dsh_runtime_exe()
         .ok_or_else(|| "未找到 deepseek-harness-sdk-runtime，请检查 ~/dshvenv 安装".to_owned())?;
-    let mut guard = dsh_web_mutex().lock().map_err(|_| "DSH 进程锁被占用".to_owned())?;
+    let mut guard = dsh_web_mutex()
+        .lock()
+        .map_err(|_| "DSH 进程锁被占用".to_owned())?;
     if let Some(ref mut child) = *guard {
         if matches!(child.try_wait(), Ok(None)) {
             return Ok(json!({
@@ -1438,14 +1749,34 @@ pub fn model_router_overview(root: &Path) -> Value {
 
     if let Some(providers) = mc_view.get("providers").and_then(|v| v.as_array()) {
         for p in providers {
-            let model_id = p.get("model").and_then(|v| v.as_str()).unwrap_or("").to_owned();
+            let model_id = p
+                .get("model")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_owned();
             if model_id.is_empty() {
                 continue;
             }
-            let base_url = p.get("baseUrl").and_then(|v| v.as_str()).unwrap_or("").to_owned();
-            let pid = p.get("id").and_then(|v| v.as_str()).unwrap_or("").to_owned();
-            let pname = p.get("name").and_then(|v| v.as_str()).unwrap_or("").to_owned();
-            let kind = p.get("kind").and_then(|v| v.as_str()).unwrap_or("chat").to_owned();
+            let base_url = p
+                .get("baseUrl")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_owned();
+            let pid = p
+                .get("id")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_owned();
+            let pname = p
+                .get("name")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_owned();
+            let kind = p
+                .get("kind")
+                .and_then(|v| v.as_str())
+                .unwrap_or("chat")
+                .to_owned();
             let has_key = p.get("hasKey").and_then(|v| v.as_bool()).unwrap_or(false)
                 || (is_local_magpie(&base_url) && magpie_has_key);
             let metric = router.stats.get(&model_id).cloned().unwrap_or_default();
@@ -1462,7 +1793,11 @@ pub fn model_router_overview(root: &Path) -> Value {
                 supports_reasoning: model_id.to_ascii_lowercase().contains("flash")
                     || model_id.to_ascii_lowercase().contains("reason"),
                 has_key,
-                online: if is_local_magpie(&base_url) { magpie_online } else { has_key },
+                online: if is_local_magpie(&base_url) {
+                    magpie_online
+                } else {
+                    has_key
+                },
                 calls: metric.calls,
                 failures: metric.failures,
                 avg_latency_ms: avg,
@@ -1487,7 +1822,11 @@ pub fn model_router_overview(root: &Path) -> Value {
         };
         rows.push(RouterModelRow {
             id: dm.id.clone(),
-            name: if dm.name.is_empty() { dm.id.clone() } else { dm.name },
+            name: if dm.name.is_empty() {
+                dm.id.clone()
+            } else {
+                dm.name
+            },
             provider_id: format!("dsh:{}", dm.provider_key),
             provider_name: dm.provider_name,
             base_url: dm.base_url,
@@ -1599,7 +1938,9 @@ pub fn probe_model_endpoint(
     }
     let resp = req.call().map_err(|e| format!("连通性测试失败：{e}"))?;
     let latency_ms = started.elapsed().as_millis() as u64;
-    let body: Value = resp.into_json().map_err(|e| format!("解析 /models 失败：{e}"))?;
+    let body: Value = resp
+        .into_json()
+        .map_err(|e| format!("解析 /models 失败：{e}"))?;
     let count = body
         .get("data")
         .and_then(|v| v.as_array())
@@ -1726,7 +2067,12 @@ fn infer_skill_category(id: &str, desc: &str) -> &'static str {
     }
 }
 
-fn collect_skills_in_dir(dir: &Path, source: &str, disabled: &BTreeSet<String>, out: &mut Vec<SkillEntry>) {
+fn collect_skills_in_dir(
+    dir: &Path,
+    source: &str,
+    disabled: &BTreeSet<String>,
+    out: &mut Vec<SkillEntry>,
+) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
@@ -1798,10 +2144,20 @@ pub fn list_dsh_skills(root: &Path) -> Value {
     );
     if let Some(home) = dsh_home() {
         collect_skills_in_dir(&home.join("skills"), "dsh", &state.disabled, &mut skills);
-        collect_skills_in_dir(&home.join(".agent-presets"), "dsh-preset", &state.disabled, &mut skills);
+        collect_skills_in_dir(
+            &home.join(".agent-presets"),
+            "dsh-preset",
+            &state.disabled,
+            &mut skills,
+        );
     }
     if let Some(ws) = workspace_root() {
-        collect_skills_in_dir(&ws.join(".agents").join("skills"), "workspace", &state.disabled, &mut skills);
+        collect_skills_in_dir(
+            &ws.join(".agents").join("skills"),
+            "workspace",
+            &state.disabled,
+            &mut skills,
+        );
     }
     skills.sort_by(|a, b| a.source.cmp(&b.source).then_with(|| a.name.cmp(&b.name)));
     let enabled_count = skills.iter().filter(|s| s.enabled).count();
@@ -1837,7 +2193,13 @@ fn sanitize_skill_slug(raw: &str) -> Result<String, String> {
     let slug: String = trimmed_raw
         .to_ascii_lowercase()
         .chars()
-        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '-' })
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '-'
+            }
+        })
         .collect();
     let trimmed = slug.trim_matches('-').to_owned();
     if trimmed.is_empty() {
@@ -1854,7 +2216,11 @@ pub fn save_dsh_skill(
     body: &str,
 ) -> Result<Value, String> {
     let clean_slug = sanitize_skill_slug(slug)?;
-    let clean_name = if name.trim().is_empty() { clean_slug.as_str() } else { name.trim() };
+    let clean_name = if name.trim().is_empty() {
+        clean_slug.as_str()
+    } else {
+        name.trim()
+    };
     let clean_desc = if description.trim().is_empty() {
         "用户自定义工作区技能"
     } else {
@@ -1868,7 +2234,8 @@ pub fn save_dsh_skill(
     let skill_dir = saios_dir(root).join("skills").join(&clean_slug);
     std::fs::create_dir_all(&skill_dir).map_err(|e| format!("创建技能目录失败：{e}"))?;
     let md = format!("---\nname: {clean_name}\ndescription: {clean_desc}\n---\n\n{clean_body}\n");
-    std::fs::write(skill_dir.join("SKILL.md"), md).map_err(|e| format!("写入 SKILL.md 失败：{e}"))?;
+    std::fs::write(skill_dir.join("SKILL.md"), md)
+        .map_err(|e| format!("写入 SKILL.md 失败：{e}"))?;
     invalidate_dsh_skills_cache(root);
     invalidate_dsh_status_cache();
     Ok(list_dsh_skills(root))
@@ -1881,22 +2248,35 @@ fn find_skill_md_path(root: Option<&Path>, skill_id: &str) -> Option<PathBuf> {
     }
     let mut candidates: Vec<Option<PathBuf>> = Vec::new();
     if let Some(r) = root {
-        candidates.push(Some(saios_dir(r).join("skills").join(folder).join("SKILL.md")));
+        candidates.push(Some(
+            saios_dir(r).join("skills").join(folder).join("SKILL.md"),
+        ));
     }
     if source == "workspace" {
-        candidates.push(workspace_root().map(|w| w.join(".agents").join("skills").join(folder).join("SKILL.md")));
+        candidates.push(workspace_root().map(|w| {
+            w.join(".agents")
+                .join("skills")
+                .join(folder)
+                .join("SKILL.md")
+        }));
     }
     if source == "dsh-preset" {
         candidates.push(dsh_home().map(|h| h.join(".agent-presets").join(folder).join("SKILL.md")));
     }
     candidates.push(dsh_home().map(|h| h.join("skills").join(folder).join("SKILL.md")));
     candidates.push(dsh_home().map(|h| h.join(".agent-presets").join(folder).join("SKILL.md")));
-    candidates.push(workspace_root().map(|w| w.join(".agents").join("skills").join(folder).join("SKILL.md")));
+    candidates.push(workspace_root().map(|w| {
+        w.join(".agents")
+            .join("skills")
+            .join(folder)
+            .join("SKILL.md")
+    }));
     candidates.into_iter().flatten().find(|p| p.is_file())
 }
 
 pub fn get_dsh_skill_detail(root: &Path, id: &str) -> Result<Value, String> {
-    let path = find_skill_md_path(Some(root), id).ok_or_else(|| "未找到该技能的 SKILL.md 文件".to_owned())?;
+    let path = find_skill_md_path(Some(root), id)
+        .ok_or_else(|| "未找到该技能的 SKILL.md 文件".to_owned())?;
     let raw = std::fs::read_to_string(&path).map_err(|e| format!("读取 SKILL.md 失败：{e}"))?;
     Ok(json!({
         "id": id,
@@ -2017,109 +2397,151 @@ pub fn list_dsh_sessions(limit: usize) -> Value {
     })
 }
 
-/// 通过 DSH SDK Runtime（若条件就绪）或 Magpie DSH Agent 执行一轮自主智能体指令。
+/// 通过受限 DSH SDK Runtime（或无工具的 Magpie 文本通道）执行一轮自主智能体指令。
 pub fn run_dsh_agent_turn(
     root: &Path,
     prompt: &str,
     model: Option<&str>,
     prefer_sdk_runtime: bool,
+    bot_id: Option<&str>,
 ) -> Result<Value, String> {
     let trimmed = prompt.trim();
     if trimmed.is_empty() {
         return Err("指令不能为空".to_owned());
     }
 
-    // Q2：执行入口监督闸门 —— Agent OS 页的「暂停 / 审批」真实约束这一步。
+    let bot = match bot_id.map(str::trim).filter(|value| !value.is_empty()) {
+        Some(id) => {
+            if !prefer_sdk_runtime {
+                return Err("Bot 工具权限只在受限 SDK Runtime 中执行，请先切换到 SDK Stdio Runtime".to_owned());
+            }
+            let bot = crate::saios_store::agent_bot_profile(root, id)
+                .ok_or_else(|| "所选 Bot 不存在".to_owned())?;
+            if !bot.enabled {
+                return Err("所选 Bot 已停用".to_owned());
+            }
+            if !crate::saios_store::bot_allows_workflow(&bot, "text") {
+                return Err("所选 Bot 未获准执行文本工作流".to_owned());
+            }
+            Some(bot)
+        }
+        None => None,
+    };
+
     // 桌面端 Tauri 命令与 saios-server RPC 都走本函数，一处闸门两处生效。
     crate::saios_store::agent_os_gate(root, "learning-agent", "dsh_run_agent_turn", true)?;
 
-    // 尝试官方 SDK JSON-RPC（需要 DEEPSEEK_API_KEY + sdk runtime 二进制）
-    if prefer_sdk_runtime {
-        if let (Some(exe), Some(api_key)) = (dsh_runtime_exe(), resolve_dsh_env_secret("DEEPSEEK_API_KEY")) {
-            let cwd = workspace_root().unwrap_or_else(|| root.to_path_buf());
-            let mut cfg = harness_rs::dsh::RuntimeConfig {
-                exe: exe.display().to_string(),
-                profile: "sdk".to_owned(),
-                patches: Vec::new(),
-                dsh_home: dsh_home()
-                    .map(|h| h.display().to_string())
-                    .unwrap_or_default(),
-                base_url: None,
-                api_key: Some(api_key),
-                cwd: cwd.display().to_string(),
-                provider: "deepseek-official".to_owned(),
-                model: model.unwrap_or("deepseek-chat").to_owned(),
-                init_timeout: Duration::from_secs(20),
-                prompt_timeout: Duration::from_secs(90),
-            };
-            if cfg.dsh_home.is_empty() {
-                cfg.dsh_home = root.display().to_string();
-            }
-            if let Ok(mut rt) = harness_rs::dsh::Runtime::start(&cfg) {
-                let init = rt.request(
-                    "initialize",
-                    json!({
-                        "cwd": cwd.display().to_string(),
-                        "provider": "deepseek-official",
-                        "model": model.unwrap_or("deepseek-chat"),
-                    }),
-                    Duration::from_secs(20),
-                );
-                if init.is_ok() {
-                    let sid = format!("saios-{}", uuid::Uuid::new_v4().simple());
-                    let turn = rt.request_until_event(
-                        "session/prompt",
-                        json!({
-                            "sessionId": sid,
-                            "contentBlocks": [{ "type": "text", "text": trimmed }],
-                        }),
-                        Duration::from_secs(90),
-                        "turn/end",
-                    );
-                    rt.shutdown();
-                    if let Ok((_receipt, events)) = turn {
-                        // Q2 事后核账：pre_call_policy 是 Unsupported（没有调用前隔离），
-                        // 但回合内若真的调用了被禁用的 MCP 工具，这里如实判负，不交付结果。
-                        let called_tools: Vec<String> = events
-                            .iter()
-                            .filter_map(|ev| {
-                                let name = harness_rs::dsh::event_data(ev)
-                                    .get("name")
-                                    .and_then(|v| v.as_str())
-                                    .map(str::to_owned);
-                                name.filter(|_| {
-                                    harness_rs::dsh::notification_kind(ev) == "tool/call"
-                                })
-                            })
-                            .collect();
-                        crate::saios_store::agent_os_audit_disabled_tools(root, &called_tools)?;
+    let selected_model = model.or_else(|| bot.as_ref().and_then(|profile| profile.model.as_deref()));
+    let run_prompt = bot.as_ref().map_or_else(
+        || trimmed.to_owned(),
+        |profile| format!(
+            "【Bot：{}】\n{}\n\n【用户任务】\n{}",
+            profile.name,
+            profile.instructions,
+            trimmed,
+        ),
+    );
 
-                        let summary_events: Vec<Value> = events
-                            .iter()
-                            .map(|ev| {
+    // Bot 运行必须使用调用前守卫；缺运行时、密钥或守卫时明确失败，不降级绕过配置。
+    if prefer_sdk_runtime {
+        match guarded_sdk_runtime_config(root, selected_model, bot.is_some()) {
+            Ok(cfg) => {
+                let cwd = workspace_root().unwrap_or_else(|| root.to_path_buf());
+                let policy_path = saios_dir(root).join("mcp-policies.json");
+                let policy: McpPolicyFile = read_json_or(&policy_path);
+                let denied: Vec<String> = policy.disabled_tools.into_iter().collect();
+                let allowed: Vec<String> = bot.as_ref().map_or_else(Vec::new, |profile| {
+                    ["read", "read_image", "write", "edit"]
+                        .into_iter()
+                        .filter(|name| crate::saios_store::agent_bot_allows_dsh_tool(profile, name))
+                        .map(str::to_owned)
+                        .collect()
+                });
+                match harness_rs::dsh::Runtime::start_guarded(&cfg, &allowed, &denied) {
+                    Ok(mut rt) => {
+                        let init = rt.request(
+                            "initialize",
+                            json!({
+                                "cwd": cwd.display().to_string(),
+                                "provider": "deepseek-official",
+                                "model": selected_model.unwrap_or("deepseek-chat"),
+                            }),
+                            Duration::from_secs(20),
+                        );
+                        if let Err(error) = init {
+                            rt.shutdown();
+                            if bot.is_some() {
+                                return Err(format!("受限 DSH Runtime 初始化失败：{error}"));
+                            }
+                        } else {
+                            let sid = format!("saios-{}", uuid::Uuid::new_v4().simple());
+                            let turn = rt.request_until_event(
+                                "session/prompt",
                                 json!({
-                                    "kind": harness_rs::dsh::notification_kind(ev),
-                                    "data": harness_rs::dsh::event_data(ev),
-                                })
-                            })
-                            .collect();
-                        let reply_text = extract_sdk_assistant_text(&events);
-                        return Ok(json!({
-                            "engine": "dsh-sdk-runtime",
-                            "sessionId": sid,
-                            "reply": reply_text,
-                            "eventsCount": summary_events.len(),
-                            "events": summary_events,
-                        }));
+                                    "sessionId": sid,
+                                    "contentBlocks": [{ "type": "text", "text": run_prompt }],
+                                }),
+                                Duration::from_secs(90),
+                                "turn/end",
+                            );
+                            rt.shutdown();
+                            match turn {
+                                Ok((_receipt, events)) => {
+                                    let called_tools: Vec<String> = events
+                                        .iter()
+                                        .filter_map(|ev| {
+                                            let name = harness_rs::dsh::event_data(ev)
+                                                .get("name")
+                                                .and_then(|v| v.as_str())
+                                                .map(str::to_owned);
+                                            name.filter(|_| {
+                                                harness_rs::dsh::notification_kind(ev) == "tool/call"
+                                            })
+                                        })
+                                        .collect();
+                                    crate::saios_store::agent_os_audit_disabled_tools(root, &called_tools)?;
+
+                                    let summary_events: Vec<Value> = events
+                                        .iter()
+                                        .map(|ev| {
+                                            json!({
+                                                "kind": harness_rs::dsh::notification_kind(ev),
+                                                "data": harness_rs::dsh::event_data(ev),
+                                            })
+                                        })
+                                        .collect();
+                                    let reply_text = extract_sdk_assistant_text(&events);
+                                    return Ok(json!({
+                                        "engine": "dsh-sdk-runtime",
+                                        "sessionId": sid,
+                                        "reply": reply_text,
+                                        "eventsCount": summary_events.len(),
+                                        "events": summary_events,
+                                    }));
+                                }
+                                Err(error) if bot.is_some() => {
+                                    return Err(format!("受限 DSH Bot 执行失败：{error}"));
+                                }
+                                Err(_) => {}
+                            }
+                        }
                     }
-                } else {
-                    rt.shutdown();
+                    Err(error) if bot.is_some() => {
+                        return Err(format!("受限 DSH Bot 启动失败：{error}"));
+                    }
+                    Err(_) => {}
                 }
             }
+            Err(error) if bot.is_some() => return Err(error),
+            Err(_) => {}
         }
     }
 
-    // 统一通过本地 Magpie / 模型中心执行（带 DSH Harness 上下文人格）
+    if bot.is_some() {
+        return Err("受限 DSH Bot 没有可用执行通道".to_owned());
+    }
+
+    // Magpie 这里只接收文本消息，不提供 DSH 工具派发能力。
     let sys_prompt = "你是接入云章 Studio 的 DeepSeek Harness (DSH) 自主执行助手。请直接给出准确、可执行的中文回答与步骤结论。";
     let res = chat_complete_v2_blocking(
         root,
@@ -2134,7 +2556,7 @@ pub fn run_dsh_agent_turn(
             },
         ],
         None,
-        model,
+        selected_model,
         Some(2048),
         Some(0.3),
     )?;
@@ -2155,6 +2577,72 @@ pub fn run_dsh_agent_turn(
     }))
 }
 
+fn guarded_sdk_runtime_config(
+    root: &Path,
+    model: Option<&str>,
+    require_api_key: bool,
+) -> Result<harness_rs::dsh::RuntimeConfig, String> {
+    let exe = dsh_runtime_exe().ok_or_else(|| "未找到 DSH SDK Runtime".to_owned())?;
+    let api_key = resolve_dsh_env_secret("DEEPSEEK_API_KEY");
+    if require_api_key && api_key.is_none() {
+        return Err("Bot 的受限 DSH Runtime 需要配置 DEEPSEEK_API_KEY".to_owned());
+    }
+    let cwd = workspace_root().unwrap_or_else(|| root.to_path_buf());
+    Ok(harness_rs::dsh::RuntimeConfig {
+        exe: exe.display().to_string(),
+        profile: "sdk".to_owned(),
+        patches: Vec::new(),
+        dsh_home: dsh_home()
+            .map(|home| home.display().to_string())
+            .filter(|home| !home.trim().is_empty())
+            .unwrap_or_else(|| root.display().to_string()),
+        base_url: None,
+        api_key,
+        cwd: cwd.display().to_string(),
+        provider: "deepseek-official".to_owned(),
+        model: model.unwrap_or("deepseek-chat").to_owned(),
+        init_timeout: Duration::from_secs(20),
+        prompt_timeout: Duration::from_secs(90),
+    })
+}
+
+/// Return only file tools both registered by the installed DSH runtime and bounded by v1 policy.
+pub fn dsh_tool_registry(root: &Path) -> Result<Value, String> {
+    let mut cfg = guarded_sdk_runtime_config(root, None, false)?;
+    // Registry discovery must never contact a model provider.
+    cfg.base_url = Some("http://127.0.0.1:1".to_owned());
+    cfg.api_key.get_or_insert_with(|| "catalog-no-network".to_owned());
+    let cwd = workspace_root().unwrap_or_else(|| root.to_path_buf());
+    let mut runtime = harness_rs::dsh::Runtime::start_guarded(&cfg, &[], &[])?;
+    runtime.request(
+        "initialize",
+        json!({
+            "cwd": cwd.display().to_string(),
+            "provider": "deepseek-official",
+            "model": "deepseek-chat",
+        }),
+        Duration::from_secs(20),
+    )?;
+    let registered_tool_names = runtime
+        .refresh_registered_tool_names(Duration::from_millis(300), Duration::from_secs(3))
+        .to_vec();
+    let titles = [
+        ("read", "读取工作区文件"),
+        ("read_image", "读取工作区图片"),
+        ("write", "写入工作区文件"),
+        ("edit", "编辑工作区文件"),
+    ];
+    let tools: Vec<Value> = registered_tool_names.iter()
+        .filter(|name| titles.iter().any(|(known, _)| *known == name.as_str()))
+        .map(|name| json!({
+            "name": name,
+            "title": titles.iter().find(|(known, _)| *known == name.as_str()).map(|(_, title)| *title).unwrap_or(name),
+            "workspaceOnly": true,
+        }))
+        .collect();
+    drop(runtime);
+    Ok(json!({ "tools": tools }))
+}
 fn extract_sdk_assistant_text(events: &[Value]) -> String {
     let mut parts = Vec::new();
     for ev in events {
@@ -2399,14 +2887,27 @@ fn sample_cpu_percent() -> f64 {
     use windows_sys::Win32::System::Threading::GetSystemTimes;
 
     let read_times = || -> Option<(u64, u64, u64)> {
-        let mut idle = FILETIME { dwLowDateTime: 0, dwHighDateTime: 0 };
-        let mut kernel = FILETIME { dwLowDateTime: 0, dwHighDateTime: 0 };
-        let mut user = FILETIME { dwLowDateTime: 0, dwHighDateTime: 0 };
+        let mut idle = FILETIME {
+            dwLowDateTime: 0,
+            dwHighDateTime: 0,
+        };
+        let mut kernel = FILETIME {
+            dwLowDateTime: 0,
+            dwHighDateTime: 0,
+        };
+        let mut user = FILETIME {
+            dwLowDateTime: 0,
+            dwHighDateTime: 0,
+        };
         let ok = unsafe { GetSystemTimes(&mut idle, &mut kernel, &mut user) };
         if ok == 0 {
             return None;
         }
-        Some((filetime_to_u64(idle), filetime_to_u64(kernel), filetime_to_u64(user)))
+        Some((
+            filetime_to_u64(idle),
+            filetime_to_u64(kernel),
+            filetime_to_u64(user),
+        ))
     };
 
     let mutex = PREV_CPU_TIMES.get_or_init(|| Mutex::new(None));
@@ -2532,7 +3033,9 @@ mod tests {
 
     /// 极简 HTTP 应答服务：按序返回预设响应，记录收到的请求体。
     /// 供路由回退测试使用（主模型 500 → 回退 200）。
-    fn scripted_chat_server(responses: Vec<(u16, String)>) -> (String, std::sync::mpsc::Receiver<String>) {
+    fn scripted_chat_server(
+        responses: Vec<(u16, String)>,
+    ) -> (String, std::sync::mpsc::Receiver<String>) {
         use std::io::{Read, Write};
         use std::sync::mpsc;
         let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
@@ -2555,7 +3058,8 @@ mod tests {
                     }
                     buffer.extend_from_slice(&chunk[..read]);
                     if let Some(header_end) = buffer.windows(4).position(|w| w == b"\r\n\r\n") {
-                        let head = String::from_utf8_lossy(&buffer[..header_end]).to_ascii_lowercase();
+                        let head =
+                            String::from_utf8_lossy(&buffer[..header_end]).to_ascii_lowercase();
                         let length = head
                             .lines()
                             .find_map(|line| line.strip_prefix("content-length:"))
@@ -2567,7 +3071,11 @@ mod tests {
                     }
                 }
                 let _ = tx.send(String::from_utf8_lossy(&buffer).to_string());
-                let reason = if status == 200 { "OK" } else { "Internal Server Error" };
+                let reason = if status == 200 {
+                    "OK"
+                } else {
+                    "Internal Server Error"
+                };
                 let head = format!(
                     "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
                     body.len()
@@ -2616,7 +3124,8 @@ mod tests {
     /// 重试下一个候选，最终返回成功候选的回复，并把实际服务的模型如实带出。
     #[test]
     fn chat_v2_follows_router_config_with_fallback_chain() {
-        let root = std::env::temp_dir().join(format!("yz-router-test-{}", uuid::Uuid::new_v4().simple()));
+        let root =
+            std::env::temp_dir().join(format!("yz-router-test-{}", uuid::Uuid::new_v4().simple()));
         std::fs::create_dir_all(&root).unwrap();
 
         // 模型 id 全部带 uuid：避免与真实 DSH settings.yaml / 凭据库串扰，
@@ -2655,7 +3164,10 @@ mod tests {
 
         let reply = chat_complete_v2_blocking(
             &root,
-            &[ChatMessageInput { role: "user".to_owned(), content: "你好".to_owned() }],
+            &[ChatMessageInput {
+                role: "user".to_owned(),
+                content: "你好".to_owned(),
+            }],
             None,
             None,
             None,
@@ -2665,7 +3177,11 @@ mod tests {
 
         assert_eq!(reply.content, format!("hi from {fb}"));
         assert_eq!(reply.model, fb);
-        assert!(reply.provider_label.contains("路由"), "应标注路由来源：{}", reply.provider_label);
+        assert!(
+            reply.provider_label.contains("路由"),
+            "应标注路由来源：{}",
+            reply.provider_label
+        );
 
         // 统计要如实：主模型失败 1 次，回退模型成功 1 次。
         let cfg = load_router_config(&root);
@@ -2674,8 +3190,12 @@ mod tests {
         assert!(fb_stat.calls >= 1 && fb_stat.failures == 0);
 
         // 收到的两个请求里 model 字段应分别是主模型与回退模型。
-        let req1 = requests.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
-        let req2 = requests.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+        let req1 = requests
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap();
+        let req2 = requests
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap();
         let m1: Value = serde_json::from_str(req1.split("\r\n\r\n").nth(1).unwrap_or("")).unwrap();
         let m2: Value = serde_json::from_str(req2.split("\r\n\r\n").nth(1).unwrap_or("")).unwrap();
         assert_eq!(m1["model"], primary, "第一个请求应发主模型");
@@ -2689,7 +3209,10 @@ mod tests {
     /// 不会被改写成主模型，也不标注「· 路由」。
     #[test]
     fn chat_v2_explicit_model_bypasses_router() {
-        let root = std::env::temp_dir().join(format!("yz-router-explicit-{}", uuid::Uuid::new_v4().simple()));
+        let root = std::env::temp_dir().join(format!(
+            "yz-router-explicit-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
         std::fs::create_dir_all(&root).unwrap();
 
         let (url, requests) = scripted_chat_server(vec![(200, chat_body("explicit-model"))]);
@@ -2717,7 +3240,10 @@ mod tests {
 
         let reply = chat_complete_v2_blocking(
             &root,
-            &[ChatMessageInput { role: "user".to_owned(), content: "你好".to_owned() }],
+            &[ChatMessageInput {
+                role: "user".to_owned(),
+                content: "你好".to_owned(),
+            }],
             None,
             Some("explicit-model"),
             None,
@@ -2726,15 +3252,28 @@ mod tests {
         .expect("显式模型应当直接成功");
 
         assert_eq!(reply.model, "explicit-model");
-        assert!(!reply.provider_label.contains("路由"), "显式路径不应标注路由：{}", reply.provider_label);
+        assert!(
+            !reply.provider_label.contains("路由"),
+            "显式路径不应标注路由：{}",
+            reply.provider_label
+        );
 
-        let req = requests.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
-        let body_v: Value = serde_json::from_str(req.split("\r\n\r\n").nth(1).unwrap_or("")).unwrap();
+        let req = requests
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap();
+        let body_v: Value =
+            serde_json::from_str(req.split("\r\n\r\n").nth(1).unwrap_or("")).unwrap();
         assert_eq!(body_v["model"], "explicit-model");
 
         let cfg = load_router_config(&root);
-        assert!(cfg.stats.get("router-primary").is_none(), "显式路径不应写主模型统计");
-        assert!(cfg.stats.get("explicit-model").is_some(), "应记录实际使用的模型统计");
+        assert!(
+            cfg.stats.get("router-primary").is_none(),
+            "显式路径不应写主模型统计"
+        );
+        assert!(
+            cfg.stats.get("explicit-model").is_some(),
+            "应记录实际使用的模型统计"
+        );
 
         let _ = yz_kernel::delete_secret(&format!("YunZhang/Model/{provider_id}"));
         let _ = std::fs::remove_dir_all(&root);
@@ -2743,7 +3282,8 @@ mod tests {
     /// 全链路都失败时，最后一条错误要带上每个候选的失败原因（可诊断）。
     #[test]
     fn chat_v2_router_reports_all_candidates_failed() {
-        let root = std::env::temp_dir().join(format!("yz-router-fail-{}", uuid::Uuid::new_v4().simple()));
+        let root =
+            std::env::temp_dir().join(format!("yz-router-fail-{}", uuid::Uuid::new_v4().simple()));
         std::fs::create_dir_all(&root).unwrap();
 
         let (url, _requests) = scripted_chat_server(vec![
@@ -2776,7 +3316,10 @@ mod tests {
 
         let err = chat_complete_v2_blocking(
             &root,
-            &[ChatMessageInput { role: "user".to_owned(), content: "你好".to_owned() }],
+            &[ChatMessageInput {
+                role: "user".to_owned(),
+                content: "你好".to_owned(),
+            }],
             None,
             None,
             None,
@@ -2855,13 +3398,18 @@ telemetry:
         let folded_md = "---\nname: folded-skill\ndescription: >\n  First line of summary\n  second line of summary.\nversion: 1.0\n---\nBody text";
         let (f_name, f_desc, f_body) = parse_frontmatter(folded_md);
         assert_eq!(f_name.as_deref(), Some("folded-skill"));
-        assert_eq!(f_desc.as_deref(), Some("First line of summary second line of summary."));
+        assert_eq!(
+            f_desc.as_deref(),
+            Some("First line of summary second line of summary.")
+        );
         assert_eq!(f_body, "Body text");
 
-        let root = std::env::temp_dir().join(format!("yz-dsh-test-{}", uuid::Uuid::new_v4().simple()));
+        let root =
+            std::env::temp_dir().join(format!("yz-dsh-test-{}", uuid::Uuid::new_v4().simple()));
         std::fs::create_dir_all(&root).unwrap();
         let after_disable = toggle_mcp_tool(&root, "pwsh", false).unwrap();
-        let policy_raw = std::fs::read_to_string(saios_dir(&root).join("mcp-policies.json")).unwrap();
+        let policy_raw =
+            std::fs::read_to_string(saios_dir(&root).join("mcp-policies.json")).unwrap();
         assert!(policy_raw.contains("pwsh"), "应记录禁用工具：{policy_raw}");
         if let Some(arr) = after_disable["tools"].as_array() {
             if let Some(pwsh) = arr.iter().find(|t| t["name"].as_str() == Some("pwsh")) {
@@ -2869,8 +3417,12 @@ telemetry:
             }
         }
         let after_enable = toggle_mcp_tool(&root, "pwsh", true).unwrap();
-        let policy_raw_after = std::fs::read_to_string(saios_dir(&root).join("mcp-policies.json")).unwrap();
-        assert!(!policy_raw_after.contains("pwsh"), "启用后应移除禁用记录：{policy_raw_after}");
+        let policy_raw_after =
+            std::fs::read_to_string(saios_dir(&root).join("mcp-policies.json")).unwrap();
+        assert!(
+            !policy_raw_after.contains("pwsh"),
+            "启用后应移除禁用记录：{policy_raw_after}"
+        );
         if let Some(arr) = after_enable["tools"].as_array() {
             if let Some(pwsh) = arr.iter().find(|t| t["name"].as_str() == Some("pwsh")) {
                 assert_eq!(pwsh["enabled"].as_bool(), Some(true));
@@ -2881,40 +3433,71 @@ telemetry:
 
     #[test]
     fn custom_skill_save_detail_and_slug_validation_work() {
-        let root = std::env::temp_dir().join(format!("yz-skill-test-{}", uuid::Uuid::new_v4().simple()));
+        let root =
+            std::env::temp_dir().join(format!("yz-skill-test-{}", uuid::Uuid::new_v4().simple()));
         std::fs::create_dir_all(&root).unwrap();
 
         let err = save_dsh_skill(&root, "../../bad", "Bad", "desc", "body").unwrap_err();
         assert!(err.contains("slug") || !err.is_empty());
 
-        let list = save_dsh_skill(&root, "my-custom-skill", "Custom Skill", "测试技能", "# Rule\nStay crisp.").unwrap();
+        let list = save_dsh_skill(
+            &root,
+            "my-custom-skill",
+            "Custom Skill",
+            "测试技能",
+            "# Rule\nStay crisp.",
+        )
+        .unwrap();
         let items = list["items"].as_array().unwrap();
-        assert!(items.iter().any(|it| it["id"].as_str() == Some("saios-custom:my-custom-skill")));
+        assert!(
+            items
+                .iter()
+                .any(|it| it["id"].as_str() == Some("saios-custom:my-custom-skill"))
+        );
 
         let detail = get_dsh_skill_detail(&root, "saios-custom:my-custom-skill").unwrap();
         assert!(detail["content"].as_str().unwrap().contains("Stay crisp."));
-        assert!(load_skill_prompt_text_in(&root, "saios-custom:my-custom-skill").unwrap().contains("Custom Skill"));
-        assert_eq!(infer_skill_category("fail-log-guide", "自动记录的工具失败实录"), "研发效能");
-        assert_eq!(infer_skill_category("yuncai-ui-ux-expert", "UI/UX design"), "界面工程");
+        assert!(
+            load_skill_prompt_text_in(&root, "saios-custom:my-custom-skill")
+                .unwrap()
+                .contains("Custom Skill")
+        );
+        assert_eq!(
+            infer_skill_category("fail-log-guide", "自动记录的工具失败实录"),
+            "研发效能"
+        );
+        assert_eq!(
+            infer_skill_category("yuncai-ui-ux-expert", "UI/UX design"),
+            "界面工程"
+        );
 
         let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
     fn env_loader_handles_quotes_and_comments() {
-        let root = std::env::temp_dir().join(format!("yz-env-test-{}", uuid::Uuid::new_v4().simple()));
+        let root =
+            std::env::temp_dir().join(format!("yz-env-test-{}", uuid::Uuid::new_v4().simple()));
         std::fs::create_dir_all(&root).unwrap();
         let p = root.join(".env");
-        std::fs::write(&p, "# comment\nMAGPIE_GATEWAY_KEY=\"test-val\"\nOTHER='abc'\n").unwrap();
+        std::fs::write(
+            &p,
+            "# comment\nMAGPIE_GATEWAY_KEY=\"test-val\"\nOTHER='abc'\n",
+        )
+        .unwrap();
         let map = load_env_file(&p);
-        assert_eq!(map.get("MAGPIE_GATEWAY_KEY").map(String::as_str), Some("test-val"));
+        assert_eq!(
+            map.get("MAGPIE_GATEWAY_KEY").map(String::as_str),
+            Some("test-val")
+        );
         assert_eq!(map.get("OTHER").map(String::as_str), Some("abc"));
         let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
     fn failed_calls_do_not_poison_model_latency_stats() {
-        let root = std::env::temp_dir().join(format!("yz-stat-test-{}", uuid::Uuid::new_v4().simple()));
+        let root =
+            std::env::temp_dir().join(format!("yz-stat-test-{}", uuid::Uuid::new_v4().simple()));
         std::fs::create_dir_all(&root).unwrap();
         record_model_stat(&root, "auto/glm-5.3-flash", true, 320, 50);
         record_model_stat(&root, "auto/glm-5.3-flash", false, 90_000, 0);
@@ -2929,7 +3512,8 @@ telemetry:
 
     #[test]
     fn read_tail_lines_reads_only_recent_complete_lines() {
-        let root = std::env::temp_dir().join(format!("yz-tail-test-{}", uuid::Uuid::new_v4().simple()));
+        let root =
+            std::env::temp_dir().join(format!("yz-tail-test-{}", uuid::Uuid::new_v4().simple()));
         std::fs::create_dir_all(&root).unwrap();
         let p = root.join("events.jsonl");
 
@@ -2949,6 +3533,59 @@ telemetry:
             let v: Value = serde_json::from_str(line).expect("tail line must be valid JSON");
             assert_eq!(v["idx"].as_u64(), Some((76 + k) as u64));
         }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn vision_chat_wire_payload_keeps_text_and_encodes_local_image() {
+        let root =
+            std::env::temp_dir().join(format!("yz-vision-wire-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(root.join("assets/uploads")).unwrap();
+        let image = root.join("assets/uploads/reference.png");
+        std::fs::write(&image, [0x89, b'P', b'N', b'G', 1, 2, 3]).unwrap();
+        let messages = vec![
+            ChatMessageInput {
+                role: "system".to_owned(),
+                content: "system".to_owned(),
+            },
+            ChatMessageInput {
+                role: "user".to_owned(),
+                content: "图里有什么？".to_owned(),
+            },
+        ];
+        let wire = chat_wire_messages(&root, &messages, std::slice::from_ref(&image)).unwrap();
+        assert_eq!(wire[0]["content"], "system");
+        assert_eq!(wire[1]["content"][0]["type"], "text");
+        assert_eq!(wire[1]["content"][0]["text"], "图里有什么？");
+        assert_eq!(wire[1]["content"][1]["type"], "image_url");
+        assert!(
+            wire[1]["content"][1]["image_url"]["url"]
+                .as_str()
+                .unwrap()
+                .starts_with("data:image/png;base64,")
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn vision_chat_paths_reject_outside_root_and_unsupported_formats() {
+        let root =
+            std::env::temp_dir().join(format!("yz-vision-path-{}", uuid::Uuid::new_v4().simple()));
+        let outside = std::env::temp_dir().join(format!(
+            "yz-vision-outside-{}.png",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(root.join("assets/uploads")).unwrap();
+        std::fs::write(&outside, [1, 2, 3]).unwrap();
+        assert!(
+            validate_chat_image_paths(&root, &[outside.to_string_lossy().into_owned()]).is_err()
+        );
+
+        let svg = root.join("assets/uploads/reference.svg");
+        std::fs::write(&svg, b"<svg/>").unwrap();
+        assert!(validate_chat_image_paths(&root, &[svg.to_string_lossy().into_owned()]).is_err());
+        assert!(validate_chat_image_paths(&root, &vec![String::new(); 5]).is_err());
+        let _ = std::fs::remove_file(outside);
         let _ = std::fs::remove_dir_all(&root);
     }
 }

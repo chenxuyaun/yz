@@ -9,7 +9,7 @@
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 
-const MAX_REPLY_CHARS: usize = 4000;
+const MAX_REPLY_CHARS: usize = 12000;
 
 #[derive(Clone)]
 pub struct ChatConfig {
@@ -113,7 +113,7 @@ pub fn complete_blocking(
         messages.push(serde_json::json!({ "role": "system", "content": system }));
     }
     messages.push(serde_json::json!({ "role": "user", "content": prompt }));
-    post_chat_completion(config, messages, 400)
+    post_chat_completion(config, messages, 2400)
 }
 
 fn image_mime_for(path: &std::path::Path) -> &'static str {

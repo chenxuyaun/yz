@@ -54,6 +54,15 @@ pub struct VideoPlan {
     /// cover = 铺满裁切；contain = 完整显示留黑边（默认 cover）
     #[serde(default)]
     pub fit: Option<String>,
+    /// 字幕预设：classic（默认 SRT 白字）| douyin（抖音安全区高亮弹出）| xhs（小红书杂志底框）| cinema（电影质感）
+    #[serde(default)]
+    pub subtitle_preset: Option<String>,
+    /// 前 3 秒钩子标题条（非空时自动走 ASS 顶栏动效渲染）
+    #[serde(default)]
+    pub hook_text: Option<String>,
+    /// 口播配音文件路径（可空）；与 music 同时存在时自动压低 BGM 音量混音
+    #[serde(default)]
+    pub voiceover: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -136,8 +145,21 @@ fn xfade_name(transition: &str) -> Option<&'static str> {
         "slide" => Some("slideleft"),
         "up" => Some("slideup"),
         "zoom" => Some("zoomin"),
+        "flash" => Some("fadewhite"),
+        "wipe" => Some("wipeleft"),
+        "dissolve" => Some("dissolve"),
         _ => None,
     }
+}
+
+fn uses_ass_subtitles(plan: &VideoPlan) -> bool {
+    let preset = plan.subtitle_preset.as_deref().unwrap_or("classic").trim();
+    let has_hook = plan
+        .hook_text
+        .as_deref()
+        .map(str::trim)
+        .is_some_and(|s| !s.is_empty());
+    has_hook || matches!(preset, "douyin" | "xhs" | "cinema")
 }
 
 /// 至少两段才谈得上转场。
@@ -219,7 +241,22 @@ fn validate(plan: &VideoPlan) -> Result<(), String> {
     }
     if plan.transition != "fade" && plan.transition != "none" && xfade_name(&plan.transition).is_none()
     {
-        return Err("转场只支持 none / fade / slide / up / zoom".to_owned());
+        return Err("转场只支持 none / fade / slide / up / zoom / flash / wipe / dissolve".to_owned());
+    }
+    if let Some(preset) = &plan.subtitle_preset {
+        if !matches!(preset.as_str(), "" | "classic" | "douyin" | "xhs" | "cinema") {
+            return Err(format!("字幕预设不认识：{preset}"));
+        }
+    }
+    if let Some(hook) = &plan.hook_text {
+        if hook.trim().chars().count() > 60 {
+            return Err("前 3 秒钩子文字不能超过 60 字".to_owned());
+        }
+    }
+    if let Some(voiceover) = &plan.voiceover {
+        if !voiceover.is_empty() && !Path::new(voiceover).is_file() {
+            return Err(format!("找不到配音文件：{voiceover}"));
+        }
     }
     if let Some(volume) = plan.music_volume {
         if !(0.0..=1.5).contains(&volume) {
@@ -232,10 +269,13 @@ fn validate(plan: &VideoPlan) -> Result<(), String> {
         }
     }
     for (index, clip) in plan.clips.iter().enumerate() {
-        if !(1.0..=15.0).contains(&clip.duration) {
-            return Err(format!("第 {} 张的时长要在 1–15 秒之间", index + 1));
+        if !(0.8..=15.0).contains(&clip.duration) {
+            return Err(format!("第 {} 张的时长要在 0.8–15 秒之间", index + 1));
         }
-        if !matches!(clip.motion.as_str(), "none" | "in" | "out" | "left" | "right") {
+        if !matches!(
+            clip.motion.as_str(),
+            "none" | "in" | "out" | "left" | "right" | "punch" | "kenburns"
+        ) {
             return Err(format!("第 {} 张的运镜参数不认识：{}", index + 1, clip.motion));
         }
         if clip.caption.as_deref().unwrap_or("").chars().count() > 120 {
@@ -324,6 +364,185 @@ pub fn build_srt(plan: &VideoPlan) -> Option<String> {
     }
 }
 
+fn ass_timestamp(seconds: f64) -> String {
+    let cs = (seconds.max(0.0) * 100.0).round() as u64;
+    let hours = cs / 360_000;
+    let mins = (cs / 6_000) % 60;
+    let secs = (cs / 100) % 60;
+    let centis = cs % 100;
+    format!("{hours}:{mins:02}:{secs:02}.{centis:02}")
+}
+
+/// 将字幕文本转义为 ASS 内容，并把 `【关键词】` 自动高亮放大（抖音/小红书爆款常见视觉锚点）。
+fn format_ass_caption(raw: &str, highlight_color_bgr: &str, base_color_bgr: &str) -> String {
+    let sanitized = raw
+        .replace('\\', "")
+        .replace('{', "")
+        .replace('}', "")
+        .replace("\r\n", "\n")
+        .replace('\n', "\\N");
+    let mut out = String::with_capacity(sanitized.len() + 32);
+    let mut chars = sanitized.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '【' {
+            let mut kw = String::new();
+            let mut closed = false;
+            while let Some(inner) = chars.next() {
+                if inner == '】' {
+                    closed = true;
+                    break;
+                }
+                kw.push(inner);
+            }
+            if closed && !kw.is_empty() {
+                out.push_str(&format!(
+                    "{{\\c&H{highlight_color_bgr}&\\fscx112\\fscy112}}{kw}{{\\c&H{base_color_bgr}&\\fscx100\\fscy100}}"
+                ));
+            } else {
+                out.push('【');
+                out.push_str(&kw);
+            }
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+/// 生成 ASS 动态字幕（含平台安全区、粗体描边/底框、关键词高亮、弹出动效、前 3 秒钩子标题条）。
+pub fn build_ass(plan: &VideoPlan) -> Option<String> {
+    let preset = plan.subtitle_preset.as_deref().unwrap_or("douyin").trim();
+    let is_portrait = plan.height > plan.width;
+    let play_x = plan.width;
+    let play_y = plan.height;
+    let min_edge = play_x.min(play_y) as f64;
+    let font_size = match preset {
+        "douyin" => (min_edge * 0.068).round().clamp(26.0, 82.0) as u32,
+        "xhs" => (min_edge * 0.056).round().clamp(24.0, 72.0) as u32,
+        _ => (min_edge * 0.052).round().clamp(22.0, 64.0) as u32,
+    };
+    let hook_size = (min_edge * 0.072).round().clamp(28.0, 88.0) as u32;
+    // 竖屏 9:16 时抖音/小红书底部有 20%-25% 的文案/进度条遮挡区，抬高 MarginV 保安全区
+    let margin_v = match (preset, is_portrait) {
+        ("douyin", true) => ((play_y as f64) * 0.22).round() as u32,
+        ("xhs", true) => ((play_y as f64) * 0.16).round() as u32,
+        (_, true) => ((play_y as f64) * 0.14).round() as u32,
+        (_, false) => ((play_y as f64) * 0.08).round() as u32,
+    };
+    let hook_margin_v = if is_portrait {
+        ((play_y as f64) * 0.13).round() as u32
+    } else {
+        ((play_y as f64) * 0.08).round() as u32
+    };
+    let margin_h = ((play_x as f64) * 0.08).round() as u32;
+
+    // ASS 颜色为 BGR 顺序（&HAABBGGRR）
+    let (primary, outline, back, border_style, outline_w, shadow, highlight_bgr, base_bgr, anim_tag) =
+        match preset {
+            "xhs" => (
+                "&H00FFFFFF",
+                "&H90181C22",
+                "&H90181C22",
+                3, // 不透明/半透明底框（杂志卡片感）
+                10,
+                0,
+                "4A8CF0", // 暖橙高亮 (RGB #F08C4A -> BGR 4A8CF0)
+                "FFFFFF",
+                "{\\fad(90,80)\\fscx96\\fscy96\\t(0,110,\\fscx100\\fscy100)}",
+            ),
+            "cinema" => (
+                "&H00E8EFF2",
+                "&H00121518",
+                "&H64000000",
+                1,
+                2,
+                2,
+                "7AD7FF",
+                "E8EFF2",
+                "{\\fad(140,120)}",
+            ),
+            _ => (
+                // douyin 默认：大号纯白加粗 + 粗黑描边 + 亮黄关键词 + 弹性弹出
+                "&H00FFFFFF",
+                "&H00101010",
+                "&H80000000",
+                1,
+                4,
+                2,
+                "00E1FF", // 亮黄高亮 (RGB #FFE100 -> BGR 00E1FF)
+                "FFFFFF",
+                "{\\fscx90\\fscy90\\t(0,95,\\fscx105\\fscy105)\\t(95,175,\\fscx100\\fscy100)}",
+            ),
+        };
+
+    let mut events: Vec<String> = Vec::new();
+    let total = output_duration(plan);
+
+    if let Some(hook) = plan.hook_text.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        let hook_end = total.min(2.8).max(0.6);
+        let formatted_hook = format_ass_caption(hook, "FFFFFF", "00E1FF");
+        events.push(format!(
+            "Dialogue: 2,{},{},Hook,,0,0,0,,{{\\fscx86\\fscy86\\t(0,120,\\fscx104\\fscy104)\\t(120,210,\\fscx100\\fscy100)\\fad(60,180)}}{formatted_hook}",
+            ass_timestamp(0.05),
+            ass_timestamp(hook_end),
+        ));
+    }
+
+    let overlap = uses_xfade(plan);
+    let overlap_seconds = transition_seconds(plan);
+    let mut start = 0.0;
+    for (index, clip) in plan.clips.iter().enumerate() {
+        let caption = clip.caption.as_deref().unwrap_or("").trim();
+        if !caption.is_empty() {
+            let from = start + if overlap && index > 0 { overlap_seconds } else { 0.08 };
+            let to = if overlap && index + 1 < plan.clips.len() {
+                start + clip.duration - overlap_seconds
+            } else {
+                start + clip.duration - 0.08
+            };
+            if to > from + 0.15 {
+                let formatted = format_ass_caption(caption, highlight_bgr, base_bgr);
+                events.push(format!(
+                    "Dialogue: 1,{},{},Body,,0,0,0,,{anim_tag}{formatted}",
+                    ass_timestamp(from),
+                    ass_timestamp(to),
+                ));
+            }
+        }
+        start += clip.duration;
+        if overlap {
+            start -= overlap_seconds;
+        }
+    }
+
+    if events.is_empty() {
+        return None;
+    }
+
+    let mut doc = String::new();
+    doc.push_str("[Script Info]\n");
+    doc.push_str("ScriptType: v4.00+\n");
+    doc.push_str("WrapStyle: 1\n");
+    doc.push_str("ScaledBorderAndShadow: yes\n");
+    doc.push_str(&format!("PlayResX: {play_x}\n"));
+    doc.push_str(&format!("PlayResY: {play_y}\n\n"));
+    doc.push_str("[V4+ Styles]\n");
+    doc.push_str("Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n");
+    doc.push_str(&format!(
+        "Style: Body,Microsoft YaHei,{font_size},{primary},&H0000E1FF,{outline},{back},-1,0,0,0,100,100,1,0,{border_style},{outline_w},{shadow},2,{margin_h},{margin_h},{margin_v},1\n"
+    ));
+    doc.push_str(&format!(
+        "Style: Hook,Microsoft YaHei,{hook_size},&H0000E1FF,&H00FFFFFF,&H00101010,&HC014181E,-1,0,0,0,100,100,2,0,3,12,0,8,{margin_h},{margin_h},{hook_margin_v},1\n\n"
+    ));
+    doc.push_str("[Events]\n");
+    doc.push_str("Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n");
+    for line in events {
+        doc.push_str(&line);
+        doc.push('\n');
+    }
+    Some(doc)
+}
+
 /// 素材是视频还是图片：按扩展名判断，视频段渲染时不做 zoompan 静帧运镜。
 pub(crate) fn is_video_path(path: &str) -> bool {
     let lower = path.to_lowercase();
@@ -365,6 +584,20 @@ pub fn build_filter(
                 "1.08".to_owned(),
                 format!("(iw-iw/zoom)*(1-on/{frames})"),
                 "ih/2-(ih/zoom/2)".to_owned(),
+            ),
+            "punch" => {
+                // 前 0.35 秒快速冲击推近，随后柔和缓推：消除短视频开头静态 PPT 感
+                let burst = ((fps as f64) * 0.35).round().max(4.0) as u32;
+                (
+                    format!("'if(lte(on,{burst}),1+0.14*on/{burst},1.14+0.04*(on-{burst})/{frames})'"),
+                    "iw/2-(iw/zoom/2)".to_owned(),
+                    "ih/2-(ih/zoom/2)".to_owned(),
+                )
+            }
+            "kenburns" => (
+                format!("1.04+0.12*on/{frames}"),
+                format!("(iw-iw/zoom)*(0.25+0.5*on/{frames})"),
+                format!("(ih-ih/zoom)*(0.42+0.16*on/{frames})"),
             ),
             _ => (
                 "1".to_owned(),
@@ -434,10 +667,18 @@ pub fn build_filter(
     if let Some(path) = subtitle {
         // Windows 路径进 filtergraph：反斜杠换正斜杠，冒号转义；值用单引号包住
         let escaped = path.to_string_lossy().replace('\\', "/").replace(':', "\\:");
-        let font_size = ((plan.height as f64) / 22.0).round().clamp(14.0, 60.0) as u32;
-        graph.push_str(&format!(
-            ";{video_label}subtitles='{escaped}':force_style='FontName=Microsoft YaHei,FontSize={font_size},PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,Outline=1,Shadow=0,MarginV=18'[outv]"
-        ));
+        let is_ass = path
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("ass"));
+        if is_ass {
+            graph.push_str(&format!(";{video_label}ass='{escaped}'[outv]"));
+        } else {
+            let font_size = ((plan.height as f64) / 22.0).round().clamp(14.0, 60.0) as u32;
+            graph.push_str(&format!(
+                ";{video_label}subtitles='{escaped}':force_style='FontName=Microsoft YaHei,FontSize={font_size},PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,Outline=1,Shadow=0,MarginV=18'[outv]"
+            ));
+        }
         video_label = "[outv]".to_owned();
     }
     Ok((graph, video_label))
@@ -485,10 +726,10 @@ pub(crate) fn ffmpeg_path() -> Result<PathBuf, String> {
 /// 本地合成：输入图片 → mp4。调用 ffmpeg，不联网、不调用任何付费服务。
 /// 渲染句柄：取消标志、编码进度文件和导出类型对应的进度来源。
 #[derive(Clone)]
-struct RenderHandle {
-    cancel: Arc<AtomicBool>,
-    progress: PathBuf,
-    total_ms: u64,
+pub(crate) struct RenderHandle {
+    pub(crate) cancel: Arc<AtomicBool>,
+    pub(crate) progress: PathBuf,
+    pub(crate) total_ms: u64,
     drawing: Option<Arc<DrawingFrames>>,
 }
 
@@ -498,6 +739,30 @@ fn renders() -> &'static std::sync::Mutex<std::collections::HashMap<String, Rend
         std::sync::Mutex<std::collections::HashMap<String, RenderHandle>>,
     > = std::sync::OnceLock::new();
     CELL.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+pub(crate) fn register_tracked_render(
+    id: &str,
+    progress: PathBuf,
+    total_ms: u64,
+) -> Result<Arc<AtomicBool>, String> {
+    let cancel = Arc::new(AtomicBool::new(false));
+    register_render(
+        id,
+        RenderHandle {
+            cancel: cancel.clone(),
+            progress,
+            total_ms,
+            drawing: None,
+        },
+    )?;
+    Ok(cancel)
+}
+
+pub(crate) fn unregister_tracked_render(id: &str) {
+    if let Ok(mut map) = renders().lock() {
+        map.remove(id);
+    }
 }
 
 fn register_render(id: &str, handle: RenderHandle) -> Result<(), String> {
@@ -693,27 +958,58 @@ fn render_with(
     std::fs::create_dir_all(&output_dir).map_err(|error| format!("创建视频目录失败：{error}"))?;
     let id = uuid::Uuid::new_v4().simple().to_string();
     let output = output_dir.join(format!("render-{id}.mp4"));
-    let subtitle = match build_srt(plan) {
-        Some(content) => {
-            let path = output_dir.join(format!("subs-{id}.srt"));
-            std::fs::write(&path, content).map_err(|error| format!("写字幕文件失败：{error}"))?;
-            Some(path)
+    let subtitle = if uses_ass_subtitles(plan) {
+        match build_ass(plan) {
+            Some(content) => {
+                let path = output_dir.join(format!("subs-{id}.ass"));
+                std::fs::write(&path, content).map_err(|error| format!("写 ASS 字幕文件失败：{error}"))?;
+                Some(path)
+            }
+            None => None,
         }
-        None => None,
+    } else {
+        match build_srt(plan) {
+            Some(content) => {
+                let path = output_dir.join(format!("subs-{id}.srt"));
+                std::fs::write(&path, content).map_err(|error| format!("写字幕文件失败：{error}"))?;
+                Some(path)
+            }
+            None => None,
+        }
     };
     let (mut graph, video_label) = build_filter(plan, subtitle.as_deref())?;
     // xfade 转场会重叠，成片比时长总和短；duration 要给真实值（界面/最近列表都看它）
     let output_total = output_duration(plan);
     let music = plan.music.as_deref().filter(|value| !value.is_empty());
-    if music.is_some() {
-        // 音量与收尾淡出写进同一个 filter_complex，输出 [aout]
-        let audio_index = plan.clips.len();
-        let volume = plan.music_volume.unwrap_or(1.0).clamp(0.0, 1.5);
-        let fade_start = (output_total - MUSIC_FADE_SECONDS).max(0.0);
-        graph.push_str(&format!(
-            ";[{audio_index}:a]{}[aout]",
-            audio_filter(volume, fade_start)
-        ));
+    let voiceover = plan.voiceover.as_deref().filter(|value| !value.is_empty());
+    let has_audio = music.is_some() || voiceover.is_some();
+    match (music, voiceover) {
+        (Some(_), Some(_)) => {
+            let music_index = plan.clips.len();
+            let voice_index = plan.clips.len() + 1;
+            // 有口播时自动压低 BGM（默认 0.22），避免配乐盖住人声
+            let bgm_volume = plan.music_volume.unwrap_or(0.22).clamp(0.0, 1.5);
+            let fade_start = (output_total - MUSIC_FADE_SECONDS).max(0.0);
+            graph.push_str(&format!(
+                ";[{music_index}:a]{}[bgm];[{voice_index}:a]volume=1.00[vo];[bgm][vo]amix=inputs=2:duration=longest:dropout_transition=2:normalize=0[aout]",
+                audio_filter(bgm_volume, fade_start)
+            ));
+        }
+        (Some(_), None) => {
+            // 音量与收尾淡出写进同一个 filter_complex，输出 [aout]
+            let audio_index = plan.clips.len();
+            let volume = plan.music_volume.unwrap_or(1.0).clamp(0.0, 1.5);
+            let fade_start = (output_total - MUSIC_FADE_SECONDS).max(0.0);
+            graph.push_str(&format!(
+                ";[{audio_index}:a]{}[aout]",
+                audio_filter(volume, fade_start)
+            ));
+        }
+        (None, Some(_)) => {
+            let voice_index = plan.clips.len();
+            graph.push_str(&format!(";[{voice_index}:a]volume=1.00[aout]"));
+        }
+        (None, None) => {}
     }
 
     let mut command = Command::new(&ffmpeg);
@@ -734,8 +1030,11 @@ fn render_with(
     if let Some(music) = music {
         command.args(["-stream_loop", "-1", "-i", music]);
     }
+    if let Some(voiceover) = voiceover {
+        command.args(["-i", voiceover]);
+    }
     command.args(["-filter_complex", &graph, "-map", &video_label]);
-    if music.is_some() {
+    if has_audio {
         command.args(["-map", "[aout]", "-c:a", "aac", "-b:a", "192k", "-shortest"]);
     } else {
         command.arg("-an");
@@ -875,6 +1174,9 @@ mod tests {
             music: None,
             music_volume: None,
             fit: None,
+            subtitle_preset: None,
+            hook_text: None,
+            voiceover: None,
         }
     }
 
@@ -897,6 +1199,9 @@ mod tests {
             music: None,
             music_volume: None,
             fit: Some("cover".to_owned()),
+            subtitle_preset: None,
+            hook_text: None,
+            voiceover: None,
         };
         let (graph, label) = build_filter(&plan, None).unwrap();
         assert_eq!(label, "[vout]");
@@ -1221,6 +1526,9 @@ mod tests {
             music: None,
             music_volume: None,
             fit: None,
+            subtitle_preset: None,
+            hook_text: None,
+            voiceover: None,
         };
         let result = render(&data, &plan).unwrap();
         assert!((result.duration - 1.4).abs() < 0.01, "slide 成片时长应为 1.4s");
@@ -1269,6 +1577,9 @@ mod tests {
             music: Some(music.to_string_lossy().to_string()),
             music_volume: Some(0.4),
             fit: None,
+            subtitle_preset: None,
+            hook_text: None,
+            voiceover: None,
         };
         let mixed = render(&data, &music_plan).unwrap();
         assert!((mixed.duration - 1.4).abs() < 0.01, "上滑成片时长应为 1.4s");
@@ -1367,6 +1678,9 @@ mod tests {
             music: None,
             music_volume: None,
             fit: None,
+            subtitle_preset: None,
+            hook_text: None,
+            voiceover: None,
         };
         // 1.5 + 3.0 + 2.0 = 6.5，减去转场重叠 1.2 × 2 = 4.1
         assert!((output_duration(&plan) - 4.1).abs() < 0.001);
@@ -1385,6 +1699,53 @@ mod tests {
                 "ffprobe 实测 {actual}s，应约 4.1s（转场重叠没算对就会偏）"
             );
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn ass_builder_supports_douyin_safe_zone_keywords_and_hook() {
+        let mut value = plan();
+        value.width = 1080;
+        value.height = 1920;
+        value.subtitle_preset = Some("douyin".to_owned());
+        value.hook_text = Some("别再用【老办法】做短视频了".to_owned());
+        value.clips[0].caption = Some("第一秒就抓人【完播率翻倍】".to_owned());
+        value.clips[1].caption = Some("节奏卡点才像爆款".to_owned());
+
+        let ass = build_ass(&value).expect("ass must be generated");
+        assert!(ass.contains("PlayResX: 1080"), "{ass}");
+        assert!(ass.contains("PlayResY: 1920"), "{ass}");
+        // 抖音竖屏 1920 * 0.22 = 422 安全区
+        assert!(ass.contains(",422,1"), "{ass}");
+        // 关键词高亮标签
+        assert!(ass.contains("\\c&H00E1FF&\\fscx112\\fscy112}完播率翻倍{"), "{ass}");
+        // 顶栏钩子事件
+        assert!(ass.contains("Dialogue: 2,0:00:00.05,0:00:02.80,Hook"), "{ass}");
+    }
+
+    #[test]
+    fn filter_graph_supports_punch_kenburns_flash_and_ass() {
+        let dir = std::env::temp_dir().join(format!("yc-video-ass-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let a = dir.join("a.png");
+        let b = dir.join("b.png");
+        std::fs::write(&a, b"x").unwrap();
+        std::fs::write(&b, b"x").unwrap();
+
+        let mut value = plan();
+        value.transition = "flash".to_owned();
+        value.subtitle_preset = Some("xhs".to_owned());
+        value.clips[0].path = a.to_string_lossy().to_string();
+        value.clips[0].motion = "punch".to_owned();
+        value.clips[1].path = b.to_string_lossy().to_string();
+        value.clips[1].motion = "kenburns".to_owned();
+
+        let ass_path = Path::new("C:\\Users\\me\\subs.ass");
+        let (graph, label) = build_filter(&value, Some(ass_path)).unwrap();
+        assert_eq!(label, "[outv]");
+        assert!(graph.contains("xfade=transition=fadewhite"), "graph={graph}");
+        assert!(graph.contains("if(lte(on,"), "graph={graph}");
+        assert!(graph.contains("ass='C\\:/Users/me/subs.ass'[outv]"), "graph={graph}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

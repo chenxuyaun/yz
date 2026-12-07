@@ -67,7 +67,9 @@ pub struct MuseVideoStatus {
 /// 视频服务配置：来自模型中心里 kind=video 的服务（base_url 形如 `http://host:18610/v1`）。
 #[derive(Debug, Clone)]
 pub struct MuseVideoConfig {
+    pub provider_id: Option<String>,
     pub base_url: String,
+    pub model: String,
     pub key: String,
     pub label: String,
 }
@@ -170,6 +172,10 @@ pub fn submit(
         "prompt": prompt,
         "size": if landscape { "16:9" } else { "9:16" },
     });
+    let model = config.model.trim();
+    if !model.is_empty() {
+        body["model"] = serde_json::json!(model);
+    }
     if duration > 0 {
         body["duration"] = serde_json::json!(duration);
     }
@@ -451,7 +457,9 @@ mod tests {
 
     fn config(url: &str) -> MuseVideoConfig {
         MuseVideoConfig {
+            provider_id: Some("vid-test".to_owned()),
             base_url: url.to_owned(),
+            model: "muse-video-v2".to_owned(),
             key: "m2a_test".to_owned(),
             label: "muse2api".to_owned(),
         }
@@ -478,12 +486,75 @@ mod tests {
     #[test]
     fn unconfigured_service_reports_setting_hint() {
         let cfg = MuseVideoConfig {
+            provider_id: None,
             base_url: "".to_owned(),
+            model: "".to_owned(),
             key: "".to_owned(),
             label: "muse".to_owned(),
         };
         let error = submit(&cfg, "测试", 5, true, None).expect_err("未配置必须报错");
         assert!(error.contains("模型中心"), "{error}");
+    }
+
+    #[test]
+    fn submit_forwards_selected_model_id_in_request_body() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut raw = Vec::new();
+            let mut chunk = [0u8; 4096];
+            let mut header_end = None;
+            let mut content_len = 0usize;
+            loop {
+                let n = std::io::Read::read(&mut stream, &mut chunk).unwrap_or(0);
+                if n == 0 {
+                    break;
+                }
+                raw.extend_from_slice(&chunk[..n]);
+                if header_end.is_none() {
+                    if let Some(pos) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
+                        header_end = Some(pos + 4);
+                        let headers = String::from_utf8_lossy(&raw[..pos]);
+                        for line in headers.lines() {
+                            if let Some((k, v)) = line.split_once(':') {
+                                if k.trim().eq_ignore_ascii_case("content-length") {
+                                    content_len = v.trim().parse().unwrap_or(0);
+                                }
+                            }
+                        }
+                    }
+                }
+                if let Some(end) = header_end {
+                    if raw.len() >= end + content_len {
+                        break;
+                    }
+                }
+            }
+            let body_slice = header_end
+                .map(|end| &raw[end..raw.len().min(end + content_len)])
+                .unwrap_or(&[]);
+            let parsed: serde_json::Value = serde_json::from_slice(body_slice).unwrap();
+            assert_eq!(parsed["model"], "custom-video-model-pro");
+            assert_eq!(parsed["prompt"], "蒸汽缓慢上升");
+            let resp = r#"{"id":"task_model_1","status":"queued"}"#;
+            let head = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{resp}",
+                resp.len()
+            );
+            use std::io::Write;
+            let _ = stream.write_all(head.as_bytes());
+        });
+        let cfg = MuseVideoConfig {
+            provider_id: Some("vid-pro".to_owned()),
+            base_url: format!("http://{addr}/v1"),
+            model: "custom-video-model-pro".to_owned(),
+            key: "m2a_test".to_owned(),
+            label: "Pro Video".to_owned(),
+        };
+        let job = submit(&cfg, "蒸汽缓慢上升", 5, true, None).unwrap();
+        assert_eq!(job.id, "task_model_1");
+        server.join().unwrap();
     }
 
     #[test]

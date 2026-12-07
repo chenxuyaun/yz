@@ -23,11 +23,25 @@ use crate::dialogue_media::{
     validate_attached_images_for_thread, wait_for_inflight_idempotency, IdempotencyClaim,
     TargetLookup,
 };
-use crate::muse_video::{self, MusePollOutcome, MuseVideoCancelOutcome};
+use crate::muse_video::{self, MusePollOutcome, MuseVideoCancelOutcome, MuseVideoConfig};
 use crate::saios_store::{
     update_dialogue_store, DialogueEditTarget, DialogueMediaItem, DialogueMessage, DialogueThread,
 };
+use crate::scnet_video::{self, ScnetCancelOutcome, ScnetPollOutcome};
 use crate::AppState;
+
+const PROTOCOL_MUSE: &str = "muse";
+const PROTOCOL_VOLCENGINE_SEEDANCE: &str = yz_story_video::providers::PROTOCOL_VOLCENGINE_SEEDANCE;
+const PROTOCOL_SILICONFLOW_WAN: &str = yz_story_video::providers::PROTOCOL_SILICONFLOW_WAN;
+const PROTOCOL_SCNET_WAN22: &str = "scnet_wan22";
+const PROTOCOL_SCNET_COSMOS3: &str = "scnet_cosmos3";
+const PROTOCOL_SCNET_SVD: &str = "scnet_svd";
+const DEFAULT_SCNET_NEGATIVE_PROMPT: &str =
+    "whole-image zoom, camera shake, blur, text distortion, flicker, static freeze frame";
+
+fn default_protocol() -> String {
+    PROTOCOL_MUSE.to_owned()
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -49,6 +63,18 @@ pub struct DialogueVideoJobRecord {
     pub ratio: String,
     pub landscape: bool,
     pub provider_label: String,
+    /// 持久绑定的原视频服务 ID（如模型中心 provider.id / "env:muse" / "bridge:scnet"）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider_id: Option<String>,
+    /// 持久绑定的上游协议（"muse" | "scnet_wan22" | "scnet_cosmos3" | "scnet_svd"）
+    #[serde(default = "default_protocol")]
+    pub protocol: String,
+    /// 提交时锁定的模型 ID（如 "muse-video" / "wan2.2-ti2v-5b" / "cosmos3-nano" / "svd-xt"）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// 提交时的上游基址快照（用于防误查被改址或切换后的其它服务）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider_base_url: Option<String>,
     /// "i2v" | "i2v_redo"
     pub generation_mode: String,
     /// "pending" | "running" | "done" | "failed" | "cancelled" | "download_failed" | "reconcile_pending"
@@ -95,10 +121,419 @@ pub struct ChatVideoSubmitArgs {
     pub duration_secs: Option<u32>,
     #[serde(default)]
     pub ratio: Option<String>,
+    /// 可选显式视频引擎："auto" | "muse" | "scnet_wan22" | "scnet_cosmos3" | "scnet_svd"
+    #[serde(default)]
+    pub video_engine: Option<String>,
     #[serde(default)]
     pub idempotency_key: Option<String>,
     #[serde(default)]
     pub force_video: bool,
+}
+
+#[derive(Debug, Clone)]
+enum ResolvedVideoBackend {
+    Muse(MuseVideoConfig),
+    VolcengineSeedance {
+        provider_id: String,
+        label: String,
+        base_url: String,
+        model: String,
+        key: String,
+    },
+    SiliconFlowWan {
+        provider_id: String,
+        label: String,
+        base_url: String,
+        model: String,
+        key: String,
+    },
+    Scnet {
+        protocol: String,
+        provider_id: String,
+        label: String,
+        model: String,
+        bridge: yz_kernel::BridgeConfig,
+    },
+}
+
+impl ResolvedVideoBackend {
+    fn label(&self) -> &str {
+        match self {
+            Self::Muse(cfg) => &cfg.label,
+            Self::VolcengineSeedance { label, .. }
+            | Self::SiliconFlowWan { label, .. }
+            | Self::Scnet { label, .. } => label,
+        }
+    }
+
+    fn protocol(&self) -> &str {
+        match self {
+            Self::Muse(_) => PROTOCOL_MUSE,
+            Self::VolcengineSeedance { .. } => PROTOCOL_VOLCENGINE_SEEDANCE,
+            Self::SiliconFlowWan { .. } => PROTOCOL_SILICONFLOW_WAN,
+            Self::Scnet { protocol, .. } => protocol,
+        }
+    }
+
+    fn provider_id(&self) -> Option<String> {
+        match self {
+            Self::Muse(cfg) => cfg.provider_id.clone(),
+            Self::VolcengineSeedance { provider_id, .. }
+            | Self::SiliconFlowWan { provider_id, .. }
+            | Self::Scnet { provider_id, .. } => Some(provider_id.clone()),
+        }
+    }
+
+    fn model(&self) -> Option<String> {
+        match self {
+            Self::Muse(cfg) => {
+                let m = cfg.model.trim();
+                if m.is_empty() { None } else { Some(m.to_owned()) }
+            }
+            Self::VolcengineSeedance { model, .. }
+            | Self::SiliconFlowWan { model, .. }
+            | Self::Scnet { model, .. } => Some(model.clone()),
+        }
+    }
+
+    fn base_url(&self) -> String {
+        match self {
+            Self::Muse(cfg) => cfg.base_url.clone(),
+            Self::VolcengineSeedance { base_url, .. }
+            | Self::SiliconFlowWan { base_url, .. } => base_url.clone(),
+            Self::Scnet { bridge, .. } => bridge.url.clone(),
+        }
+    }
+
+    fn is_scnet(&self) -> bool {
+        matches!(self, Self::Scnet { .. })
+    }
+}
+
+fn resolve_seedance_backend(root: &Path) -> Option<ResolvedVideoBackend> {
+    let rec = crate::models::provider_by_host_with_key(
+        root,
+        "volces.com",
+        yz_story_video::providers::DEFAULT_VOLCENGINE_SEEDANCE_MODEL,
+    )?;
+    Some(ResolvedVideoBackend::VolcengineSeedance {
+        provider_id: rec.id,
+        label: if rec.label.contains("Seedance") {
+            rec.label
+        } else {
+            format!("{} · Seedance", rec.label)
+        },
+        base_url: rec.base_url,
+        model: rec.model,
+        key: rec.key,
+    })
+}
+
+fn resolve_siliconflow_wan_backend(root: &Path) -> Option<ResolvedVideoBackend> {
+    let rec = crate::models::provider_by_host_with_key(
+        root,
+        "siliconflow",
+        yz_story_video::providers::DEFAULT_SILICONFLOW_WAN_I2V_MODEL,
+    )?;
+    Some(ResolvedVideoBackend::SiliconFlowWan {
+        provider_id: rec.id,
+        label: if rec.label.contains("Wan2.2") {
+            rec.label
+        } else {
+            format!("{} · Wan2.2-14B", rec.label)
+        },
+        base_url: rec.base_url,
+        model: rec.model,
+        key: rec.key,
+    })
+}
+
+fn infer_commercial_video_protocol_from_text(raw: &str) -> Option<&'static str> {
+    let lower = raw.to_ascii_lowercase();
+    if lower.contains("seedance") || lower.contains("即梦") || lower.contains("火山视频") {
+        return Some(PROTOCOL_VOLCENGINE_SEEDANCE);
+    }
+    if lower.contains("siliconflow") || lower.contains("硅基流动") || lower.contains("wan2.2-i2v") {
+        return Some(PROTOCOL_SILICONFLOW_WAN);
+    }
+    None
+}
+
+fn infer_scnet_protocol_from_text_or_model(raw: &str) -> Option<&'static str> {
+    let lower = raw.to_ascii_lowercase();
+    if lower.contains("cosmos3") || lower.contains("cosmos-3") || lower.contains("cosmos 3") {
+        return Some(PROTOCOL_SCNET_COSMOS3);
+    }
+    if lower.contains("wan2.2")
+        || lower.contains("wan22")
+        || lower.contains("wan 2.2")
+        || lower.contains("ti2v")
+        || lower.contains("万相")
+    {
+        return Some(PROTOCOL_SCNET_WAN22);
+    }
+    if lower.contains("svd-xt") || lower.contains("svd_xt") || lower.contains("svd 快速") {
+        return Some(PROTOCOL_SCNET_SVD);
+    }
+    None
+}
+
+fn scnet_display_meta(protocol: &str) -> (&'static str, &'static str) {
+    match protocol {
+        PROTOCOL_SCNET_COSMOS3 => ("SCNet Cosmos3 试验", "cosmos3-nano"),
+        PROTOCOL_SCNET_SVD => ("SCNet SVD-XT 快速预览", "svd-xt"),
+        _ => ("SCNet Wan2.2 TI2V-5B", "wan2.2-ti2v-5b"),
+    }
+}
+
+fn resolve_scnet_backend(protocol: &str, custom_label: Option<&str>, custom_model: Option<&str>) -> Option<ResolvedVideoBackend> {
+    let bridge = yz_kernel::resolve_bridge_config();
+    if bridge.url.trim().is_empty() || bridge.token.trim().is_empty() {
+        return None;
+    }
+    let (default_label, default_model) = scnet_display_meta(protocol);
+    Some(ResolvedVideoBackend::Scnet {
+        protocol: protocol.to_owned(),
+        provider_id: format!("bridge:{protocol}"),
+        label: custom_label
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(default_label)
+            .to_owned(),
+        model: custom_model
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(default_model)
+            .to_owned(),
+        bridge,
+    })
+}
+
+/// 根据显式引擎、自然语言意图与模型中心配置解析本次提交目标后端。
+fn resolve_submit_backend(
+    root: &Path,
+    prompt_text: &str,
+    explicit_engine: Option<&str>,
+) -> Result<ResolvedVideoBackend, String> {
+    let explicit = explicit_engine
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && *s != "auto");
+
+    if let Some(eng) = explicit {
+        return match eng {
+            PROTOCOL_VOLCENGINE_SEEDANCE | "seedance" => resolve_seedance_backend(root)
+                .ok_or_else(|| "已指定火山方舟 Seedance，但尚未配置火山方舟密钥（请在系统设置 → 模型中心配置 volces.com 服务）。".to_owned()),
+            PROTOCOL_SILICONFLOW_WAN | "siliconflow" => resolve_siliconflow_wan_backend(root)
+                .ok_or_else(|| "已指定硅基流动 Wan2.2-14B，但尚未配置硅基流动密钥（请在系统设置 → 模型中心配置 siliconflow.cn 服务）。".to_owned()),
+            PROTOCOL_SCNET_WAN22 | "wan22" => resolve_scnet_backend(PROTOCOL_SCNET_WAN22, None, None)
+                .ok_or_else(|| "已指定 SCNet Wan2.2，但尚未配置 SCNet 媒体桥地址与令牌（请在系统设置 → 媒体桥中填写）。".to_owned()),
+            PROTOCOL_SCNET_COSMOS3 | "cosmos3" => resolve_scnet_backend(PROTOCOL_SCNET_COSMOS3, None, None)
+                .ok_or_else(|| "已指定 SCNet Cosmos3 试验路线，但尚未配置 SCNet 媒体桥地址与令牌。".to_owned()),
+            PROTOCOL_SCNET_SVD | "svd" => resolve_scnet_backend(PROTOCOL_SCNET_SVD, None, None)
+                .ok_or_else(|| "已指定 SCNet SVD-XT 快速预览，但尚未配置 SCNet 媒体桥地址与令牌。".to_owned()),
+            PROTOCOL_MUSE => crate::resolve_muse_video_config(root)
+                .map(ResolvedVideoBackend::Muse)
+                .ok_or_else(|| "还没有配置 Muse / OpenAI 兼容视频服务，请先在系统设置 → 模型中心添加。".to_owned()),
+            other => Err(format!("不支持的视频引擎标识：{other}")),
+        };
+    }
+
+    // 自然语言明确要求火山方舟 Seedance 或硅基流动 Wan2.2-14B
+    if let Some(commercial_proto) = infer_commercial_video_protocol_from_text(prompt_text) {
+        return match commercial_proto {
+            PROTOCOL_VOLCENGINE_SEEDANCE => resolve_seedance_backend(root)
+                .ok_or_else(|| "你指定了火山方舟 Seedance，但尚未配置火山方舟密钥（请在系统设置 → 模型中心添加）。".to_owned()),
+            _ => resolve_siliconflow_wan_backend(root)
+                .ok_or_else(|| "你指定了硅基流动 Wan2.2-14B，但尚未配置硅基流动密钥（请在系统设置 → 模型中心添加）。".to_owned()),
+        };
+    }
+
+    // 自然语言明确要求 Wan2.2 / Cosmos3 / SVD-XT
+    if let Some(proto) = infer_scnet_protocol_from_text_or_model(prompt_text) {
+        return resolve_scnet_backend(proto, None, None).ok_or_else(|| {
+            format!(
+                "你指定了 {}，但本机尚未配置 SCNet 媒体桥地址与令牌（请在系统设置 → 媒体桥填写后再试）。",
+                scnet_display_meta(proto).0
+            )
+        });
+    }
+
+    // 检查模型中心当前选中的视频服务（自动按 base_url / model 路由到 Seedance / 硅基流动 / SCNet / Muse）
+    if let Some(muse_cfg) = crate::resolve_muse_video_config(root) {
+        if let Some(commercial_proto) =
+            yz_story_video::providers::detect_video_protocol(&muse_cfg.base_url, &muse_cfg.model)
+        {
+            let pid = muse_cfg
+                .provider_id
+                .clone()
+                .unwrap_or_else(|| commercial_proto.to_owned());
+            return match commercial_proto {
+                PROTOCOL_VOLCENGINE_SEEDANCE => Ok(ResolvedVideoBackend::VolcengineSeedance {
+                    provider_id: pid,
+                    label: muse_cfg.label,
+                    base_url: muse_cfg.base_url,
+                    model: if muse_cfg.model.trim().is_empty() {
+                        yz_story_video::providers::DEFAULT_VOLCENGINE_SEEDANCE_MODEL.to_owned()
+                    } else {
+                        muse_cfg.model
+                    },
+                    key: muse_cfg.key,
+                }),
+                _ => Ok(ResolvedVideoBackend::SiliconFlowWan {
+                    provider_id: pid,
+                    label: muse_cfg.label,
+                    base_url: muse_cfg.base_url,
+                    model: if muse_cfg.model.trim().is_empty() {
+                        yz_story_video::providers::DEFAULT_SILICONFLOW_WAN_I2V_MODEL.to_owned()
+                    } else {
+                        muse_cfg.model
+                    },
+                    key: muse_cfg.key,
+                }),
+            };
+        }
+        // 如果用户在模型中心选中了声明为 Wan2.2 / Cosmos3 / SVD 的 SCNet 服务且指向当前桥接或显式标了 scnet
+        let bridge = yz_kernel::resolve_bridge_config();
+        let same_bridge_host = !bridge.url.trim().is_empty()
+            && muse_cfg.base_url.trim_end_matches('/') == bridge.url.trim_end_matches('/');
+        if let Some(proto) = infer_scnet_protocol_from_text_or_model(&muse_cfg.model) {
+            if same_bridge_host || muse_cfg.label.to_ascii_lowercase().contains("scnet") {
+                if let Some(scnet) = resolve_scnet_backend(proto, Some(&muse_cfg.label), Some(&muse_cfg.model)) {
+                    return Ok(scnet);
+                }
+            }
+        }
+        return Ok(ResolvedVideoBackend::Muse(muse_cfg));
+    }
+
+    // 模型中心未配 Muse 视频服务时，仅当本工作区或环境变量显式配置了 SCNet 媒体桥地址时自动回退到 Wan2.2；
+    // 避免在隔离测试或未开启隧道的新数据目录里误撞默认 127.0.0.1:8792 端口。
+    let has_explicit_bridge_url = std::env::var("PC_BRIDGE_URL")
+        .ok()
+        .is_some_and(|v| !v.trim().is_empty())
+        || std::fs::read_to_string(root.join("settings.json"))
+            .ok()
+            .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+            .and_then(|v| {
+                v.get("bridgeUrl")
+                    .or_else(|| v.get("bridge_url"))
+                    .and_then(|u| u.as_str())
+                    .map(|u| !u.trim().is_empty())
+            })
+            .unwrap_or(false);
+    if has_explicit_bridge_url {
+        if let Some(scnet) = resolve_scnet_backend(PROTOCOL_SCNET_WAN22, None, None) {
+            return Ok(scnet);
+        }
+    }
+
+    Err("还没有配置图生视频服务。请前往「系统设置 → 模型中心」添加视频服务，或在「媒体桥」配置 SCNet（Wan2.2 / Cosmos3）后再继续。".to_owned())
+}
+
+/// 严格按任务账本中持久绑定的 `protocol` + `provider_id` + `provider_base_url` 解析回查上游，
+/// 杜绝切换默认视频服务后旧任务误查另一上游。
+fn resolve_bound_backend(root: &Path, rec: &DialogueVideoJobRecord) -> Result<ResolvedVideoBackend, String> {
+    let proto = rec.protocol.trim();
+    if proto == PROTOCOL_VOLCENGINE_SEEDANCE || proto == PROTOCOL_SILICONFLOW_WAN {
+        let pid = rec
+            .provider_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| format!("任务 {} 缺少原始 provider_id，无法安全回查。", rec.local_job_id))?;
+        let found = crate::models::provider_by_id_with_key(root, pid).ok_or_else(|| {
+            format!(
+                "原视频服务「{}」（ID: {pid}）已删除或缺少密钥；为避免跨上游误查，已暂停同步。",
+                rec.provider_label
+            )
+        })?;
+        if let Some(expected_url) = rec
+            .provider_base_url
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            if found.base_url.trim_end_matches('/') != expected_url.trim_end_matches('/') {
+                return Err(format!(
+                    "原视频服务「{}」地址已由 {} 变更为 {}；已拒绝跨端点误查。",
+                    rec.provider_label, expected_url, found.base_url
+                ));
+            }
+        }
+        let locked_model = rec.model.clone().unwrap_or_else(|| found.model.clone());
+        return if proto == PROTOCOL_VOLCENGINE_SEEDANCE {
+            Ok(ResolvedVideoBackend::VolcengineSeedance {
+                provider_id: found.id,
+                label: rec.provider_label.clone(),
+                base_url: found.base_url,
+                model: locked_model,
+                key: found.key,
+            })
+        } else {
+            Ok(ResolvedVideoBackend::SiliconFlowWan {
+                provider_id: found.id,
+                label: rec.provider_label.clone(),
+                base_url: found.base_url,
+                model: locked_model,
+                key: found.key,
+            })
+        };
+    }
+
+    if matches!(proto, PROTOCOL_SCNET_WAN22 | PROTOCOL_SCNET_COSMOS3 | PROTOCOL_SCNET_SVD) {
+        let bridge = yz_kernel::resolve_bridge_config();
+        if bridge.url.trim().is_empty() || bridge.token.trim().is_empty() {
+            return Err(format!(
+                "原任务所属的 SCNet 媒体桥（{}）当前未配置地址或令牌，恢复后可继续对账。",
+                rec.provider_label
+            ));
+        }
+        if let Some(expected_url) = rec.provider_base_url.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            if bridge.url.trim_end_matches('/') != expected_url.trim_end_matches('/') {
+                return Err(format!(
+                    "原任务提交于 SCNet 桥 {}，当前桥地址已改为 {}；已拒绝跨上游误查，恢复原地址后可继续同步。",
+                    expected_url, bridge.url
+                ));
+            }
+        }
+        return Ok(ResolvedVideoBackend::Scnet {
+            protocol: proto.to_owned(),
+            provider_id: rec
+                .provider_id
+                .clone()
+                .unwrap_or_else(|| format!("bridge:{proto}")),
+            label: rec.provider_label.clone(),
+            model: rec
+                .model
+                .clone()
+                .unwrap_or_else(|| scnet_display_meta(proto).1.to_owned()),
+            bridge,
+        });
+    }
+
+    // Muse 协议：优先按持久绑定的 provider_id 精确查找原服务，绝不回退到切换后的其他服务
+    if let Some(pid) = rec.provider_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        let cfg = crate::resolve_muse_video_config_by_id(root, pid).ok_or_else(|| {
+            format!(
+                "原视频服务「{}」（ID: {pid}）已删除或缺少密钥；为避免误查切换后的其他服务，已暂停同步。",
+                rec.provider_label
+            )
+        })?;
+        if let Some(expected_url) = rec.provider_base_url.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            if cfg.base_url.trim_end_matches('/') != expected_url.trim_end_matches('/') {
+                return Err(format!(
+                    "原视频服务「{}」地址已由 {} 变更为 {}；已拒绝跨端点误查。",
+                    rec.provider_label, expected_url, cfg.base_url
+                ));
+            }
+        }
+        return Ok(ResolvedVideoBackend::Muse(cfg));
+    }
+
+    // 仅对升级前未记录 provider_id 的旧账本记录兼容回退一次
+    crate::resolve_muse_video_config(root)
+        .map(ResolvedVideoBackend::Muse)
+        .ok_or_else(|| "当前未检测到视频服务配置，恢复配置后可继续查询此任务，请勿重复提交。".to_owned())
 }
 
 fn video_ledger_mutex() -> &'static Mutex<()> {
@@ -297,11 +732,58 @@ pub fn try_submit_chat_video(app: &AppState, args: ChatVideoSubmitArgs) -> Resul
         return Ok(json!({ "handled": false }));
     }
 
+    let explicit_scnet_mention = infer_scnet_protocol_from_text_or_model(trimmed).is_some();
+    let explicit_engine_selected = args
+        .video_engine
+        .as_deref()
+        .map(str::trim)
+        .is_some_and(|e| !e.is_empty() && e != "auto");
+    // 当用户明确要求确定性「局部动效 / 只让指定对象动、保留其他画面」且未显式指定扩散视频引擎时，
+    // 交由 dialogue_agent 的 L1 受控工具 `create_local_motion_project` 走锁底图渲染与可重开工程。
+    let wants_deterministic_local_motion = !args.force_video
+        && !explicit_engine_selected
+        && !explicit_scnet_mention
+        && thread.work_key.is_some()
+        && (["局部动效", "局部动画", "局部运动", "背景不动", "保留其他画面", "其他画面不动", "锁底图"]
+            .iter()
+            .any(|k| trimmed.contains(k))
+            || (trimmed.contains("只让")
+                && ["动", "发光", "呼吸", "飘", "升", "摇", "摆", "流动"]
+                    .iter()
+                    .any(|k| trimmed.contains(k))));
+    if wants_deterministic_local_motion {
+        return Ok(json!({ "handled": false }));
+    }
+
     let is_video_followup = looks_like_video_followup(trimmed, &thread);
-    let is_explicit_video = args.force_video || looks_like_video_domain(trimmed);
+    let is_explicit_video = args.force_video
+        || explicit_engine_selected
+        || explicit_scnet_mention
+        || looks_like_video_domain(trimmed);
     if !is_explicit_video && !is_video_followup {
         return Ok(json!({ "handled": false }));
     }
+
+    let previous_bot_id = thread.routed_bot_id.clone().or_else(|| {
+        thread
+            .agent_id
+            .as_deref()
+            .filter(|id| *id != "auto")
+            .map(str::to_owned)
+    });
+    let selected_bot = crate::saios_store::agent_bot_select_for_workflow(
+        root,
+        trimmed,
+        thread.agent_id.as_deref(),
+        "video",
+    )?;
+    let handoff_from_bot_id = selected_bot.as_ref().and_then(|bot| {
+        crate::saios_store::agent_bot_prompt_mentions_bot(trimmed, bot)
+            .then(|| previous_bot_id.clone())
+            .flatten()
+            .filter(|previous| previous != &bot.id)
+    });
+    let routed_bot_id = selected_bot.as_ref().map(|bot| bot.id.clone());
 
     // 1. 校验显式附带图片的会话隔离
     if !args.attached_images.is_empty() {
@@ -425,63 +907,83 @@ pub fn try_submit_chat_video(app: &AppState, args: ChatVideoSubmitArgs) -> Resul
         }
     }
 
-    // 3. 核对视频服务配置（未配置时给简短配置入口，不崩不瞎猜）
-    let Some(config) = crate::resolve_muse_video_config(root) else {
-        return Ok(json!({
-            "handled": true,
-            "needsConfig": true,
-            "configTarget": "settings",
-            "sourceImagePath": source_image_path,
-            "sourceLabel": source_label,
-            "message": "还没有配置图生视频服务。请前往「系统设置 → 模型中心」添加一个视频生成服务（支持 muse2api / OpenAI 兼容视频接口）后再继续。",
-            "threads": all_threads,
-        }));
+    if let Some(bot) = selected_bot.as_ref() {
+        effective_prompt = crate::saios_store::agent_bot_apply_media_guidance(
+            bot,
+            "video",
+            &effective_prompt,
+        );
+    }
+
+    // 3. 核对视频服务配置（支持 Muse 与 SCNet Wan2.2 / Cosmos3 / SVD-XT；未配置时给明确入口）
+    let backend = match resolve_submit_backend(root, trimmed, args.video_engine.as_deref()) {
+        Ok(b) => b,
+        Err(msg) => {
+            return Ok(json!({
+                "handled": true,
+                "needsConfig": true,
+                "configTarget": "settings",
+                "sourceImagePath": source_image_path,
+                "sourceLabel": source_label,
+                "message": msg,
+                "threads": all_threads,
+            }));
+        }
     };
 
     // 4. 按真实能力核对时长与比例（超范围先返回可选值等用户确认，绝不静默截断扣费）
-    let (requested_duration, _) = parse_requested_video_duration(trimmed, args.duration_secs);
-    if requested_duration == 0 || requested_duration > muse_video::MAX_DURATION_SECS {
-        return Ok(json!({
-            "handled": true,
-            "needsConfirmation": true,
-            "unsupportedParam": "duration",
-            "requestedDuration": requested_duration,
-            "maxDuration": muse_video::MAX_DURATION_SECS,
-            "supportedDurations": [5, 10],
-            "providerLabel": config.label,
-            "sourceImagePath": source_image_path,
-            "sourceLabel": source_label,
-            "sourceMessageId": source_message_id,
-            "sourceMediaId": source_media_id,
-            "message": format!(
-                "当前视频服务（{}）支持 1–{} 秒，暂不支持 {} 秒。请确认改为 5 秒或 {} 秒后再提交。",
-                config.label,
-                muse_video::MAX_DURATION_SECS,
-                requested_duration,
-                muse_video::MAX_DURATION_SECS
-            ),
-            "threads": all_threads,
-        }));
-    }
+    let (mut requested_duration, explicit_duration) =
+        parse_requested_video_duration(trimmed, args.duration_secs);
+    if !backend.is_scnet() {
+        if requested_duration == 0 || requested_duration > muse_video::MAX_DURATION_SECS {
+            return Ok(json!({
+                "handled": true,
+                "needsConfirmation": true,
+                "unsupportedParam": "duration",
+                "requestedDuration": requested_duration,
+                "maxDuration": muse_video::MAX_DURATION_SECS,
+                "supportedDurations": [5, 10],
+                "providerLabel": backend.label(),
+                "sourceImagePath": source_image_path,
+                "sourceLabel": source_label,
+                "sourceMessageId": source_message_id,
+                "sourceMediaId": source_media_id,
+                "message": format!(
+                    "当前视频服务（{}）支持 1–{} 秒，暂不支持 {} 秒。请确认改为 5 秒或 {} 秒后再提交。",
+                    backend.label(),
+                    muse_video::MAX_DURATION_SECS,
+                    requested_duration,
+                    muse_video::MAX_DURATION_SECS
+                ),
+                "threads": all_threads,
+            }));
+        }
 
-    if let Some(bad_ratio) = detect_unsupported_video_ratio(trimmed, args.ratio.as_deref()) {
-        return Ok(json!({
-            "handled": true,
-            "needsConfirmation": true,
-            "unsupportedParam": "ratio",
-            "requestedRatio": bad_ratio,
-            "supportedRatios": ["16:9", "9:16"],
-            "providerLabel": config.label,
-            "sourceImagePath": source_image_path,
-            "sourceLabel": source_label,
-            "sourceMessageId": source_message_id,
-            "sourceMediaId": source_media_id,
-            "message": format!(
-                "当前视频服务（{}）仅支持 16:9 横屏与 9:16 竖屏，暂不支持 {}。请选择 16:9 或 9:16 后确认提交。",
-                config.label, bad_ratio
-            ),
-            "threads": all_threads,
-        }));
+        if let Some(bad_ratio) = detect_unsupported_video_ratio(trimmed, args.ratio.as_deref()) {
+            return Ok(json!({
+                "handled": true,
+                "needsConfirmation": true,
+                "unsupportedParam": "ratio",
+                "requestedRatio": bad_ratio,
+                "supportedRatios": ["16:9", "9:16"],
+                "providerLabel": backend.label(),
+                "sourceImagePath": source_image_path,
+                "sourceLabel": source_label,
+                "sourceMessageId": source_message_id,
+                "sourceMediaId": source_media_id,
+                "message": format!(
+                    "当前视频服务（{}）仅支持 16:9 横屏与 9:16 竖屏，暂不支持 {}。请选择 16:9 或 9:16 后确认提交。",
+                    backend.label(), bad_ratio
+                ),
+                "threads": all_threads,
+            }));
+        }
+    } else if !explicit_duration {
+        requested_duration = match backend.protocol() {
+            PROTOCOL_SCNET_COSMOS3 => 5,
+            PROTOCOL_SCNET_SVD => 2,
+            _ => 2, // Wan2.2 TI2V-5B 49f@24fps ≈ 2.04s
+        };
     }
 
     let (ratio, landscape) = resolve_video_ratio(
@@ -497,7 +999,7 @@ pub fn try_submit_chat_video(app: &AppState, args: ChatVideoSubmitArgs) -> Resul
         return Ok(json!({
             "handled": true,
             "needsApproval": true,
-            "providerLabel": config.label,
+            "providerLabel": backend.label(),
             "sourceImagePath": source_image_path,
             "sourceLabel": source_label,
             "durationSecs": requested_duration,
@@ -609,15 +1111,101 @@ pub fn try_submit_chat_video(app: &AppState, args: ChatVideoSubmitArgs) -> Resul
         }
     }
 
-    // 7. 调用复用视频服务提交图生视频任务
-    let upstream = match muse_video::submit(
-        &config,
-        &effective_prompt,
-        requested_duration,
-        landscape,
-        Some(Path::new(&source_image_path)),
-    ) {
-        Ok(job) => job,
+    // 7. 按解析结果调用 Muse 或 SCNet（Wan2.2 / Cosmos3 / SVD-XT）提交图生视频任务
+    let now = now_secs();
+    let seed_val = (now % 1_000_000) as u32;
+    let submit_result: Result<(String, String), String> = match &backend {
+        ResolvedVideoBackend::Muse(cfg) => muse_video::submit(
+            cfg,
+            &effective_prompt,
+            requested_duration,
+            landscape,
+            Some(Path::new(&source_image_path)),
+        )
+        .map(|j| (j.id, j.status)),
+        ResolvedVideoBackend::VolcengineSeedance {
+            base_url,
+            model,
+            key,
+            ..
+        } => {
+            let data_uri = yz_story_video::providers::encode_image_file_as_data_uri(Path::new(
+                &source_image_path,
+            ))?;
+            let req = yz_story_video::providers::VideoGenerateRequest {
+                model: model.clone(),
+                prompt: effective_prompt.clone(),
+                negative_prompt: None,
+                ratio: ratio.clone(),
+                duration_sec: requested_duration,
+                generate_audio: false,
+                references: vec![yz_story_video::providers::VideoReferenceInput {
+                    role: "first_frame".to_owned(),
+                    image_data_uri_or_url: data_uri,
+                }],
+            };
+            let cfg = yz_story_video::providers::VolcengineSeedanceConfig {
+                base_url: base_url.clone(),
+                api_key: key.clone(),
+            };
+            yz_story_video::providers::seedance_submit(&cfg, &req)
+                .map(|r| (r.upstream_job_id, r.raw_status))
+        }
+        ResolvedVideoBackend::SiliconFlowWan {
+            base_url,
+            model,
+            key,
+            ..
+        } => {
+            let data_uri = yz_story_video::providers::encode_image_file_as_data_uri(Path::new(
+                &source_image_path,
+            ))?;
+            let req = yz_story_video::providers::VideoGenerateRequest {
+                model: model.clone(),
+                prompt: effective_prompt.clone(),
+                negative_prompt: Some(DEFAULT_SCNET_NEGATIVE_PROMPT.to_owned()),
+                ratio: ratio.clone(),
+                duration_sec: requested_duration,
+                generate_audio: false,
+                references: vec![yz_story_video::providers::VideoReferenceInput {
+                    role: "first_frame".to_owned(),
+                    image_data_uri_or_url: data_uri,
+                }],
+            };
+            let cfg = yz_story_video::providers::SiliconFlowWanConfig {
+                base_url: base_url.clone(),
+                api_key: key.clone(),
+            };
+            yz_story_video::providers::siliconflow_submit(&cfg, &req)
+                .map(|r| (r.upstream_job_id, r.raw_status))
+        }
+        ResolvedVideoBackend::Scnet { protocol, bridge, .. } => match protocol.as_str() {
+            PROTOCOL_SCNET_COSMOS3 => scnet_video::submit_cosmos3(
+                bridge,
+                Path::new(&source_image_path),
+                &effective_prompt,
+                DEFAULT_SCNET_NEGATIVE_PROMPT,
+                seed_val,
+            )
+            .map(|j| (j.id, j.status)),
+            PROTOCOL_SCNET_SVD => scnet_video::submit(
+                bridge,
+                Path::new(&source_image_path),
+                &effective_prompt,
+            )
+            .map(|j| (j.id, j.status)),
+            _ => scnet_video::submit_wan22(
+                bridge,
+                Path::new(&source_image_path),
+                &effective_prompt,
+                DEFAULT_SCNET_NEGATIVE_PROMPT,
+                seed_val,
+            )
+            .map(|j| (j.id, j.status)),
+        },
+    };
+    let (upstream_id, upstream_status) = match submit_result {
+        Ok(pair) => pair,
         Err(err) => {
             if let Some(ref idem) = idem_clean {
                 finish_media_idempotency_failed(root, &args.thread_id, idem, &err);
@@ -629,21 +1217,24 @@ pub fn try_submit_chat_video(app: &AppState, args: ChatVideoSubmitArgs) -> Resul
         }
     };
 
-    let now = now_secs();
     let local_job_id = new_msg_id("vid");
     let assistant_msg_id = new_msg_id("msg-v");
     let batch_no = next_batch_no(&thread, "video");
     let initiated_rev = thread.target_revision;
-    let initial_status = if matches!(upstream.status.as_str(), "running" | "in_progress") {
+    let initial_status = if matches!(upstream_status.as_str(), "running" | "in_progress") {
         "running"
     } else {
         "pending"
     };
+    let provider_display = match backend.model() {
+        Some(ref m) if !backend.label().contains(m) => format!("{} ({m})", backend.label()),
+        _ => backend.label().to_owned(),
+    };
 
-    // 先持久化视频任务账本 + 幂等账本，再写入对话（即使会话写入异常也不丢失上游任务 ID）
+    // 先持久化视频任务账本（完整绑定 provider_id + protocol + model + base_url）+ 幂等账本，再写入对话
     let job_record = DialogueVideoJobRecord {
         local_job_id: local_job_id.clone(),
-        upstream_job_id: upstream.id.clone(),
+        upstream_job_id: upstream_id.clone(),
         thread_id: args.thread_id.clone(),
         message_id: assistant_msg_id.clone(),
         media_id: local_job_id.clone(),
@@ -655,7 +1246,11 @@ pub fn try_submit_chat_video(app: &AppState, args: ChatVideoSubmitArgs) -> Resul
         duration_secs: requested_duration,
         ratio: ratio.clone(),
         landscape,
-        provider_label: config.label.clone(),
+        provider_label: provider_display.clone(),
+        provider_id: backend.provider_id(),
+        protocol: backend.protocol().to_owned(),
+        model: backend.model(),
+        provider_base_url: Some(backend.base_url()),
         generation_mode: generation_mode.clone(),
         status: initial_status.to_owned(),
         file_path: None,
@@ -684,7 +1279,7 @@ pub fn try_submit_chat_video(app: &AppState, args: ChatVideoSubmitArgs) -> Resul
             idem,
             &assistant_msg_id,
             &[local_job_id.clone()],
-            &[upstream.id.clone()],
+            &[upstream_id.clone()],
         );
     }
 
@@ -714,8 +1309,8 @@ pub fn try_submit_chat_video(app: &AppState, args: ChatVideoSubmitArgs) -> Resul
         edit_instruction: Some(trimmed.to_owned()),
         batch_no,
         initiated_target_revision: initiated_rev,
-        upstream_job_id: Some(upstream.id.clone()),
-        provider_label: Some(config.label.clone()),
+        upstream_job_id: Some(upstream_id.clone()),
+        provider_label: Some(provider_display.clone()),
         duration_secs: Some(requested_duration),
         progress: None,
         mime_type: Some("video/mp4".to_owned()),
@@ -725,15 +1320,23 @@ pub fn try_submit_chat_video(app: &AppState, args: ChatVideoSubmitArgs) -> Resul
         error: None,
     };
 
+    let scnet_note = match backend.protocol() {
+        PROTOCOL_VOLCENGINE_SEEDANCE => "（火山方舟 Seedance 商业协议，支持首帧锚定与运动提示词）",
+        PROTOCOL_SILICONFLOW_WAN => "（硅基流动 Wan2.2-14B 高稳图生视频协议）",
+        PROTOCOL_SCNET_COSMOS3 => "（Cosmos3 试验路线：动作较明显但细线与纸纹可能漂移，需按成片观感核验）",
+        PROTOCOL_SCNET_WAN22 => "（SCNet Wan2.2 试验路线：约 2 秒 49 帧，推荐改用火山 Seedance 或硅基流动 Wan2.2-14B 获取完整成片）",
+        PROTOCOL_SCNET_SVD => "（SVD-XT 快速预览：不读取文字动作提示词，仅作基础动态预览）",
+        _ => "",
+    };
     let reply_text = if generation_mode == "i2v_redo" {
         format!(
-            "当前视频服务（{}）支持图生视频，已基于{}按新指令重做一版（{} 秒 · {}），原视频已保留；生成完成后会直接出现在下方播放。",
-            config.label, source_label, requested_duration, ratio
+            "已通过 {} 基于{}按新指令重做一版（{} 秒 · {}）{}，原视频已保留；生成完成后会直接出现在下方播放。",
+            provider_display, source_label, requested_duration, ratio, scnet_note
         )
     } else {
         format!(
-            "已使用{}发起 {} 秒视频生成（{} · {}），完成后会直接在这里播放。",
-            source_label, requested_duration, ratio, config.label
+            "已使用{}通过 {} 发起 {} 秒视频生成（{}）{}，完成后会直接在这里播放。",
+            source_label, provider_display, requested_duration, ratio, scnet_note
         )
     };
 
@@ -741,7 +1344,9 @@ pub fn try_submit_chat_video(app: &AppState, args: ChatVideoSubmitArgs) -> Resul
         id: assistant_msg_id.clone(),
         role: "assistant".to_owned(),
         content: reply_text,
-        model: config.label.clone(),
+        model: provider_display,
+        bot_id: routed_bot_id.clone(),
+        handoff_from_bot_id,
         created_at: now,
         intent: Some("chat_video_gen".to_owned()),
         delivery_status: Some("running".to_owned()),
@@ -760,6 +1365,7 @@ pub fn try_submit_chat_video(app: &AppState, args: ChatVideoSubmitArgs) -> Resul
                 t.title = short;
             }
         }
+        t.routed_bot_id = routed_bot_id;
         t.messages.push(user_msg);
         t.messages.push(assistant_msg);
         t.updated_at = now;
@@ -771,7 +1377,10 @@ pub fn try_submit_chat_video(app: &AppState, args: ChatVideoSubmitArgs) -> Resul
         "threadId": args.thread_id,
         "messageId": assistant_msg_id,
         "jobIds": [local_job_id],
-        "upstreamJobIds": [upstream.id],
+        "upstreamJobIds": [upstream_id],
+        "protocol": backend.protocol(),
+        "providerId": backend.provider_id(),
+        "model": backend.model(),
         "generationMode": generation_mode,
         "durationSecs": requested_duration,
         "ratio": ratio,
@@ -782,6 +1391,62 @@ pub fn try_submit_chat_video(app: &AppState, args: ChatVideoSubmitArgs) -> Resul
 }
 
 // ── 轮询同步、跨重启恢复、取消与断点重新下载 ────────────────────────────────
+
+fn poll_commercial_backend(
+    bound: &ResolvedVideoBackend,
+    videos_dir: &Path,
+    upstream_job_id: &str,
+) -> Result<MusePollOutcome, String> {
+    let poll = match bound {
+        ResolvedVideoBackend::VolcengineSeedance { base_url, key, .. } => {
+            let cfg = yz_story_video::providers::VolcengineSeedanceConfig {
+                base_url: base_url.clone(),
+                api_key: key.clone(),
+            };
+            yz_story_video::providers::seedance_poll(&cfg, upstream_job_id)?
+        }
+        ResolvedVideoBackend::SiliconFlowWan { base_url, key, .. } => {
+            let cfg = yz_story_video::providers::SiliconFlowWanConfig {
+                base_url: base_url.clone(),
+                api_key: key.clone(),
+            };
+            yz_story_video::providers::siliconflow_poll(&cfg, upstream_job_id)?
+        }
+        _ => return Err("非商业视频后端".to_owned()),
+    };
+    match poll {
+        yz_story_video::providers::VideoPollOutcome::Pending { .. } => Ok(MusePollOutcome::Queued),
+        yz_story_video::providers::VideoPollOutcome::Running { progress } => {
+            Ok(MusePollOutcome::Running(progress))
+        }
+        yz_story_video::providers::VideoPollOutcome::Succeeded { download_url } => {
+            let safe_id: String = upstream_job_id
+                .chars()
+                .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+                .take(48)
+                .collect();
+            let prefix = if matches!(bound, ResolvedVideoBackend::VolcengineSeedance { .. }) {
+                "seedance"
+            } else {
+                "wan22"
+            };
+            let dest = videos_dir.join(format!("{prefix}-{safe_id}.mp4"));
+            match yz_story_video::providers::download_video_verified(&download_url, None, &dest) {
+                Ok(_) => Ok(MusePollOutcome::Succeeded {
+                    path: dest.to_string_lossy().into_owned(),
+                }),
+                Err(error) => Ok(MusePollOutcome::DownloadFailed {
+                    url: download_url,
+                    error,
+                }),
+            }
+        }
+        yz_story_video::providers::VideoPollOutcome::Failed { error } => {
+            Ok(MusePollOutcome::Failed(error))
+        }
+        yz_story_video::providers::VideoPollOutcome::Cancelled => Ok(MusePollOutcome::Cancelled),
+    }
+}
 
 /// 轮询所有未落定的对话视频任务（严格按 `rec.thread_id` 回填原会话，切会话/重启不串线）。
 pub fn sync_dialogue_videos(root: &Path, thread_id: Option<&str>) -> Result<Value, String> {
@@ -803,23 +1468,52 @@ pub fn sync_dialogue_videos(root: &Path, thread_id: Option<&str>) -> Result<Valu
         }));
     }
 
-    let config = crate::resolve_muse_video_config(root);
     let videos_dir = root.join("videos");
     let now = now_secs();
     let mut updates: HashMap<String, DialogueVideoJobRecord> = HashMap::new();
     let mut pending_count: usize = 0;
 
     for mut rec in active_jobs {
-        let Some(ref cfg) = config else {
-            rec.status = "reconcile_pending".to_owned();
-            rec.error = Some("当前未检测到视频服务配置，恢复配置后可继续查询此任务，请勿重复提交。".to_owned());
-            rec.updated_at = now;
-            pending_count += 1;
-            updates.insert(rec.local_job_id.clone(), rec);
-            continue;
+        let bound = match resolve_bound_backend(root, &rec) {
+            Ok(b) => b,
+            Err(reason) => {
+                rec.status = "reconcile_pending".to_owned();
+                rec.error = Some(reason);
+                rec.updated_at = now;
+                pending_count += 1;
+                updates.insert(rec.local_job_id.clone(), rec);
+                continue;
+            }
         };
 
-        match muse_video::poll_detailed(cfg, &videos_dir, &rec.upstream_job_id) {
+        let poll_res: Result<MusePollOutcome, String> = match &bound {
+            ResolvedVideoBackend::Muse(cfg) => {
+                muse_video::poll_detailed(cfg, &videos_dir, &rec.upstream_job_id)
+            }
+            ResolvedVideoBackend::VolcengineSeedance { .. }
+            | ResolvedVideoBackend::SiliconFlowWan { .. } => {
+                poll_commercial_backend(&bound, &videos_dir, &rec.upstream_job_id)
+            }
+            ResolvedVideoBackend::Scnet { bridge, .. } => {
+                scnet_video::poll_detailed(bridge, &videos_dir, &rec.upstream_job_id).map(|out| {
+                    match out {
+                        ScnetPollOutcome::Queued => MusePollOutcome::Queued,
+                        ScnetPollOutcome::Running => MusePollOutcome::Running(None),
+                        ScnetPollOutcome::Succeeded { path } => MusePollOutcome::Succeeded { path },
+                        ScnetPollOutcome::DownloadFailed { error } => {
+                            MusePollOutcome::DownloadFailed {
+                                url: String::new(),
+                                error,
+                            }
+                        }
+                        ScnetPollOutcome::Failed(reason) => MusePollOutcome::Failed(reason),
+                        ScnetPollOutcome::Cancelled => MusePollOutcome::Cancelled,
+                    }
+                })
+            }
+        };
+
+        match poll_res {
             Ok(MusePollOutcome::Queued) => {
                 rec.status = "pending".to_owned();
                 rec.error = None;
@@ -1035,10 +1729,51 @@ pub fn cancel_dialogue_media(
     let Some(upstream_id) = item.upstream_job_id.as_deref() else {
         return Err("缺少上游视频任务 ID，无法发起取消。".to_owned());
     };
-    let config = crate::resolve_muse_video_config(root)
-        .ok_or_else(|| "还没有配置视频服务，无法联系上游取消任务。".to_owned())?;
+    let ledger = load_video_ledger(&video_ledger_path(root));
+    let bound = if let Some(rec) = ledger
+        .jobs
+        .iter()
+        .find(|j| j.local_job_id == media_id && j.thread_id == thread_id)
+    {
+        resolve_bound_backend(root, rec)?
+    } else {
+        crate::resolve_muse_video_config(root)
+            .map(ResolvedVideoBackend::Muse)
+            .ok_or_else(|| "还没有配置视频服务，无法联系上游取消任务。".to_owned())?
+    };
 
-    let outcome = muse_video::cancel(&config, upstream_id)?;
+    let outcome = match &bound {
+        ResolvedVideoBackend::Muse(cfg) => muse_video::cancel(cfg, upstream_id)?,
+        ResolvedVideoBackend::VolcengineSeedance { base_url, key, .. } => {
+            let cfg = yz_story_video::providers::VolcengineSeedanceConfig {
+                base_url: base_url.clone(),
+                api_key: key.clone(),
+            };
+            match yz_story_video::providers::seedance_cancel(&cfg, upstream_id)? {
+                yz_story_video::providers::VideoCancelOutcome::Cancelled => {
+                    MuseVideoCancelOutcome::Cancelled
+                }
+                yz_story_video::providers::VideoCancelOutcome::Requested { .. } => {
+                    MuseVideoCancelOutcome::CancelRequested
+                }
+                yz_story_video::providers::VideoCancelOutcome::Unsupported { note } => {
+                    MuseVideoCancelOutcome::Unsupported(note)
+                }
+            }
+        }
+        ResolvedVideoBackend::SiliconFlowWan { .. } => {
+            let yz_story_video::providers::VideoCancelOutcome::Unsupported { note } =
+                yz_story_video::providers::siliconflow_cancel_unsupported()
+            else {
+                unreachable!()
+            };
+            MuseVideoCancelOutcome::Unsupported(note)
+        }
+        ResolvedVideoBackend::Scnet { bridge, .. } => match scnet_video::cancel(bridge, upstream_id)? {
+            ScnetCancelOutcome::Cancelled => MuseVideoCancelOutcome::Cancelled,
+            ScnetCancelOutcome::Unsupported(reason) => MuseVideoCancelOutcome::Unsupported(reason),
+        },
+    };
     let (cancel_state, new_status, msg_text) = match outcome {
         MuseVideoCancelOutcome::Cancelled => ("cancelled", Some("cancelled"), "已取消视频任务".to_owned()),
         MuseVideoCancelOutcome::CancelRequested => {
@@ -1110,11 +1845,42 @@ pub fn retry_dialogue_video_download(
     let Some(upstream_id) = item.upstream_job_id.as_deref() else {
         return Err("缺少上游视频任务 ID，无法断点重新下载。".to_owned());
     };
-    let config = crate::resolve_muse_video_config(root)
-        .ok_or_else(|| "还没有配置视频服务，无法重新下载成片。".to_owned())?;
+    let ledger = load_video_ledger(&video_ledger_path(root));
+    let bound = if let Some(rec) = ledger
+        .jobs
+        .iter()
+        .find(|j| j.local_job_id == media_id && j.thread_id == thread_id)
+    {
+        resolve_bound_backend(root, rec)?
+    } else {
+        crate::resolve_muse_video_config(root)
+            .map(ResolvedVideoBackend::Muse)
+            .ok_or_else(|| "还没有配置视频服务，无法重新下载成片。".to_owned())?
+    };
     let videos_dir = root.join("videos");
 
-    match muse_video::poll_detailed(&config, &videos_dir, upstream_id)? {
+    let poll_outcome = match &bound {
+        ResolvedVideoBackend::Muse(cfg) => muse_video::poll_detailed(cfg, &videos_dir, upstream_id)?,
+        ResolvedVideoBackend::VolcengineSeedance { .. }
+        | ResolvedVideoBackend::SiliconFlowWan { .. } => {
+            poll_commercial_backend(&bound, &videos_dir, upstream_id)?
+        }
+        ResolvedVideoBackend::Scnet { bridge, .. } => {
+            match scnet_video::poll_detailed(bridge, &videos_dir, upstream_id)? {
+                ScnetPollOutcome::Queued => MusePollOutcome::Queued,
+                ScnetPollOutcome::Running => MusePollOutcome::Running(None),
+                ScnetPollOutcome::Succeeded { path } => MusePollOutcome::Succeeded { path },
+                ScnetPollOutcome::DownloadFailed { error } => MusePollOutcome::DownloadFailed {
+                    url: String::new(),
+                    error,
+                },
+                ScnetPollOutcome::Failed(reason) => MusePollOutcome::Failed(reason),
+                ScnetPollOutcome::Cancelled => MusePollOutcome::Cancelled,
+            }
+        }
+    };
+
+    match poll_outcome {
         MusePollOutcome::Succeeded { path } if Path::new(&path).is_file() => {
             let now = now_secs();
             let _ = update_video_ledger(root, |ledger| {
@@ -1201,5 +1967,154 @@ mod tests {
 
         thread.active_edit_target = None;
         assert!(!looks_like_video_followup("再暖一点", &thread));
+    }
+
+    #[test]
+    fn infers_scnet_protocols_from_natural_language_and_model_names() {
+        assert_eq!(
+            infer_scnet_protocol_from_text_or_model("用 Wan2.2 把这张图做成视频"),
+            Some(PROTOCOL_SCNET_WAN22)
+        );
+        assert_eq!(
+            infer_scnet_protocol_from_text_or_model("用 Cosmos3 试验让蒸汽上升"),
+            Some(PROTOCOL_SCNET_COSMOS3)
+        );
+        assert_eq!(
+            infer_scnet_protocol_from_text_or_model("svd-xt"),
+            Some(PROTOCOL_SCNET_SVD)
+        );
+        assert_eq!(
+            infer_scnet_protocol_from_text_or_model("把这张图做成 5 秒视频"),
+            None
+        );
+    }
+
+    #[test]
+    fn switching_default_video_provider_never_polls_wrong_upstream() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+
+        let dir = std::env::temp_dir().join(format!("yc-vid-bind-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let hits_a = Arc::new(AtomicUsize::new(0));
+        let hits_b = Arc::new(AtomicUsize::new(0));
+        let listener_a = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr_a = listener_a.local_addr().unwrap();
+        let listener_b = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr_b = listener_b.local_addr().unwrap();
+        let _ = listener_b.set_nonblocking(true);
+
+        let hits_a_srv = hits_a.clone();
+        let srv_a = std::thread::spawn(move || {
+            let (mut stream, _) = listener_a.accept().unwrap();
+            hits_a_srv.fetch_add(1, Ordering::SeqCst);
+            let mut buf = [0u8; 4096];
+            let _ = stream.read(&mut buf);
+            let body = r#"{"id":"job_from_a","status":"running","progress":42}"#;
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = stream.write_all(resp.as_bytes());
+        });
+
+        let id_a = format!("vid-bind-a-{}", uuid::Uuid::new_v4().simple());
+        let id_b = format!("vid-bind-b-{}", uuid::Uuid::new_v4().simple());
+        crate::models::save(
+            &dir,
+            Some(id_a.clone()),
+            "视频服务 A".to_owned(),
+            format!("http://{addr_a}/v1"),
+            "model-a-pro".to_owned(),
+            String::new(),
+            "video".to_owned(),
+            Some("sk-video-a".to_owned()),
+            false,
+            None,
+        )
+        .unwrap();
+        crate::models::save(
+            &dir,
+            Some(id_b.clone()),
+            "视频服务 B".to_owned(),
+            format!("http://{addr_b}/v1"),
+            "model-b-fast".to_owned(),
+            String::new(),
+            "video".to_owned(),
+            Some("sk-video-b".to_owned()),
+            false,
+            None,
+        )
+        .unwrap();
+        // 任务提交后，用户将默认视频服务切换到了 B
+        crate::models::set_video_provider(&dir, &id_b).unwrap();
+
+        let rec = DialogueVideoJobRecord {
+            local_job_id: "vid-1".to_owned(),
+            upstream_job_id: "job_from_a".to_owned(),
+            thread_id: "dlg-1".to_owned(),
+            message_id: "msg-1".to_owned(),
+            media_id: "vid-1".to_owned(),
+            source_image_path: "frame.png".to_owned(),
+            source_label: None,
+            source_message_id: None,
+            source_media_id: None,
+            prompt: "test".to_owned(),
+            duration_secs: 5,
+            ratio: "16:9".to_owned(),
+            landscape: true,
+            provider_label: "视频服务 A".to_owned(),
+            provider_id: Some(id_a.clone()),
+            protocol: PROTOCOL_MUSE.to_owned(),
+            model: Some("model-a-pro".to_owned()),
+            provider_base_url: Some(format!("http://{addr_a}/v1")),
+            generation_mode: "i2v".to_owned(),
+            status: "pending".to_owned(),
+            file_path: None,
+            progress: None,
+            error: None,
+            cancel_state: None,
+            initiated_target_revision: 0,
+            batch_no: 1,
+            idempotency_key: None,
+            created_at: 1,
+            updated_at: 1,
+        };
+        update_video_ledger(&dir, |l| {
+            l.jobs.push(rec);
+            Ok(())
+        })
+        .unwrap();
+
+        // 轮询必须继续命中 A，且 B 收到 0 次请求
+        let res = sync_dialogue_videos(&dir, Some("dlg-1")).unwrap();
+        assert_eq!(res["pendingCount"], 1);
+        srv_a.join().unwrap();
+        if listener_b.accept().is_ok() {
+            hits_b.fetch_add(1, Ordering::SeqCst);
+        }
+        assert_eq!(hits_a.load(Ordering::SeqCst), 1, "旧任务必须继续轮询原服务 A");
+        assert_eq!(hits_b.load(Ordering::SeqCst), 0, "切换后的新默认服务 B 绝不能收到旧任务轮询");
+
+        // 删除服务 A 后，轮询应诚实进入 reconcile_pending，绝不回退查服务 B
+        crate::models::delete(&dir, &id_a).unwrap();
+        let _ = sync_dialogue_videos(&dir, Some("dlg-1")).unwrap();
+        let ledger = load_video_ledger(&video_ledger_path(&dir));
+        assert_eq!(ledger.jobs[0].status, "reconcile_pending");
+        assert!(
+            ledger.jobs[0]
+                .error
+                .as_deref()
+                .unwrap_or("")
+                .contains("避免误查"),
+            "unexpected error: {:?}",
+            ledger.jobs[0].error
+        );
+
+        let _ = crate::models::delete(&dir, &id_b);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

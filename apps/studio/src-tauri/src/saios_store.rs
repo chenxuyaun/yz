@@ -154,6 +154,12 @@ pub struct DialogueMessage {
     pub content: String,
     pub reasoning: String,
     pub model: String,
+    /// Actual specialist selected for this reply, if the conversation is Bot-bound.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bot_id: Option<String>,
+    /// Previous Bot when this reply was explicitly handed to another Bot in the same thread.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub handoff_from_bot_id: Option<String>,
     pub latency_ms: u64,
     pub total_tokens: u64,
     pub created_at: u64,
@@ -190,6 +196,21 @@ pub struct DialogueThread {
     pub title: String,
     pub model: String,
     pub skill_id: Option<String>,
+    /// `auto` enables profile-keyword routing; another value binds this thread to one Bot.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agent_id: Option<String>,
+    /// Most recent actual Bot selected by the router, for a transparent UI trace.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub routed_bot_id: Option<String>,
+    /// Parent run for an asynchronous Bot-to-Bot text handoff thread.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub handoff_parent_run_id: Option<String>,
+    /// Bot that explicitly sent this thread's task, if any.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub handoff_from_bot_id: Option<String>,
+    /// Bounded delegation depth. Current runtime supports one handoff hop.
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub handoff_depth: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub project_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -221,6 +242,10 @@ fn default_model_name(root: &Path) -> String {
         .unwrap_or_else(|| "auto/glm-5.3-flash".to_owned())
 }
 
+pub(crate) fn default_chat_model(root: &Path) -> String {
+    default_model_name(root)
+}
+
 pub(crate) fn ensure_dialogue_store(root: &Path) -> DialogueStore {
     let path = dialogue_path(root);
     // Windows 上并发 ReplaceFileW 瞬间可能触发短暂共享违例；重试读取且绝不在文件已存在时盲目覆盖。
@@ -243,6 +268,11 @@ pub(crate) fn ensure_dialogue_store(root: &Path) -> DialogueStore {
             title: "新对话".to_owned(),
             model: model.clone(),
             skill_id: None,
+            agent_id: None,
+            routed_bot_id: None,
+            handoff_parent_run_id: None,
+            handoff_from_bot_id: None,
+            handoff_depth: 0,
             project_id: None,
             work_key: None,
             active_edit_target: None,
@@ -300,6 +330,23 @@ pub struct DialogueStoreSerialized {
 }
 
 pub fn dialogue_create(root: &Path, title: Option<&str>, model: Option<&str>) -> Result<Value, String> {
+    dialogue_create_for_agent(root, title, model, None)
+}
+
+pub fn dialogue_create_for_agent(
+    root: &Path,
+    title: Option<&str>,
+    model: Option<&str>,
+    agent_id: Option<&str>,
+) -> Result<Value, String> {
+    let clean_agent_id = agent_id.map(str::trim).filter(|id| !id.is_empty());
+    let profile = match clean_agent_id {
+        Some("auto") => None,
+        Some(id) => Some(agent_bot_profile(root, id)
+            .filter(|profile| profile.enabled)
+            .ok_or_else(|| format!("Bot「{id}」不存在或已停用"))?),
+        None => None,
+    };
     let _guard = store_mutex().lock();
     let path = dialogue_path(root);
     let _file = crate::store_lock::FileLock::acquire(&path)?;
@@ -309,6 +356,7 @@ pub fn dialogue_create(root: &Path, title: Option<&str>, model: Option<&str>) ->
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_owned)
+        .or_else(|| profile.as_ref().and_then(|profile| profile.model.clone()))
         .unwrap_or_else(|| default_model_name(root));
     let thread = DialogueThread {
         id: new_id("dlg"),
@@ -318,7 +366,12 @@ pub fn dialogue_create(root: &Path, title: Option<&str>, model: Option<&str>) ->
             .unwrap_or("新对话")
             .to_owned(),
         model: chosen_model,
-        skill_id: None,
+        skill_id: profile.as_ref().and_then(|profile| profile.skill_id.clone()),
+        agent_id: clean_agent_id.map(str::to_owned),
+        routed_bot_id: profile.as_ref().map(|profile| profile.id.clone()),
+        handoff_parent_run_id: None,
+        handoff_from_bot_id: None,
+        handoff_depth: 0,
         project_id: None,
         work_key: None,
         active_edit_target: None,
@@ -331,6 +384,96 @@ pub fn dialogue_create(root: &Path, title: Option<&str>, model: Option<&str>) ->
     store.threads.insert(0, thread);
     write_json_atomic(&path, &store)?;
     Ok(json!({ "createdId": created_id, "threads": store.threads }))
+}
+
+/// Create or reuse the single recipient thread for a parent run. The task payload itself is
+/// intentionally not stored here; callers persist it as the recipient's user message so the
+/// normal dialogue/run ledger remains the source of truth.
+pub fn dialogue_create_bot_handoff_thread(
+    root: &Path,
+    target_bot_id: &str,
+    parent_run_id: &str,
+    source_bot_id: Option<&str>,
+    task_title: &str,
+) -> Result<Value, String> {
+    let target_bot_id = target_bot_id.trim();
+    let parent_run_id = parent_run_id.trim();
+    if target_bot_id.is_empty() || parent_run_id.is_empty() {
+        return Err("交接目标与父运行 ID 不能为空".to_owned());
+    }
+    if source_bot_id.is_some_and(|source| source == target_bot_id) {
+        return Err("Bot 不能把任务交接给自己".to_owned());
+    }
+    let profile = agent_bot_profile(root, target_bot_id)
+        .filter(|profile| profile.enabled)
+        .ok_or_else(|| format!("Bot「{target_bot_id}」不存在或已停用"))?;
+    if !bot_allows_workflow(&profile, "text") {
+        return Err(format!("Bot「{}」未获准处理文本对话", profile.name));
+    }
+    let chosen_model = profile.model.clone().unwrap_or_else(|| default_model_name(root));
+
+    let path = dialogue_path(root);
+    let _guard = store_mutex().lock();
+    let _file = crate::store_lock::FileLock::acquire(&path)?;
+    let mut store = ensure_dialogue_store(root);
+    if let Some(existing) = store
+        .threads
+        .iter()
+        .find(|thread| thread.handoff_parent_run_id.as_deref() == Some(parent_run_id))
+    {
+        if existing.agent_id.as_deref() != Some(target_bot_id) {
+            return Err("该父运行已经把任务交给另一个 Bot；每个运行只允许一个交接目标".to_owned());
+        }
+        let already_started = existing.messages.iter().any(|message| message.role == "user");
+        return Ok(json!({
+            "createdId": existing.id,
+            "thread": existing,
+            "threads": store.threads,
+            "reused": true,
+            "alreadyStarted": already_started,
+        }));
+    }
+
+    let title_detail: String = task_title
+        .trim()
+        .replace('\n', " ")
+        .replace('\r', " ")
+        .chars()
+        .take(24)
+        .collect();
+    let now = now_secs();
+    let thread = DialogueThread {
+        id: new_id("dlg"),
+        title: if title_detail.is_empty() {
+            format!("来自 {} 的协作", source_bot_id.unwrap_or("云章"))
+        } else {
+            format!("协作 · {title_detail}")
+        },
+        model: chosen_model,
+        skill_id: profile.skill_id.clone(),
+        agent_id: Some(target_bot_id.to_owned()),
+        routed_bot_id: Some(target_bot_id.to_owned()),
+        handoff_parent_run_id: Some(parent_run_id.to_owned()),
+        handoff_from_bot_id: source_bot_id.map(str::to_owned),
+        handoff_depth: 1,
+        project_id: None,
+        work_key: None,
+        active_edit_target: None,
+        active_novel_target: None,
+        target_revision: 0,
+        updated_at: now,
+        messages: Vec::new(),
+    };
+    let created_id = thread.id.clone();
+    store.threads.insert(0, thread.clone());
+    write_json_atomic(&path, &store)?;
+    Ok(json!({
+        "createdId": created_id,
+        "thread": thread,
+        "threads": store.threads,
+        "reused": false,
+        "alreadyStarted": false,
+    }))
 }
 
 pub fn dialogue_delete(root: &Path, id: &str) -> Result<Value, String> {
@@ -1765,6 +1908,15 @@ pub struct VideoProjectRecord {
     pub source_work_key: Option<String>,
     #[serde(default)]
     pub source_hash: Option<String>,
+    /// 工程类型：`storyboard`（默认分镜创作）、`autocut`（自动剪辑工作台）或 `local_motion`（指定对象局部动效）。
+    #[serde(default)]
+    pub kind: Option<String>,
+    /// 自动剪辑工程的非破坏性状态（素材引用、分析参数、转录、建议、保留区间与日志）。
+    #[serde(default)]
+    pub autocut_state: Option<Value>,
+    /// 指定对象局部动效工程的非破坏性状态（锁底图路径、动画层列表、时长/帧率与最近成片信息）。
+    #[serde(default)]
+    pub local_motion_state: Option<Value>,
     #[serde(default)]
     pub updated_at: u64,
 }
@@ -2686,13 +2838,487 @@ struct AgentOsStore {
     supervision: BTreeMap<String, String>,
     paused: BTreeSet<String>,
     approvals: Vec<Value>,
+    /// User-managed persistent Bot definitions. Runtime run state remains in DialogueRun.
+    #[serde(default)]
+    bots: Vec<AgentBotProfile>,
     /// 审批单消费记录（Q2）：谁在哪次执行用了哪张单，只追加、审计用。
     #[serde(default)]
     usages: Vec<ApprovalUsage>,
 }
 
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AgentBotProfile {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub instructions: String,
+    pub routing_keywords: Vec<String>,
+    pub model: Option<String>,
+    pub skill_id: Option<String>,
+    /// Allowed runtime surfaces. Empty on legacy profiles means all existing surfaces.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub allowed_workflows: Vec<String>,
+    /// Optional exact-name allowlist for the built-in dialogue tool registry.
+    /// Missing/None inherits the global dialogue tool set; Some([]) denies all.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allowed_dialogue_tools: Option<Vec<String>>,
+    /// Exact-name allowlist for the guarded DSH SDK runner. Missing legacy values deny all.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub allowed_dsh_tools: Vec<String>,
+    pub enabled: bool,
+    pub updated_at: u64,
+}
+
 fn agent_os_path(root: &Path) -> PathBuf {
     saios_dir(root).join("agent-os.json")
+}
+
+pub fn agent_bots_list(root: &Path) -> Value {
+    let path = agent_os_path(root);
+    let _guard = store_mutex().lock().unwrap_or_else(|e| e.into_inner());
+    let _file = crate::store_lock::FileLock::acquire(&path).ok();
+    let store: AgentOsStore = read_json_or(&path);
+    let total = store.bots.len();
+    let enabled = store.bots.iter().filter(|bot| bot.enabled).count();
+    json!({
+        "items": store.bots,
+        "total": total,
+        "enabled": enabled,
+    })
+}
+
+pub fn agent_bot_profile(root: &Path, bot_id: &str) -> Option<AgentBotProfile> {
+    let _guard = store_mutex().lock().unwrap_or_else(|e| e.into_inner());
+    agent_bot_profile_while_locked(root, bot_id)
+}
+
+pub(crate) fn agent_bot_handoff_targets(root: &Path, source_bot_id: &str) -> Vec<AgentBotProfile> {
+    let path = agent_os_path(root);
+    let _guard = store_mutex().lock().unwrap_or_else(|e| e.into_inner());
+    let _file = crate::store_lock::FileLock::acquire(&path).ok();
+    let store: AgentOsStore = read_json_or(&path);
+    store
+        .bots
+        .into_iter()
+        .filter(|bot| {
+            bot.enabled
+                && bot.id != source_bot_id
+                && bot_allows_workflow(bot, "text")
+        })
+        .collect()
+}
+
+pub(crate) fn agent_bot_profile_while_locked(root: &Path, bot_id: &str) -> Option<AgentBotProfile> {
+    let path = agent_os_path(root);
+    let _file = crate::store_lock::FileLock::acquire(&path).ok();
+    let store: AgentOsStore = read_json_or(&path);
+    store.bots.into_iter().find(|bot| bot.id == bot_id)
+}
+
+pub fn agent_bot_profile_save(
+    root: &Path,
+    bot_id: Option<&str>,
+    name: &str,
+    description: &str,
+    instructions: &str,
+    routing_keywords: &[String],
+    model: Option<&str>,
+    skill_id: Option<&str>,
+) -> Result<Value, String> {
+    let name = name.trim();
+    let description = description.trim();
+    let instructions = instructions.trim();
+    if name.is_empty() || name.chars().count() > 60 {
+        return Err("Bot 名称不能为空，且不能超过 60 个字符".to_owned());
+    }
+    if description.chars().count() > 240 {
+        return Err("Bot 简介不能超过 240 个字符".to_owned());
+    }
+    if instructions.is_empty() || instructions.chars().count() > 12_000 {
+        return Err("Bot 工作指令不能为空，且不能超过 12000 个字符".to_owned());
+    }
+    let mut keywords = Vec::new();
+    for raw in routing_keywords.iter().take(30) {
+        let keyword = raw.trim();
+        if keyword.is_empty() {
+            continue;
+        }
+        if keyword.chars().count() > 40 {
+            return Err("单个专长关键词不能超过 40 个字符".to_owned());
+        }
+        let normalized = keyword.to_lowercase();
+        if !keywords.iter().any(|existing: &String| existing.to_lowercase() == normalized) {
+            keywords.push(keyword.to_owned());
+        }
+    }
+    if routing_keywords.len() > 30 {
+        return Err("每个 Bot 最多配置 30 个专长关键词".to_owned());
+    }
+    let model = model.map(str::trim).filter(|value| !value.is_empty());
+    if model.is_some_and(|value| value.chars().count() > 180) {
+        return Err("默认模型标识过长".to_owned());
+    }
+    let skill_id = skill_id.map(str::trim).filter(|value| !value.is_empty());
+    if let Some(skill) = skill_id {
+        if load_skill_prompt_text_in(root, skill).is_none() {
+            return Err(format!("技能「{skill}」不存在或已停用"));
+        }
+    }
+    let id = match bot_id.map(str::trim).filter(|value| !value.is_empty()) {
+        Some(id) if id.starts_with("bot-") && id.len() <= 48 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') => id.to_owned(),
+        Some(_) => return Err("Bot ID 格式无效".to_owned()),
+        None => new_id("bot"),
+    };
+
+    let path = agent_os_path(root);
+    let _guard = store_mutex().lock().unwrap_or_else(|e| e.into_inner());
+    let _file = crate::store_lock::FileLock::acquire(&path)?;
+    let mut store: AgentOsStore = read_json_or(&path);
+    if let Some(existing) = store.bots.iter_mut().find(|bot| bot.id == id) {
+        existing.name = name.to_owned();
+        existing.description = description.to_owned();
+        existing.instructions = instructions.to_owned();
+        existing.routing_keywords = keywords;
+        existing.model = model.map(str::to_owned);
+        existing.skill_id = skill_id.map(str::to_owned);
+        existing.updated_at = now_secs();
+    } else {
+        if bot_id.is_some_and(|value| !value.trim().is_empty()) {
+            return Err("要编辑的 Bot 不存在".to_owned());
+        }
+        store.bots.insert(0, AgentBotProfile {
+            id,
+            name: name.to_owned(),
+            description: description.to_owned(),
+            instructions: instructions.to_owned(),
+            routing_keywords: keywords,
+            model: model.map(str::to_owned),
+            skill_id: skill_id.map(str::to_owned),
+            allowed_workflows: vec!["text".to_owned(), "image".to_owned(), "video".to_owned()],
+            allowed_dialogue_tools: None,
+            allowed_dsh_tools: Vec::new(),
+            enabled: true,
+            updated_at: now_secs(),
+        });
+    }
+    write_json_atomic(&path, &store)?;
+    let total = store.bots.len();
+    Ok(json!({ "items": store.bots, "total": total }))
+}
+
+pub fn agent_bot_set_enabled(root: &Path, bot_id: &str, enabled: bool) -> Result<Value, String> {
+    let path = agent_os_path(root);
+    let _guard = store_mutex().lock().unwrap_or_else(|e| e.into_inner());
+    let _file = crate::store_lock::FileLock::acquire(&path)?;
+    let mut store: AgentOsStore = read_json_or(&path);
+    let bot = store.bots.iter_mut().find(|bot| bot.id == bot_id)
+        .ok_or_else(|| "Bot 不存在".to_owned())?;
+    bot.enabled = enabled;
+    bot.updated_at = now_secs();
+    write_json_atomic(&path, &store)?;
+    let total = store.bots.len();
+    Ok(json!({ "items": store.bots, "total": total }))
+}
+
+/// Restrict a Bot to explicit dialogue/media workflows. An empty list is rejected so callers
+/// cannot accidentally turn a malformed preference into an implicit allow-all profile.
+pub fn agent_bot_set_workflows(
+    root: &Path,
+    bot_id: &str,
+    allowed_workflows: &[String],
+) -> Result<Value, String> {
+    let supported = ["text", "image", "video"];
+    if allowed_workflows.is_empty() {
+        return Err("至少保留一种 Bot 工作流能力".to_owned());
+    }
+    let mut normalized = Vec::new();
+    for raw in allowed_workflows {
+        let workflow = raw.trim().to_ascii_lowercase();
+        if !supported.contains(&workflow.as_str()) {
+            return Err(format!("不支持的 Bot 工作流能力：{raw}"));
+        }
+        if !normalized.contains(&workflow) {
+            normalized.push(workflow);
+        }
+    }
+    let path = agent_os_path(root);
+    let _guard = store_mutex().lock().unwrap_or_else(|e| e.into_inner());
+    let _file = crate::store_lock::FileLock::acquire(&path)?;
+    let mut store: AgentOsStore = read_json_or(&path);
+    let bot = store
+        .bots
+        .iter_mut()
+        .find(|bot| bot.id == bot_id)
+        .ok_or_else(|| "Bot 不存在".to_owned())?;
+    bot.allowed_workflows = normalized;
+    bot.updated_at = now_secs();
+    write_json_atomic(&path, &store)?;
+    let total = store.bots.len();
+    Ok(json!({ "items": store.bots, "total": total }))
+}
+
+/// Override the built-in dialogue tools a Bot may use. None inherits the global policy;
+/// Some([]) explicitly denies every registered dialogue tool.
+pub fn agent_bot_set_dialogue_tools(
+    root: &Path,
+    bot_id: &str,
+    allowed_dialogue_tools: Option<&[String]>,
+) -> Result<Value, String> {
+    let available = crate::dialogue_agent::tool_registry();
+    let mut normalized = Vec::new();
+    if let Some(tools) = allowed_dialogue_tools {
+        for raw in tools {
+            let name = raw.trim();
+            if name.is_empty() {
+                return Err("对话工具名不能为空".to_owned());
+            }
+            if !available.iter().any(|tool| tool.name == name) {
+                return Err(format!("未注册的对话工具：{name}"));
+            }
+            if !normalized.iter().any(|value| value == name) {
+                normalized.push(name.to_owned());
+            }
+        }
+    }
+
+    let path = agent_os_path(root);
+    let _guard = store_mutex().lock().unwrap_or_else(|e| e.into_inner());
+    let _file = crate::store_lock::FileLock::acquire(&path)?;
+    let mut store: AgentOsStore = read_json_or(&path);
+    let bot = store
+        .bots
+        .iter_mut()
+        .find(|bot| bot.id == bot_id)
+        .ok_or_else(|| "Bot 不存在".to_owned())?;
+    bot.allowed_dialogue_tools = allowed_dialogue_tools.map(|_| normalized);
+    bot.updated_at = now_secs();
+    write_json_atomic(&path, &store)?;
+    let total = store.bots.len();
+    Ok(json!({ "items": store.bots, "total": total }))
+}
+
+pub(crate) fn agent_bot_allows_dialogue_tool(bot: &AgentBotProfile, tool_name: &str) -> bool {
+    bot.allowed_dialogue_tools
+        .as_ref()
+        .is_none_or(|allowed| allowed.iter().any(|name| name == tool_name))
+}
+
+/// Store only the v1 DSH tools whose file access can be bounded to workspace_root().
+/// An empty list is valid and means the Bot cannot call DSH tools.
+pub fn agent_bot_set_dsh_tools(
+    root: &Path,
+    bot_id: &str,
+    allowed_dsh_tools: &[String],
+) -> Result<Value, String> {
+    const SUPPORTED: &[&str] = &["read", "read_image", "write", "edit"];
+    let mut normalized = Vec::new();
+    for raw in allowed_dsh_tools {
+        let name = raw.trim();
+        if name.is_empty() {
+            return Err("DSH 工具名不能为空".to_owned());
+        }
+        if !SUPPORTED.contains(&name) {
+            return Err(format!("当前不允许配置此 DSH 工具：{name}"));
+        }
+        if !normalized.iter().any(|value| value == name) {
+            normalized.push(name.to_owned());
+        }
+    }
+
+    let path = agent_os_path(root);
+    let _guard = store_mutex().lock().unwrap_or_else(|e| e.into_inner());
+    let _file = crate::store_lock::FileLock::acquire(&path)?;
+    let mut store: AgentOsStore = read_json_or(&path);
+    let bot = store
+        .bots
+        .iter_mut()
+        .find(|bot| bot.id == bot_id)
+        .ok_or_else(|| "Bot 不存在".to_owned())?;
+    bot.allowed_dsh_tools = normalized;
+    bot.updated_at = now_secs();
+    write_json_atomic(&path, &store)?;
+    let total = store.bots.len();
+    Ok(json!({ "items": store.bots, "total": total }))
+}
+
+pub(crate) fn agent_bot_allows_dsh_tool(bot: &AgentBotProfile, tool_name: &str) -> bool {
+    bot.allowed_dsh_tools.iter().any(|name| name == tool_name)
+}
+
+/// Deterministic router: score configured keywords and return one enabled specialist.
+pub fn agent_bot_auto_route(root: &Path, prompt: &str) -> Option<AgentBotProfile> {
+    let _guard = store_mutex().lock().unwrap_or_else(|e| e.into_inner());
+    agent_bot_auto_route_while_locked(root, prompt)
+}
+
+pub(crate) fn agent_bot_auto_route_while_locked(root: &Path, prompt: &str) -> Option<AgentBotProfile> {
+    let prompt = prompt.to_lowercase();
+    if prompt.trim().is_empty() {
+        return None;
+    }
+    let path = agent_os_path(root);
+    let _file = crate::store_lock::FileLock::acquire(&path).ok();
+    let store: AgentOsStore = read_json_or(&path);
+    store.bots.into_iter()
+        .filter(|bot| bot.enabled && !bot.routing_keywords.is_empty())
+        .filter_map(|bot| {
+            let matches = bot.routing_keywords.iter()
+                .filter(|keyword| prompt.contains(&keyword.to_lowercase()))
+                .collect::<Vec<_>>();
+            let score: usize = matches.iter().map(|keyword| 10 + keyword.chars().count().min(20)).sum();
+            (score > 0).then_some((score, bot))
+        })
+        .max_by(|(score_a, bot_a), (score_b, bot_b)| {
+            score_a.cmp(score_b).then_with(|| bot_b.id.cmp(&bot_a.id))
+        })
+        .map(|(_, bot)| bot)
+}
+
+pub(crate) fn bot_allows_workflow(bot: &AgentBotProfile, workflow: &str) -> bool {
+    bot.allowed_workflows.is_empty()
+        || bot
+            .allowed_workflows
+            .iter()
+            .any(|allowed| allowed.eq_ignore_ascii_case(workflow))
+}
+
+pub(crate) fn agent_bot_apply_media_guidance(
+    bot: &AgentBotProfile,
+    workflow: &str,
+    user_prompt: &str,
+) -> String {
+    let description: String = bot.description.chars().take(240).collect();
+    let instructions: String = bot.instructions.chars().take(800).collect();
+    let workflow_name = match workflow {
+        "image" => "图像",
+        "video" => "视频",
+        _ => "创作",
+    };
+    format!(
+        "{user_prompt}\n\n[云章 Bot {workflow_name}创作指导，仅用于理解本次用户需求]\nBot：{}\n职责：{}\n角色指令：{}\n请优先遵循用户当前明确的画面/动作要求。",
+        bot.name, description, instructions
+    )
+}
+
+pub(crate) fn agent_bot_prompt_mentions_bot(prompt: &str, bot: &AgentBotProfile) -> bool {
+    let prompt = prompt.to_lowercase();
+    let marker = format!("@{}", bot.name.to_lowercase());
+    if marker.len() <= 1 {
+        return false;
+    }
+    let mut offset = 0;
+    while offset < prompt.len() {
+        let Some(relative) = prompt[offset..].find(&marker) else {
+            return false;
+        };
+        let start = offset + relative;
+        let end = start + marker.len();
+        let boundary_ok = prompt[end..]
+            .chars()
+            .next()
+            .map(|ch| ch.is_whitespace() || "，,。.!！?？;；:：/|、)]}»".contains(ch))
+            .unwrap_or(true);
+        if boundary_ok {
+            return true;
+        }
+        // `@` is ASCII, so advancing one byte from the match start is a UTF-8 boundary.
+        offset = start + 1;
+    }
+    false
+}
+
+/// Resolve an explicit @Bot handoff first, then the conversation's bound Bot or its
+/// deterministic keyword route. This only chooses the current turn's owner; it does not
+/// create another thread, task ledger, or parallel run.
+pub fn agent_bot_select_for_workflow(
+    root: &Path,
+    prompt: &str,
+    preferred_agent_id: Option<&str>,
+    workflow: &str,
+) -> Result<Option<AgentBotProfile>, String> {
+    let _guard = store_mutex().lock().unwrap_or_else(|e| e.into_inner());
+    agent_bot_select_for_workflow_while_locked(root, prompt, preferred_agent_id, workflow)
+}
+
+pub(crate) fn agent_bot_select_for_workflow_while_locked(
+    root: &Path,
+    prompt: &str,
+    preferred_agent_id: Option<&str>,
+    workflow: &str,
+) -> Result<Option<AgentBotProfile>, String> {
+    let workflow = workflow.trim().to_ascii_lowercase();
+    if !["text", "image", "video"].contains(&workflow.as_str()) {
+        return Err(format!("不支持的 Bot 工作流：{workflow}"));
+    }
+
+    let path = agent_os_path(root);
+    let _file = crate::store_lock::FileLock::acquire(&path)?;
+    let store: AgentOsStore = read_json_or(&path);
+    let mentioned: Vec<&AgentBotProfile> = store
+        .bots
+        .iter()
+        .filter(|bot| agent_bot_prompt_mentions_bot(prompt, bot))
+        .collect();
+    if mentioned.len() > 1 {
+        let names = mentioned
+            .iter()
+            .map(|bot| bot.name.as_str())
+            .collect::<Vec<_>>()
+            .join("、");
+        return Err(format!("BOT_HANDOFF_AMBIGUOUS::一条消息只能交给一个 Bot，请只保留一个目标：{names}"));
+    }
+
+    let selected = if let Some(bot) = mentioned.first().copied() {
+        if !bot.enabled {
+            return Err(format!("BOT_UNAVAILABLE::Bot「{}」已停用，无法接手本轮", bot.name));
+        }
+        Some(bot.clone())
+    } else {
+        match preferred_agent_id.map(str::trim).filter(|id| !id.is_empty()) {
+            Some("auto") => store
+                .bots
+                .iter()
+                .filter(|bot| bot.enabled && !bot.routing_keywords.is_empty())
+                .filter(|bot| bot_allows_workflow(bot, &workflow))
+                .filter_map(|bot| {
+                    let matches = bot
+                        .routing_keywords
+                        .iter()
+                        .filter(|keyword| prompt.to_lowercase().contains(&keyword.to_lowercase()))
+                        .collect::<Vec<_>>();
+                    let score: usize = matches
+                        .iter()
+                        .map(|keyword| 10 + keyword.chars().count().min(20))
+                        .sum();
+                    (score > 0).then_some((score, bot))
+                })
+                .max_by(|(score_a, bot_a), (score_b, bot_b)| {
+                    score_a.cmp(score_b).then_with(|| bot_b.id.cmp(&bot_a.id))
+                })
+                .map(|(_, bot)| bot.clone()),
+            Some(id) => Some(
+                store
+                    .bots
+                    .iter()
+                    .find(|bot| bot.id == id)
+                    .filter(|bot| bot.enabled)
+                    .cloned()
+                    .ok_or_else(|| format!("BOT_UNAVAILABLE::Bot「{id}」不存在或已停用"))?,
+            ),
+            None => None,
+        }
+    };
+
+    if let Some(bot) = &selected {
+        if !bot_allows_workflow(bot, &workflow) {
+            return Err(format!(
+                "BOT_WORKFLOW_DENIED::Bot「{}」未开放「{}」工作流，请切换 Bot 或调整能力范围",
+                bot.name, workflow
+            ));
+        }
+    }
+    Ok(selected)
 }
 
 pub fn agent_os_overview(root: &Path, runs_value: Option<&Value>) -> Value {
@@ -2915,9 +3541,7 @@ pub fn agent_os_gate(
     Ok(())
 }
 
-/// 执行结束后的如实核账（Q2）：`pre_call_policy` 是 `Unsupported`，没有调用前隔离；
-/// 这里的核账是「事后检测」：回合内出现了被禁用的工具就把整轮结果判失败返回，
-/// 不假装能在调用前拦截。返回 `Err` 时调用方不得把回合当成功交付。
+/// 对照当前 MCP 禁用清单检查本轮记录。返回错误时不交付该轮结果。
 pub fn agent_os_audit_disabled_tools(root: &Path, tool_names: &[String]) -> Result<(), String> {
     if tool_names.is_empty() {
         return Ok(());
@@ -2932,7 +3556,7 @@ pub fn agent_os_audit_disabled_tools(root: &Path, tool_names: &[String]) -> Resu
         return Ok(());
     }
     Err(format!(
-        "本回合调用了已被禁用的 MCP 工具（{}）：结果不予交付。注：调用前拦截未实现（pre_call_policy=Unsupported），此为事后核账",
+        "本回合记录了已被禁用的 MCP 工具（{}），结果不予交付。",
         hit.iter().map(|s| s.as_str()).collect::<Vec<_>>().join("、")
     ))
 }
@@ -2976,6 +3600,96 @@ mod tests {
         let p = std::env::temp_dir().join(format!("yz-saios-{tag}-{}", uuid::Uuid::new_v4().simple()));
         std::fs::create_dir_all(&p).unwrap();
         p
+    }
+
+    #[test]
+    fn user_bots_persist_route_by_keywords_and_bind_model_to_dialogue() {
+        let root = temp_root("dynamic-bots");
+        let specialist = agent_bot_profile_save(
+            &root,
+            None,
+            "视频分镜师",
+            "把创意整理为可执行分镜",
+            "优先给出镜头、景别与动作节奏。",
+            &["视频".to_owned(), "分镜".to_owned()],
+            Some("provider/video-model"),
+            None,
+        )
+        .unwrap();
+        let specialist_id = specialist["items"][0]["id"].as_str().unwrap().to_owned();
+
+        let other = agent_bot_profile_save(
+            &root,
+            None,
+            "文案师",
+            "负责短文案",
+            "输出简洁、可发布的中文文案。",
+            &["文案".to_owned()],
+            None,
+            None,
+        )
+        .unwrap();
+        let other_id = other["items"][0]["id"].as_str().unwrap().to_owned();
+
+        assert_eq!(agent_bot_auto_route(&root, "把这个视频分镜规划一下").unwrap().id, specialist_id);
+        assert_eq!(agent_bot_auto_route(&root, "写一条文案").unwrap().id, other_id);
+        let listed = agent_bots_list(&root);
+        assert_eq!(listed["total"].as_u64(), Some(2));
+
+        let created = dialogue_create_for_agent(&root, Some("分镜 Bot"), None, Some(&specialist_id)).unwrap();
+        let bound = created["threads"].as_array().unwrap().iter()
+            .find(|thread| thread["id"] == created["createdId"])
+            .unwrap();
+        assert_eq!(bound["agentId"].as_str(), Some(specialist_id.as_str()));
+        assert_eq!(bound["routedBotId"].as_str(), Some(specialist_id.as_str()));
+        assert_eq!(bound["model"].as_str(), Some("provider/video-model"));
+
+        agent_bot_set_enabled(&root, &specialist_id, false).unwrap();
+        assert!(agent_bot_auto_route(&root, "做一个视频分镜").is_none());
+        assert_eq!(agent_bots_list(&root)["enabled"].as_u64(), Some(1));
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn bot_dsh_tool_allowlist_defaults_closed_and_rejects_unbounded_tools() {
+        let root = temp_root("bot-dsh-tools");
+        let saved = agent_bot_profile_save(
+            &root,
+            None,
+            "本地文件助手",
+            "只处理项目文件",
+            "读取工作区文件并总结。",
+            &[],
+            None,
+            None,
+        )
+        .unwrap();
+        let bot_id = saved["items"][0]["id"].as_str().unwrap().to_owned();
+        let bot = agent_bot_profile(&root, &bot_id).unwrap();
+        assert!(bot.allowed_dsh_tools.is_empty());
+
+        let rejected = agent_bot_set_dsh_tools(&root, &bot_id, &["pwsh".to_owned()]);
+        assert!(rejected.unwrap_err().contains("不允许配置"));
+
+        let configured = agent_bot_set_dsh_tools(
+            &root,
+            &bot_id,
+            &["read".to_owned(), "read".to_owned(), "write".to_owned()],
+        )
+        .unwrap();
+        let bot = configured["items"].as_array().unwrap().iter()
+            .find(|item| item["id"] == bot_id)
+            .unwrap();
+        assert_eq!(bot["allowedDshTools"], serde_json::json!(["read", "write"]));
+
+        let cleared = agent_bot_set_dsh_tools(&root, &bot_id, &[]).unwrap();
+        let bot = cleared["items"].as_array().unwrap().iter()
+            .find(|item| item["id"] == bot_id)
+            .unwrap();
+        assert!(bot.get("allowedDshTools").is_none());
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// 问题 15 回归：中文整句问句（无空格）能命中知识文档，且摘要围绕命中位置

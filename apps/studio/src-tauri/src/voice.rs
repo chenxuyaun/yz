@@ -209,6 +209,161 @@ pub fn transcribe_blocking(
     Ok(text)
 }
 
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VoiceTranscriptSegment {
+    pub start: f64,
+    pub end: f64,
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speaker: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VoiceSegmentsTranscript {
+    pub text: String,
+    pub segments: Vec<VoiceTranscriptSegment>,
+    pub estimated_timing: bool,
+    pub model: String,
+    pub latency_ms: u64,
+}
+
+/// 带时间戳的语音转写（供自动剪辑工作台使用）：优先请求 OpenAI 兼容 `verbose_json` 分段，
+/// 若上游仅返回纯 `{ text }` 则诚实标记 `estimated_timing: true`，绝不编造时间码。
+pub fn transcribe_segments_blocking(
+    config: &SpeechConfig,
+    audio: &[u8],
+    filename: &str,
+    mime: &str,
+    fallback_duration_sec: f64,
+) -> Result<VoiceSegmentsTranscript, String> {
+    if audio.is_empty() {
+        return Err("提取的音频为空".to_owned());
+    }
+    if audio.len() > MAX_AUDIO_BYTES {
+        return Err(format!(
+            "提取后的音频体积过大（{} 字节，上限 12MB）：请分段处理或导入外部 .srt/.vtt 字幕",
+            audio.len()
+        ));
+    }
+    yz_kernel::validate_credential_url(&config.base_url, false)?;
+
+    let safe_model = sanitize_multipart_value(&config.model);
+    let safe_filename = {
+        let s = sanitize_multipart_value(filename);
+        if s.is_empty() { "audio.mp3".to_owned() } else { s }
+    };
+    let safe_mime = {
+        let s = sanitize_multipart_value(mime);
+        if s.is_empty() { "audio/mpeg".to_owned() } else { s }
+    };
+
+    let boundary = format!("----yuncai{}", uuid::Uuid::new_v4().simple());
+    let mut body: Vec<u8> = Vec::with_capacity(audio.len() + 768);
+    body.extend_from_slice(
+        format!(
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\n{safe_model}\r\n"
+        )
+        .as_bytes(),
+    );
+    body.extend_from_slice(
+        format!(
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"response_format\"\r\n\r\nverbose_json\r\n"
+        )
+        .as_bytes(),
+    );
+    body.extend_from_slice(
+        format!(
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{safe_filename}\"\r\nContent-Type: {safe_mime}\r\n\r\n"
+        )
+        .as_bytes(),
+    );
+    body.extend_from_slice(audio);
+    body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+
+    let url = format!(
+        "{}/audio/transcriptions",
+        config.base_url.trim_end_matches('/')
+    );
+    let started = std::time::Instant::now();
+    let response = authorized(ureq::post(&url), config)
+        .set(
+            "Content-Type",
+            &format!("multipart/form-data; boundary={boundary}"),
+        )
+        .timeout(std::time::Duration::from_secs(90))
+        .send_bytes(&body)
+        .map_err(|error| http_error("语音转写", &config.base_url, error))?;
+    let status = response.status();
+    let elapsed_ms = started.elapsed().as_millis();
+
+    let mut raw = String::new();
+    response
+        .into_reader()
+        .take((4 * 1024 * 1024) as u64)
+        .read_to_string(&mut raw)
+        .map_err(|error| format!("读取转写响应失败：{error}"))?;
+    let value: serde_json::Value = serde_json::from_str(&raw)
+        .map_err(|error| format!("转写响应不是 JSON：{error}"))?;
+
+    let mut segments: Vec<VoiceTranscriptSegment> = Vec::new();
+    if let Some(arr) = value.get("segments").and_then(|v| v.as_array()) {
+        for item in arr {
+            let start = item.get("start").and_then(|v| v.as_f64()).unwrap_or(0.0).max(0.0);
+            let end = item.get("end").and_then(|v| v.as_f64()).unwrap_or(start);
+            let seg_text = item.get("text").and_then(|v| v.as_str()).unwrap_or("").trim();
+            let speaker = item
+                .get("speaker")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned);
+            if !seg_text.is_empty() && end > start + 0.02 {
+                segments.push(VoiceTranscriptSegment {
+                    start: (start * 1000.0).round() / 1000.0,
+                    end: (end * 1000.0).round() / 1000.0,
+                    text: seg_text.to_owned(),
+                    speaker,
+                });
+            }
+        }
+    }
+
+    let text = value
+        .get("text")
+        .and_then(|item| item.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_owned();
+
+    if segments.is_empty() && text.is_empty() {
+        return Err(empty_transcript_message(status, elapsed_ms));
+    }
+
+    let estimated_timing = segments.is_empty();
+    if estimated_timing {
+        segments.push(VoiceTranscriptSegment {
+            start: 0.0,
+            end: fallback_duration_sec.max(0.5),
+            text: text.clone(),
+            speaker: None,
+        });
+    }
+
+    Ok(VoiceSegmentsTranscript {
+        text: if text.is_empty() {
+            segments.iter().map(|s| s.text.as_str()).collect::<Vec<_>>().join(" ")
+        } else {
+            text
+        },
+        segments,
+        estimated_timing,
+        model: config.model.clone(),
+        latency_ms: elapsed_ms as u64,
+    })
+}
+
 /// 空转写时给的事实性错误（状态码与耗时都带上，不猜「录音太短」这种没证据的原因）。
 fn empty_transcript_message(status: u16, elapsed_ms: u128) -> String {
     format!(
@@ -236,15 +391,70 @@ pub fn speak_blocking(
     };
     yz_kernel::validate_credential_url(&config.base_url, false)?;
 
-    let payload = serde_json::json!({
-        "model": speech_model(config),
-        "input": text,
-        "voice": voice.unwrap_or(DEFAULT_TTS_VOICE),
-    });
-    let url = format!("{}/audio/speech", config.base_url.trim_end_matches('/'));
-    let response = authorized(ureq::post(&url), config)
+    let trimmed_base = config.base_url.trim_end_matches('/');
+    let lower_base = trimmed_base.to_ascii_lowercase();
+    let is_fish = lower_base.contains("fish.audio") || lower_base.ends_with("/tts");
+    let (url, payload, fish_model) = if is_fish {
+        let target_url = if lower_base.ends_with("/tts") {
+            trimmed_base.to_owned()
+        } else {
+            format!("{trimmed_base}/tts")
+        };
+        let raw_model = speech_model(config).trim();
+        let (model_part, embedded_ref) = match raw_model.split_once(':') {
+            Some((m, r)) => (m.trim(), Some(r.trim()).filter(|s| !s.is_empty())),
+            None => (raw_model, None),
+        };
+        let ref_id = voice
+            .map(str::trim)
+            .filter(|v| !v.is_empty() && *v != DEFAULT_TTS_VOICE)
+            .or(embedded_ref);
+        let body = match ref_id {
+            Some(rid) => serde_json::json!({
+                "text": text,
+                "reference_id": rid,
+                "format": "mp3",
+            }),
+            None => serde_json::json!({
+                "text": text,
+                "format": "mp3",
+            }),
+        };
+        let model_hdr = if model_part.is_empty() {
+            "s3-pro".to_owned()
+        } else {
+            model_part.to_owned()
+        };
+        (target_url, body, Some(model_hdr))
+    } else {
+        let model_id = speech_model(config);
+        let resolved_voice = match voice.map(str::trim).filter(|v| !v.is_empty()) {
+            Some(v) if lower_base.contains("siliconflow") && v == DEFAULT_TTS_VOICE && !model_id.is_empty() => {
+                format!("{model_id}:bella")
+            }
+            Some(v) => v.to_owned(),
+            None if lower_base.contains("siliconflow") && !model_id.is_empty() => {
+                format!("{model_id}:bella")
+            }
+            None => DEFAULT_TTS_VOICE.to_owned(),
+        };
+        (
+            format!("{trimmed_base}/audio/speech"),
+            serde_json::json!({
+                "model": model_id,
+                "input": text,
+                "voice": resolved_voice,
+            }),
+            None,
+        )
+    };
+    let mut req = authorized(ureq::post(&url), config)
         .set("Content-Type", "application/json")
-        .timeout(std::time::Duration::from_secs(120))
+        .timeout(std::time::Duration::from_secs(120));
+    if let Some(m) = fish_model {
+        req = req.set("model", &m);
+    }
+    let response = req
         .send_string(&payload.to_string())
         .map_err(|error| {
             let base = http_error("语音朗读", &config.base_url, error);
@@ -304,6 +514,66 @@ pub async fn voice_transcribe(
     .map_err(|error| format!("转写线程失败：{error}"))?
 }
 
+/// 内置免费微软 Edge 神经语音（无需 API Key，走本机 edge-tts CLI 或 python -m edge_tts）。
+pub fn speak_edge_tts_blocking(
+    text: &str,
+    voice_name: &str,
+) -> Result<(Vec<u8>, String), String> {
+    let Some(text) = speech_text(text) else {
+        return Err("没有要朗读的内容".to_owned());
+    };
+    let voice = if voice_name.trim().is_empty() {
+        "zh-CN-XiaoxiaoNeural"
+    } else {
+        voice_name.trim()
+    };
+
+    let tmp_path = std::env::temp_dir().join(format!(
+        "yuncai-edge-tts-{}.mp3",
+        uuid::Uuid::new_v4()
+    ));
+    let tmp_str = tmp_path.to_string_lossy().to_string();
+
+    let run_cmd = |program: &str, args: &[&str]| -> Result<std::process::Output, std::io::Error> {
+        let mut cmd = std::process::Command::new(program);
+        cmd.args(args);
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
+        }
+        cmd.output()
+    };
+
+    let output = match run_cmd("edge-tts", &["--voice", voice, "--text", &text, "--write-media", &tmp_str]) {
+        Ok(out) => out,
+        Err(_) => run_cmd(
+            "python",
+            &["-m", "edge_tts", "--voice", voice, "--text", &text, "--write-media", &tmp_str],
+        )
+        .map_err(|err| format!("未检测到本机 edge-tts（请先运行 pip install edge-tts）：{err}"))?,
+    };
+
+    if !output.status.success() {
+        let _ = std::fs::remove_file(&tmp_path);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let detail = stderr.trim().lines().last().unwrap_or("未知错误");
+        return Err(format!("微软 Edge 语音合成失败：{detail}"));
+    }
+
+    let bytes = std::fs::read(&tmp_path)
+        .map_err(|err| format!("读取 Edge 语音输出失败：{err}"))?;
+    let _ = std::fs::remove_file(&tmp_path);
+
+    if bytes.is_empty() {
+        return Err("微软 Edge 语音返回了空音频".to_owned());
+    }
+    if bytes.len() > MAX_AUDIO_BYTES {
+        return Err("语音响应超过 12MB，已拒绝（避免一次灌爆内存）".to_owned());
+    }
+    Ok((bytes, "audio/mpeg".to_owned()))
+}
+
 /// 文字转语音：返回 base64 音频（前端拼 data URL 播放）。
 #[tauri::command]
 pub async fn voice_speak(
@@ -314,8 +584,17 @@ pub async fn voice_speak(
     use base64::Engine as _;
     let root = state.data_root().to_path_buf();
     tauri::async_runtime::spawn_blocking(move || {
-        let config = resolve_config(&root)?;
-        let (bytes, mime) = speak_blocking(&config, &text, voice.as_deref())?;
+        let (bytes, mime) = if let Some(edge_voice) = voice
+            .as_deref()
+            .map(str::trim)
+            .and_then(|v| v.strip_prefix("edge:"))
+        {
+            speak_edge_tts_blocking(&text, edge_voice)?
+        } else if let Ok(config) = resolve_config(&root) {
+            speak_blocking(&config, &text, voice.as_deref())?
+        } else {
+            speak_edge_tts_blocking(&text, "zh-CN-XiaoxiaoNeural")?
+        };
         Ok::<VoiceAudio, String>(VoiceAudio {
             base64: base64::engine::general_purpose::STANDARD.encode(&bytes),
             mime,

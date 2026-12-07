@@ -22,9 +22,12 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
-use crate::{dsh_bridge, engine, harness, models, provider, provider_mode, resources, saios_store, video_tools, voice};
+use crate::{
+    dsh_bridge, engine, harness, models, provider, provider_mode, resources, saios_store,
+    video_tools, voice,
+};
 
 const MAX_RPC_BODY_BYTES: usize = 8 * 1024 * 1024;
 /// 单张图片 20 MB 上限，Base64 后约 26.7 MB；只为两个图片上传入口放宽到这里。
@@ -135,7 +138,10 @@ fn is_loopback_origin(origin: &str) -> bool {
                 None => &rest_lower,
             };
             let host = strip_port(host);
-            matches!(host, "localhost" | "127.0.0.1" | "[::1]" | "[0:0:0:0:0:0:0:1]")
+            matches!(
+                host,
+                "localhost" | "127.0.0.1" | "[::1]" | "[0:0:0:0:0:0:0:1]"
+            )
         }
         _ => false,
     }
@@ -187,7 +193,12 @@ fn handle_connection(mut stream: TcpStream, ctx: &ServerContext) -> std::io::Res
     }
     let parts: Vec<&str> = request_line.trim_end().split_whitespace().collect();
     if parts.len() < 2 {
-        return write_json(&mut stream, 400, "", &json!({"ok": false, "error": "Bad request line"}));
+        return write_json(
+            &mut stream,
+            400,
+            "",
+            &json!({"ok": false, "error": "Bad request line"}),
+        );
     }
     let method = parts[0];
     let target = parts[1];
@@ -263,7 +274,13 @@ fn handle_connection(mut stream: TcpStream, ctx: &ServerContext) -> std::io::Res
     }
 
     if method == "GET" && path == "/api/saios/asset" {
-        return serve_asset(&mut stream, &origin, query, &range_header, ctx.app.data_root());
+        return serve_asset(
+            &mut stream,
+            &origin,
+            query,
+            &range_header,
+            ctx.app.data_root(),
+        );
     }
 
     if method == "POST" {
@@ -296,7 +313,12 @@ fn handle_connection(mut stream: TcpStream, ctx: &ServerContext) -> std::io::Res
                 }
             };
             return match dispatch_rpc(ctx, rpc_method, args) {
-                Ok(data) => write_json(&mut stream, 200, &origin, &json!({"ok": true, "data": data})),
+                Ok(data) => write_json(
+                    &mut stream,
+                    200,
+                    &origin,
+                    &json!({"ok": true, "data": data}),
+                ),
                 Err(err) => {
                     let (code, message) = if let Some((c, m)) = err.split_once("::") {
                         (c.trim(), m.trim())
@@ -310,7 +332,9 @@ fn handle_connection(mut stream: TcpStream, ctx: &ServerContext) -> std::io::Res
                         | "FORBIDDEN_MEDIA_PATH"
                         | "PERMISSION_DENIED" => 403,
                         "VERSION_CONFLICT" | "TICKET_CONSUMED" => 409,
-                        "PROJECT_INDEX_CORRUPT" | "PROJECT_INDEX_UNREADABLE" | "STORAGE_ERROR" => 500,
+                        "PROJECT_INDEX_CORRUPT" | "PROJECT_INDEX_UNREADABLE" | "STORAGE_ERROR" => {
+                            500
+                        }
                         _ => 400,
                     };
                     write_json(
@@ -349,7 +373,12 @@ fn write_preflight(stream: &mut TcpStream, origin: &str) -> std::io::Result<()> 
     stream.flush()
 }
 
-fn write_json(stream: &mut TcpStream, status: u16, origin: &str, body: &Value) -> std::io::Result<()> {
+fn write_json(
+    stream: &mut TcpStream,
+    status: u16,
+    origin: &str,
+    body: &Value,
+) -> std::io::Result<()> {
     let bytes = serde_json::to_vec(body).unwrap_or_else(|_| b"{}".to_vec());
     let reason = match status {
         200 => "OK",
@@ -432,8 +461,8 @@ fn allowed_canonical_roots(data_root: &Path) -> Vec<PathBuf> {
 /// 可经媒体入口展示的扩展名。数据库/JSON/文本/密钥一类「非媒体记录」一律不在其中。
 /// SVG 作为设计素材保留，响应带 `CSP: sandbox`，不会在回环源上执行脚本。
 const ALLOWED_MEDIA_EXTENSIONS: &[&str] = &[
-    "png", "jpg", "jpeg", "webp", "gif", "avif", "bmp", "svg", "mp4", "webm", "mov", "m4v",
-    "mp3", "wav", "m4a", "ogg", "flac", "aac",
+    "png", "jpg", "jpeg", "webp", "gif", "avif", "bmp", "svg", "mp4", "webm", "mov", "m4v", "mp3",
+    "wav", "m4a", "ogg", "flac", "aac",
 ];
 
 pub fn is_allowed_media_extension(path: &Path) -> bool {
@@ -588,12 +617,22 @@ fn serve_asset(
     data_root: &Path,
 ) -> std::io::Result<()> {
     let Some(raw_path) = extract_query_param(query, "path") else {
-        return write_json(stream, 400, origin, &json!({"ok": false, "error": "Missing path"}));
+        return write_json(
+            stream,
+            400,
+            origin,
+            &json!({"ok": false, "error": "Missing path"}),
+        );
     };
     let file_path = match check_asset_path(data_root, Path::new(&raw_path)) {
         AssetPathCheck::Allowed(path) => path,
         AssetPathCheck::MissingInAllowedRoot => {
-            return write_json(stream, 404, origin, &json!({"ok": false, "error": "Asset file missing on disk"}));
+            return write_json(
+                stream,
+                404,
+                origin,
+                &json!({"ok": false, "error": "Asset file missing on disk"}),
+            );
         }
         AssetPathCheck::Forbidden => {
             return write_json(
@@ -648,9 +687,7 @@ fn str_arg(args: &Value, key: &str) -> String {
 }
 
 fn opt_str_arg(args: &Value, key: &str) -> Option<String> {
-    args.get(key)
-        .and_then(|v| v.as_str())
-        .map(str::to_owned)
+    args.get(key).and_then(|v| v.as_str()).map(str::to_owned)
 }
 
 fn usize_arg(args: &Value, key: &str, default: usize) -> usize {
@@ -670,9 +707,7 @@ fn u32_arg(args: &Value, key: &str, default: u32) -> u32 {
 }
 
 fn bool_arg(args: &Value, key: &str, default: bool) -> bool {
-    args.get(key)
-        .and_then(|v| v.as_bool())
-        .unwrap_or(default)
+    args.get(key).and_then(|v| v.as_bool()).unwrap_or(default)
 }
 
 fn to_json<T: serde::Serialize>(val: T) -> Result<Value, String> {
@@ -708,11 +743,14 @@ pub fn dispatch_rpc(ctx: &ServerContext, method: &str, args: Value) -> Result<Va
         }
         "save_export_bundle" => {
             let folder_name = str_arg(&args, "folderName");
-            let items: Vec<crate::exports::ExportBundleItem> = serde_json::from_value(
-                args.get("items").cloned().unwrap_or_else(|| json!([])),
-            )
+            let items: Vec<crate::exports::ExportBundleItem> =
+                serde_json::from_value(args.get("items").cloned().unwrap_or_else(|| json!([])))
             .map_err(|e| format!("导出包文件清单格式错误：{e}"))?;
-            to_json(crate::exports::save_export_bundle(root, &folder_name, &items)?)
+            to_json(crate::exports::save_export_bundle(
+                root,
+                &folder_name,
+                &items,
+            )?)
         }
         "critique_generated_image" => {
             let image_path = str_arg(&args, "imagePath");
@@ -741,7 +779,10 @@ pub fn dispatch_rpc(ctx: &ServerContext, method: &str, args: Value) -> Result<Va
             let pid = opt_str_arg(&args, "projectId");
             to_json(crate::design_db::list_documents(root, pid.as_deref())?)
         }
-        "design_doc_load" => to_json(crate::design_db::load_document(root, &str_arg(&args, "id"))?),
+        "design_doc_load" => to_json(crate::design_db::load_document(
+            root,
+            &str_arg(&args, "id"),
+        )?),
         "design_doc_save" => {
             let asset_ids: Vec<String> = args
                 .get("assetIds")
@@ -767,7 +808,11 @@ pub fn dispatch_rpc(ctx: &ServerContext, method: &str, args: Value) -> Result<Va
             )?)
         }
         "design_doc_autosave" => {
-            crate::design_db::autosave_document(root, &str_arg(&args, "id"), &str_arg(&args, "autosaveJson"))?;
+            crate::design_db::autosave_document(
+                root,
+                &str_arg(&args, "id"),
+                &str_arg(&args, "autosaveJson"),
+            )?;
             Ok(json!(true))
         }
         "design_doc_delete" => {
@@ -797,7 +842,10 @@ pub fn dispatch_rpc(ctx: &ServerContext, method: &str, args: Value) -> Result<Va
             let q = opt_str_arg(&args, "query");
             to_json(crate::design_db::list_assets(root, q.as_deref())?)
         }
-        "design_asset_get" => to_json(crate::design_db::get_asset(root, &str_arg(&args, "sha256"))?),
+        "design_asset_get" => to_json(crate::design_db::get_asset(
+            root,
+            &str_arg(&args, "sha256"),
+        )?),
         "design_asset_gc" => to_json(crate::design_db::gc_orphan_assets(root)?),
         "design_collection_list" => {
             let kind = opt_str_arg(&args, "kind");
@@ -807,7 +855,11 @@ pub fn dispatch_rpc(ctx: &ServerContext, method: &str, args: Value) -> Result<Va
             let asset_ids: Vec<String> = args
                 .get("assetIds")
                 .and_then(|v| v.as_array())
-                .map(|arr| arr.iter().filter_map(|x| x.as_str().map(str::to_owned)).collect())
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|x| x.as_str().map(str::to_owned))
+                        .collect()
+                })
                 .unwrap_or_default();
             to_json(crate::design_db::save_collection(
                 root,
@@ -823,7 +875,10 @@ pub fn dispatch_rpc(ctx: &ServerContext, method: &str, args: Value) -> Result<Va
             Ok(json!(true))
         }
         "kernel_memory_upsert" => {
-            let confidence = args.get("confidence").and_then(|v| v.as_f64()).unwrap_or(0.8);
+            let confidence = args
+                .get("confidence")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.8);
             let expires_at = args.get("expiresAt").and_then(|v| v.as_i64());
             to_json(crate::design_db::upsert_kernel_memory(
                 root,
@@ -862,12 +917,17 @@ pub fn dispatch_rpc(ctx: &ServerContext, method: &str, args: Value) -> Result<Va
         "kernel_run_list" => to_json(crate::design_db::list_kernel_runs(root)?),
         "comfy_health" => {
             let u = opt_str_arg(&args, "url");
-            to_json(crate::comfy::check_health(&crate::comfy::resolve_comfy_url(u.as_deref())))
+            to_json(crate::comfy::check_health(
+                &crate::comfy::resolve_comfy_url(u.as_deref()),
+            ))
         }
         "comfy_run_controlnet" => {
             let u = opt_str_arg(&args, "url");
             let base = crate::comfy::resolve_comfy_url(u.as_deref());
-            let uploaded = crate::comfy::upload_image(&base, std::path::Path::new(&str_arg(&args, "imagePath")))?;
+            let uploaded = crate::comfy::upload_image(
+                &base,
+                std::path::Path::new(&str_arg(&args, "imagePath")),
+            )?;
             let w = args.get("width").and_then(|v| v.as_u64()).unwrap_or(1024) as u32;
             let h = args.get("height").and_then(|v| v.as_u64()).unwrap_or(1024) as u32;
             let graph = crate::comfy::build_controlnet_prompt(
@@ -882,14 +942,22 @@ pub fn dispatch_rpc(ctx: &ServerContext, method: &str, args: Value) -> Result<Va
         "comfy_run_sam2" => {
             let u = opt_str_arg(&args, "url");
             let base = crate::comfy::resolve_comfy_url(u.as_deref());
-            let uploaded = crate::comfy::upload_image(&base, std::path::Path::new(&str_arg(&args, "imagePath")))?;
-            let graph = crate::comfy::build_sam2_segment_prompt(&uploaded, &str_arg(&args, "targetLabel"));
+            let uploaded = crate::comfy::upload_image(
+                &base,
+                std::path::Path::new(&str_arg(&args, "imagePath")),
+            )?;
+            let graph =
+                crate::comfy::build_sam2_segment_prompt(&uploaded, &str_arg(&args, "targetLabel"));
             to_json(crate::comfy::submit_prompt(&base, graph)?)
         }
         "comfy_poll_result" => {
             let u = opt_str_arg(&args, "url");
             let base = crate::comfy::resolve_comfy_url(u.as_deref());
-            to_json(crate::comfy::poll_result_to_cas(root, &base, &str_arg(&args, "promptId"))?)
+            to_json(crate::comfy::poll_result_to_cas(
+                root,
+                &base,
+                &str_arg(&args, "promptId"),
+            )?)
         }
         "design_version_create" => to_json(crate::design_db::create_snapshot(
             root,
@@ -931,8 +999,11 @@ pub fn dispatch_rpc(ctx: &ServerContext, method: &str, args: Value) -> Result<Va
         "delete_model_provider" => models::delete(root, &str_arg(&args, "id")),
         "set_default_model_provider" => models::set_default(root, &str_arg(&args, "id")),
         "set_image_provider" => models::set_image_provider(root, &str_arg(&args, "id")),
+        "set_video_provider" => models::set_video_provider(root, &str_arg(&args, "id")),
         "test_model_provider" => models::test(root, &str_arg(&args, "id")),
-        "fetch_model_catalog" => models::catalog(&str_arg(&args, "baseUrl"), &str_arg(&args, "key")),
+        "fetch_model_catalog" => {
+            models::catalog(&str_arg(&args, "baseUrl"), &str_arg(&args, "key"))
+        }
         "volcengine_state" => {
             let cfg = yz_kernel::VolcengineConfig::resolve();
             Ok(json!({
@@ -976,6 +1047,12 @@ pub fn dispatch_rpc(ctx: &ServerContext, method: &str, args: Value) -> Result<Va
         "clear_jev" => to_json(crate::jev::clear_of(root)?),
 
         // ── 提示词 / 任务 / 历史 / 图像 / 视频 / 语音 ──
+        "search_prompts" => to_json(crate::search_prompts_page(
+            str_arg(&args, "text"),
+            opt_str_arg(&args, "category").filter(|value| !value.trim().is_empty()),
+            usize_arg(&args, "offset", 0).min(1_000_000),
+            usize_arg(&args, "limit", 40).clamp(1, 100),
+        )?),
         "local_prompts" => Ok(crate::local_prompts::state(root)),
         "toggle_prompt_favorite" => {
             let entry: crate::local_prompts::LocalPrompt =
@@ -990,6 +1067,124 @@ pub fn dispatch_rpc(ctx: &ServerContext, method: &str, args: Value) -> Result<Va
             crate::local_prompts::upsert_custom(root, entry)
         }
         "delete_local_prompt" => crate::local_prompts::delete(root, &str_arg(&args, "id")),
+        "image_inspirations" => Ok(crate::image_inspirations::list(root)),
+        "save_image_inspiration" => {
+            let entry: crate::image_inspirations::ImageInspiration =
+                serde_json::from_value(args.get("entry").cloned().unwrap_or(Value::Null))
+                    .map_err(|error| format!("美图收藏格式错误：{error}"))?;
+            crate::image_inspirations::upsert(root, entry)
+        }
+        "delete_image_inspiration" => {
+            crate::image_inspirations::delete(root, &str_arg(&args, "id"))
+        }
+        "reverse_image_inspiration_prompt" => {
+            crate::image_inspirations::reverse_prompt_for_entry(root, &str_arg(&args, "id"))
+        }
+        "creator_assets_status" => Ok(crate::creator_assets::assets_status(root)),
+        "set_creator_assets_dir" => {
+            crate::creator_assets::set_assets_dir(root, &str_arg(&args, "dir"))
+        }
+        "search_creator_topics" => to_json(crate::creator_assets::search_topics(
+            root,
+            &str_arg(&args, "text"),
+            opt_str_arg(&args, "category")
+                .filter(|v| !v.trim().is_empty())
+                .as_deref(),
+            usize_arg(&args, "offset", 0).min(1_000_000),
+            usize_arg(&args, "limit", 40).clamp(1, 100),
+        )?),
+        "search_creator_lowfans" => to_json(crate::creator_assets::search_lowfans(
+            root,
+            &str_arg(&args, "text"),
+            opt_str_arg(&args, "category")
+                .filter(|v| !v.trim().is_empty())
+                .as_deref(),
+            usize_arg(&args, "offset", 0).min(1_000_000),
+            usize_arg(&args, "limit", 40).clamp(1, 100),
+        )?),
+        "search_creator_images" => to_json(crate::creator_assets::search_images(
+            root,
+            &str_arg(&args, "text"),
+            opt_str_arg(&args, "category")
+                .filter(|v| !v.trim().is_empty())
+                .as_deref(),
+            usize_arg(&args, "offset", 0).min(1_000_000),
+            usize_arg(&args, "limit", 40).clamp(1, 100),
+        )?),
+        "list_creator_hotspots" => crate::creator_assets::list_hotspots(
+            root,
+            opt_str_arg(&args, "platform")
+                .filter(|v| !v.trim().is_empty())
+                .as_deref(),
+            &str_arg(&args, "text"),
+            usize_arg(&args, "offset", 0).min(1_000_000),
+            usize_arg(&args, "limit", 40).clamp(1, 100),
+        ),
+        "gaoren_deai_clean" => to_json(crate::creator_assets::gaoren_deai_clean(
+            root,
+            &str_arg(&args, "content"),
+            bool_arg(&args, "useModel", false),
+            opt_str_arg(&args, "model").as_deref(),
+        )),
+        "wechat_article_list" => Ok(crate::creator_assets::wechat_article_list(root)),
+        "wechat_article_save" => {
+            let record: crate::creator_assets::WechatArticleRecord = serde_json::from_value(
+                args.get("record").cloned().unwrap_or(Value::Null),
+            )
+            .map_err(|e| format!("公众号文稿格式错误：{e}"))?;
+            crate::creator_assets::wechat_article_save(
+                root,
+                record,
+                opt_str_arg(&args, "revisionLabel").as_deref(),
+            )
+        }
+        "wechat_article_delete" => {
+            crate::creator_assets::wechat_article_delete(root, &str_arg(&args, "id"))
+        }
+        "export_wechat_markdown" => crate::creator_assets::export_wechat_markdown(
+            root,
+            &str_arg(&args, "title"),
+            &str_arg(&args, "summary"),
+            &str_arg(&args, "body"),
+        ),
+        "refresh_creator_hotspots" => Ok(crate::creator_assets::refresh_hotspots(
+            root,
+            opt_str_arg(&args, "baseUrl").as_deref(),
+        )),
+        "web_search_creator" => Ok(crate::creator_assets::web_search_creator(&str_arg(
+            &args, "query",
+        ))),
+        "baoyu_wechat_status" => Ok(crate::creator_assets::baoyu_wechat_status(root)),
+        "save_baoyu_wechat_credentials" => {
+            crate::creator_assets::save_baoyu_wechat_credentials(
+                root,
+                &str_arg(&args, "appId"),
+                &str_arg(&args, "appSecret"),
+            )
+        }
+        "push_wechat_draft" => {
+            let image_paths: Vec<String> = args
+                .get("imagePaths")
+                .and_then(|v| v.as_array())
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|x| x.as_str().map(str::to_owned))
+                        .collect()
+                })
+                .unwrap_or_default();
+            crate::creator_assets::push_wechat_draft(
+                root,
+                &str_arg(&args, "title"),
+                &str_arg(&args, "summary"),
+                &str_arg(&args, "body"),
+                &str_arg(&args, "mode"),
+                opt_str_arg(&args, "theme").as_deref().unwrap_or("grace"),
+                opt_str_arg(&args, "articleType")
+                    .as_deref()
+                    .unwrap_or("news"),
+                &image_paths,
+            )
+        }
         "submit_job" => {
             let payload: crate::SubmitPayload =
                 serde_json::from_value(args.get("payload").cloned().unwrap_or(args.clone()))
@@ -998,9 +1193,8 @@ pub fn dispatch_rpc(ctx: &ServerContext, method: &str, args: Value) -> Result<Va
         }
         "poll_jobs" => to_json(crate::poll_jobs_of(&ctx.app)),
         "query_jobs" => {
-            let ids: Vec<String> = serde_json::from_value(
-                args.get("ids").cloned().unwrap_or(Value::Null),
-            )
+            let ids: Vec<String> =
+                serde_json::from_value(args.get("ids").cloned().unwrap_or(Value::Null))
             .map_err(|e| format!("任务 ID 列表格式错误：{e}"))?;
             to_json(crate::query_jobs_of(&ctx.app, ids)?)
         }
@@ -1052,28 +1246,148 @@ pub fn dispatch_rpc(ctx: &ServerContext, method: &str, args: Value) -> Result<Va
                 serde_json::from_value(args.get("plan").cloned().unwrap_or(Value::Null))
                     .map_err(|e| format!("视频分镜参数错误：{e}"))?;
             let render_id = opt_str_arg(&args, "renderId");
-            to_json(video_tools::render_tracked(&ctx.app.data, &plan, render_id.as_deref())?)
+            to_json(video_tools::render_tracked(
+                &ctx.app.data,
+                &plan,
+                render_id.as_deref(),
+            )?)
+        }
+        "autocut_capabilities" => to_json(crate::autocut::capabilities(root)),
+        "autocut_probe_media" => {
+            let path = str_arg(&args, "path");
+            to_json(crate::autocut::probe_media(std::path::Path::new(&path))?)
+        }
+        "autocut_analyze" => {
+            let req: crate::autocut::AnalyzeRequest =
+                serde_json::from_value(args.get("request").cloned().unwrap_or(args))
+                    .map_err(|e| format!("自动剪辑分析参数错误：{e}"))?;
+            to_json(crate::autocut::analyze_media(root, &req)?)
+        }
+        "autocut_render" => {
+            let req: crate::autocut::AutoCutRenderRequest =
+                serde_json::from_value(args.get("request").cloned().unwrap_or(Value::Null))
+                    .map_err(|e| format!("自动剪辑导出参数错误：{e}"))?;
+            let render_id = opt_str_arg(&args, "renderId");
+            to_json(crate::autocut::render_autocut(
+                &ctx.app.data,
+                &req,
+                render_id.as_deref(),
+            )?)
+        }
+        "autocut_batch_render" => {
+            let req: crate::autocut::AutoCutBatchRenderRequest =
+                serde_json::from_value(args.get("request").cloned().unwrap_or(Value::Null))
+                    .map_err(|e| format!("多画幅批量导出参数错误：{e}"))?;
+            to_json(crate::autocut::batch_render_autocut(&ctx.app.data, &req)?)
+        }
+        "autocut_export_timeline" => {
+            let req: crate::autocut::TimelineExportRequest =
+                serde_json::from_value(args.get("request").cloned().unwrap_or(Value::Null))
+                    .map_err(|e| format!("剪辑工程导出参数错误：{e}"))?;
+            to_json(crate::autocut::export_timeline_nle(&ctx.app.data, &req)?)
+        }
+        "autocut_transcribe" => {
+            let source_path = str_arg(&args, "sourcePath");
+            to_json(crate::autocut::transcribe_media(root, &source_path)?)
+        }
+        "autocut_jev_review" => {
+            let req: crate::autocut::JevReviewRequest =
+                serde_json::from_value(args.get("request").cloned().unwrap_or(args))
+                    .map_err(|e| format!("JEV 复核参数错误：{e}"))?;
+            to_json(crate::autocut::jev_review_suggestions(root, &req))
+        }
+        "local_motion_render" => {
+            let req: crate::local_motion::LocalMotionRenderRequest =
+                serde_json::from_value(args.get("request").cloned().unwrap_or(args))
+                    .map_err(|e| format!("局部动效渲染参数错误：{e}"))?;
+            to_json(crate::local_motion::render_local_motion(&ctx.app.data, &req)?)
         }
         "submit_muse_video" => {
-            let config = crate::resolve_muse_video_config(root)
-                .ok_or_else(|| "还没有配置视频服务：模型中心 → 添加一个「视频生成」类型的服务".to_owned())?;
+            let config = crate::resolve_muse_video_config(root).ok_or_else(|| {
+                "还没有配置视频服务：模型中心 → 添加一个「视频生成」类型的服务".to_owned()
+            })?;
             let prompt = str_arg(&args, "prompt");
             let duration = args.get("duration").and_then(|v| v.as_u64()).unwrap_or(4) as u32;
-            let landscape = args.get("landscape").and_then(|v| v.as_bool()).unwrap_or(true);
+            let landscape = args
+                .get("landscape")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(true);
             let first_image = opt_str_arg(&args, "firstImage");
             let first = first_image.as_deref().map(std::path::Path::new);
-            to_json(crate::muse_video::submit(&config, &prompt, duration, landscape, first)?)
+            to_json(crate::muse_video::submit(
+                &config, &prompt, duration, landscape, first,
+            )?)
         }
         "poll_muse_video" => {
-            let config = crate::resolve_muse_video_config(root)
-                .ok_or_else(|| "还没有配置视频服务：模型中心 → 添加一个「视频生成」类型的服务".to_owned())?;
+            let config = crate::resolve_muse_video_config(root).ok_or_else(|| {
+                "还没有配置视频服务：模型中心 → 添加一个「视频生成」类型的服务".to_owned()
+            })?;
             let videos = root.join("videos");
             let id = str_arg(&args, "id");
             to_json(crate::muse_video::poll(&config, &videos, &id)?)
         }
+        "submit_scnet_video" => {
+            let config = yz_kernel::resolve_bridge_config();
+            let prompt = str_arg(&args, "prompt");
+            let first_image = str_arg(&args, "firstImage");
+            to_json(crate::scnet_video::submit(
+                &config,
+                std::path::Path::new(&first_image),
+                &prompt,
+            )?)
+        }
+        "submit_scnet_wan22_video" => {
+            let config = yz_kernel::resolve_bridge_config();
+            let prompt = str_arg(&args, "prompt");
+            let negative_prompt = str_arg(&args, "negativePrompt");
+            let seed = args
+                .get("seed")
+                .and_then(Value::as_u64)
+                .and_then(|value| u32::try_from(value).ok())
+                .ok_or_else(|| "Wan2.2 随机种子无效".to_owned())?;
+            let first_image = str_arg(&args, "firstImage");
+            to_json(crate::scnet_video::submit_wan22(
+                &config,
+                std::path::Path::new(&first_image),
+                &prompt,
+                &negative_prompt,
+                seed,
+            )?)
+        }
+        "submit_scnet_cosmos3_video" => {
+            let config = yz_kernel::resolve_bridge_config();
+            let prompt = str_arg(&args, "prompt");
+            let negative_prompt = str_arg(&args, "negativePrompt");
+            let seed = args
+                .get("seed")
+                .and_then(Value::as_u64)
+                .and_then(|value| u32::try_from(value).ok())
+                .ok_or_else(|| "Cosmos3 随机种子无效".to_owned())?;
+            let first_image = str_arg(&args, "firstImage");
+            to_json(crate::scnet_video::submit_cosmos3(
+                &config,
+                std::path::Path::new(&first_image),
+                &prompt,
+                &negative_prompt,
+                seed,
+            )?)
+        }
+        "poll_scnet_video" => {
+            let videos = root.join("videos");
+            let id = str_arg(&args, "id");
+            to_json(crate::scnet_video::poll(
+                &yz_kernel::resolve_bridge_config(),
+                &videos,
+                &id,
+            )?)
+        }
         "voice_speak" => {
             let cfg = voice::resolve_config(root)?;
-            let (bytes, mime) = voice::speak_blocking(&cfg, &str_arg(&args, "text"), opt_str_arg(&args, "voice").as_deref())?;
+            let (bytes, mime) = voice::speak_blocking(
+                &cfg,
+                &str_arg(&args, "text"),
+                opt_str_arg(&args, "voice").as_deref(),
+            )?;
             use base64::Engine as _;
             to_json(voice::VoiceAudio {
                 base64: base64::engine::general_purpose::STANDARD.encode(&bytes),
@@ -1096,8 +1410,12 @@ pub fn dispatch_rpc(ctx: &ServerContext, method: &str, args: Value) -> Result<Va
                 &messages,
                 opt_str_arg(&args, "providerId").as_deref(),
                 opt_str_arg(&args, "model").as_deref(),
-                args.get("maxTokens").and_then(|v| v.as_u64()).map(|n| n as u32),
-                args.get("temperature").and_then(|v| v.as_f64()).map(|f| f as f32),
+                args.get("maxTokens")
+                    .and_then(|v| v.as_u64())
+                    .map(|n| n as u32),
+                args.get("temperature")
+                    .and_then(|v| v.as_f64())
+                    .map(|f| f as f32),
             )?;
             to_json(res)
         }
@@ -1124,7 +1442,9 @@ pub fn dispatch_rpc(ctx: &ServerContext, method: &str, args: Value) -> Result<Va
             &str_arg(&args, "prompt"),
             opt_str_arg(&args, "model").as_deref(),
             bool_arg(&args, "preferSdkRuntime", false),
+            opt_str_arg(&args, "botId").as_deref(),
         ),
+        "saios_agent_dsh_tool_registry" => dsh_bridge::dsh_tool_registry(root),
         "dsh_mcp_governance" => {
             let audit = ctx.engine.tools_audit(None, None, 200);
             Ok(dsh_bridge::mcp_governance_state(root, Some(&audit)))
@@ -1136,9 +1456,8 @@ pub fn dispatch_rpc(ctx: &ServerContext, method: &str, args: Value) -> Result<Va
         ),
         "model_router_overview" => Ok(dsh_bridge::model_router_overview(root)),
         "model_router_save" => {
-            let chain: Vec<String> = serde_json::from_value(
-                args.get("fallbackChain").cloned().unwrap_or(json!([])),
-            )
+            let chain: Vec<String> =
+                serde_json::from_value(args.get("fallbackChain").cloned().unwrap_or(json!([])))
             .unwrap_or_default();
             dsh_bridge::save_router_preferences(
                 root,
@@ -1156,21 +1475,24 @@ pub fn dispatch_rpc(ctx: &ServerContext, method: &str, args: Value) -> Result<Va
 
         // ── 创作与知识库 Store ──
         "saios_dialogue_list" => to_json(saios_store::dialogue_list(root)),
-        "saios_dialogue_create" => saios_store::dialogue_create(
+        "saios_dialogue_create" => saios_store::dialogue_create_for_agent(
             root,
             opt_str_arg(&args, "title").as_deref(),
             opt_str_arg(&args, "model").as_deref(),
+            opt_str_arg(&args, "agentId").as_deref(),
         ),
         "saios_dialogue_delete" => saios_store::dialogue_delete(root, &str_arg(&args, "id")),
-        "saios_dialogue_rename" => saios_store::dialogue_rename(
-            root,
-            &str_arg(&args, "id"),
-            &str_arg(&args, "title"),
-        ),
+        "saios_dialogue_rename" => {
+            saios_store::dialogue_rename(root, &str_arg(&args, "id"), &str_arg(&args, "title"))
+        }
         "saios_dialogue_send" => {
             // 技能三态（Q10）：有 clearSkill=true → Some("")（明确清除）；
             // 带了 skillId → Some(值)；两个都没有 → None（不触碰线程技能）。
-            let skill_arg = if args.get("clearSkill").and_then(|v| v.as_bool()).unwrap_or(false) {
+            let skill_arg = if args
+                .get("clearSkill")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false)
+            {
                 Some(String::new())
             } else {
                 opt_str_arg(&args, "skillId")
@@ -1186,10 +1508,9 @@ pub fn dispatch_rpc(ctx: &ServerContext, method: &str, args: Value) -> Result<Va
             )
         }
         "saios_projects_list" => crate::dialogue_agent::projects_list(root),
-        "saios_projects_create" => crate::dialogue_agent::projects_create(
-            root,
-            opt_str_arg(&args, "name").as_deref(),
-        ),
+        "saios_projects_create" => {
+            crate::dialogue_agent::projects_create(root, opt_str_arg(&args, "name").as_deref())
+        }
         "saios_projects_rename" => crate::dialogue_agent::projects_rename(
             root,
             &str_arg(&args, "projectId"),
@@ -1203,10 +1524,12 @@ pub fn dispatch_rpc(ctx: &ServerContext, method: &str, args: Value) -> Result<Va
                 .unwrap_or_default();
             crate::dialogue_agent::projects_migrate_local(root, items)
         }
-        "saios_dialogue_context_overview" => crate::dialogue_agent::dialogue_context_overview_checked(
+        "saios_dialogue_context_overview" => {
+            crate::dialogue_agent::dialogue_context_overview_checked(
             root,
             opt_str_arg(&args, "projectId").as_deref(),
-        ),
+            )
+        }
         "saios_dialogue_bind_context" => crate::dialogue_agent::dialogue_bind_context(
             root,
             &str_arg(&args, "threadId"),
@@ -1222,7 +1545,8 @@ pub fn dispatch_rpc(ctx: &ServerContext, method: &str, args: Value) -> Result<Va
             &str_arg(&args, "maskPath"),
             opt_str_arg(&args, "prompt").as_deref(),
         ),
-        "saios_dialogue_bind_novel_selection" => crate::dialogue_agent::dialogue_bind_novel_selection(
+        "saios_dialogue_bind_novel_selection" => {
+            crate::dialogue_agent::dialogue_bind_novel_selection(
             root,
             &str_arg(&args, "threadId"),
             &str_arg(&args, "projectId"),
@@ -1230,14 +1554,30 @@ pub fn dispatch_rpc(ctx: &ServerContext, method: &str, args: Value) -> Result<Va
             &str_arg(&args, "bookId"),
             &str_arg(&args, "chapterId"),
             &str_arg(&args, "selectedText"),
-        ),
+            )
+        }
         "saios_dialogue_stream_start" => {
-            let skill_arg = if args.get("clearSkill").and_then(|v| v.as_bool()).unwrap_or(false) {
+            let skill_arg = if args
+                .get("clearSkill")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false)
+            {
                 Some(String::new())
             } else {
                 opt_str_arg(&args, "skillId")
             };
-            crate::dialogue_agent::dialogue_agent_send_stream_start(
+            let attached_images = args
+                .get("attachedImages")
+                .and_then(Value::as_array)
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_owned)
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
+            crate::dialogue_agent::dialogue_agent_send_stream_start_with_images(
                 root,
                 &str_arg(&args, "threadId"),
                 &str_arg(&args, "content"),
@@ -1247,13 +1587,18 @@ pub fn dispatch_rpc(ctx: &ServerContext, method: &str, args: Value) -> Result<Va
                 bool_arg(&args, "useKnowledge", false),
                 opt_str_arg(&args, "projectId").as_deref(),
                 opt_str_arg(&args, "workKey").as_deref(),
+                &attached_images,
                 opt_str_arg(&args, "idempotencyKey").as_deref(),
                 false,
                 None,
             )
         }
         "saios_dialogue_regenerate" => {
-            let skill_arg = if args.get("clearSkill").and_then(|v| v.as_bool()).unwrap_or(false) {
+            let skill_arg = if args
+                .get("clearSkill")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false)
+            {
                 Some(String::new())
             } else {
                 opt_str_arg(&args, "skillId")
@@ -1303,11 +1648,13 @@ pub fn dispatch_rpc(ctx: &ServerContext, method: &str, args: Value) -> Result<Va
             &str_arg(&args, "threadId"),
             &str_arg(&args, "mediaId"),
         ),
-        "saios_dialogue_retry_video_download" => crate::dialogue_video::retry_dialogue_video_download(
+        "saios_dialogue_retry_video_download" => {
+            crate::dialogue_video::retry_dialogue_video_download(
             root,
             &str_arg(&args, "threadId"),
             &str_arg(&args, "mediaId"),
-        ),
+            )
+        }
         "saios_dialogue_try_novel" => {
             let payload: crate::dialogue_novel::ChatNovelSubmitArgs =
                 serde_json::from_value(args.get("args").cloned().unwrap_or(args))
@@ -1326,14 +1673,20 @@ pub fn dispatch_rpc(ctx: &ServerContext, method: &str, args: Value) -> Result<Va
                     .map_err(|e| format!("对话小说落盘参数错误：{e}"))?;
             crate::dialogue_novel::commit_dialogue_novel_action(root, payload)
         }
-        "saios_dialogue_stream_stop" => crate::dialogue_agent::dialogue_agent_send_stream_stop(
-            &str_arg(&args, "streamId"),
-        ),
-        "saios_dialogue_streams_active" => Ok(crate::dialogue_agent::dialogue_agent_streams_active(
+        "saios_dialogue_stream_stop" => {
+            crate::dialogue_agent::dialogue_agent_send_stream_stop(&str_arg(&args, "streamId"))
+        }
+        "saios_dialogue_streams_active" => {
+            Ok(crate::dialogue_agent::dialogue_agent_streams_active(
             opt_str_arg(&args, "threadId").as_deref(),
-        )),
+            ))
+        }
         "saios_dialogue_agent_send" => {
-            let skill_arg = if args.get("clearSkill").and_then(|v| v.as_bool()).unwrap_or(false) {
+            let skill_arg = if args
+                .get("clearSkill")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false)
+            {
                 Some(String::new())
             } else {
                 opt_str_arg(&args, "skillId")
@@ -1352,29 +1705,28 @@ pub fn dispatch_rpc(ctx: &ServerContext, method: &str, args: Value) -> Result<Va
                 false,
             )
         }
-        "saios_dialogue_resolve_approval" => crate::dialogue_agent::dialogue_resolve_approval_with_app(
+        "saios_dialogue_resolve_approval" => {
+            crate::dialogue_agent::dialogue_resolve_approval_with_app(
             Some(&ctx.app),
             root,
             &str_arg(&args, "ticketId"),
             bool_arg(&args, "approved", false),
-        ),
+            )
+        }
         "saios_dialogue_cancel_run" => crate::dialogue_agent::dialogue_cancel_run_with_app(
             Some(&ctx.app),
             root,
             &str_arg(&args, "runId"),
         ),
-        "saios_dialogue_resume_run" => crate::dialogue_agent::dialogue_resume_run(
-            root,
-            &str_arg(&args, "runId"),
-        ),
-        "saios_dialogue_task_resume" => crate::dialogue_agent::dialogue_task_resume(
-            root,
-            &str_arg(&args, "runId"),
-        ),
-        "saios_dialogue_task_cancel" => crate::dialogue_agent::dialogue_task_cancel(
-            root,
-            &str_arg(&args, "runId"),
-        ),
+        "saios_dialogue_resume_run" => {
+            crate::dialogue_agent::dialogue_resume_run(root, &str_arg(&args, "runId"))
+        }
+        "saios_dialogue_task_resume" => {
+            crate::dialogue_agent::dialogue_task_resume(root, &str_arg(&args, "runId"))
+        }
+        "saios_dialogue_task_cancel" => {
+            crate::dialogue_agent::dialogue_task_cancel(root, &str_arg(&args, "runId"))
+        }
         "saios_dialogue_reconcile_runs" => crate::dialogue_agent::dialogue_reconcile_runs_with_app(
             Some(&ctx.app),
             root,
@@ -1384,6 +1736,13 @@ pub fn dispatch_rpc(ctx: &ServerContext, method: &str, args: Value) -> Result<Va
             root,
             opt_str_arg(&args, "threadId").as_deref(),
         )),
+        "saios_dialogue_pending_image_jobs" => crate::dialogue_agent::dialogue_pending_image_jobs(
+            root,
+            &ctx.app,
+            &str_arg(&args, "threadId"),
+            &str_arg(&args, "projectId"),
+            opt_str_arg(&args, "workKey").as_deref(),
+        ),
         "saios_dialogue_adopt_artifact" => crate::dialogue_agent::dialogue_adopt_artifact(
             root,
             &str_arg(&args, "threadId"),
@@ -1401,10 +1760,9 @@ pub fn dispatch_rpc(ctx: &ServerContext, method: &str, args: Value) -> Result<Va
             &str_arg(&args, "category"),
             &str_arg(&args, "content"),
         ),
-        "saios_dialogue_memory_forget" => crate::dialogue_agent::dialogue_memory_forget(
-            root,
-            &str_arg(&args, "memoryId"),
-        ),
+        "saios_dialogue_memory_forget" => {
+            crate::dialogue_agent::dialogue_memory_forget(root, &str_arg(&args, "memoryId"))
+        }
         "saios_novel_list" => Ok(saios_store::novel_list(root)),
         "saios_novel_save" => {
             let book: saios_store::NovelBook =
@@ -1437,8 +1795,11 @@ pub fn dispatch_rpc(ctx: &ServerContext, method: &str, args: Value) -> Result<Va
             opt_str_arg(&args, "model").as_deref(),
         ),
         "saios_novel_sync_merge" => {
-            let remote_books: Vec<saios_store::NovelBook> =
-                serde_json::from_value(args.get("remoteBooks").cloned().unwrap_or_else(|| serde_json::json!([])))
+            let remote_books: Vec<saios_store::NovelBook> = serde_json::from_value(
+                args.get("remoteBooks")
+                    .cloned()
+                    .unwrap_or_else(|| serde_json::json!([])),
+            )
                     .map_err(|e| format!("同步书籍数据结构错误：{e}"))?;
             saios_store::novel_sync_merge(root, remote_books)
         }
@@ -1506,7 +1867,9 @@ pub fn dispatch_rpc(ctx: &ServerContext, method: &str, args: Value) -> Result<Va
         "saios_comic_export_pages" => crate::dialogue_agent::export_comic_pages_direct(
             root,
             &str_arg(&args, "comicId"),
-            args.get("panelsPerPage").and_then(|v| v.as_u64()).unwrap_or(4) as usize,
+            args.get("panelsPerPage")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(4) as usize,
         ),
         "saios_video_project_list" => Ok(saios_store::video_project_list(root)),
         "saios_video_project_save" => {
@@ -1515,7 +1878,9 @@ pub fn dispatch_rpc(ctx: &ServerContext, method: &str, args: Value) -> Result<Va
                     .map_err(|e| format!("视频工程数据错误：{e}"))?;
             saios_store::video_project_save(root, project)
         }
-        "saios_video_project_delete" => saios_store::video_project_delete(root, &str_arg(&args, "id")),
+        "saios_video_project_delete" => {
+            saios_store::video_project_delete(root, &str_arg(&args, "id"))
+        }
         "saios_comic_ai_storyboard" => saios_store::comic_ai_storyboard(
             root,
             &str_arg(&args, "storyIdea"),
@@ -1530,7 +1895,9 @@ pub fn dispatch_rpc(ctx: &ServerContext, method: &str, args: Value) -> Result<Va
             saios_store::music_save(root, track)
         }
         "saios_music_delete" => saios_store::music_delete(root, &str_arg(&args, "id")),
-        "saios_music_export_wav" => crate::dialogue_agent::export_music_wav_direct(root, &str_arg(&args, "trackId")),
+        "saios_music_export_wav" => {
+            crate::dialogue_agent::export_music_wav_direct(root, &str_arg(&args, "trackId"))
+        }
         "saios_music_ai_compose" => saios_store::music_ai_compose(
             root,
             &str_arg(&args, "style"),
@@ -1540,9 +1907,8 @@ pub fn dispatch_rpc(ctx: &ServerContext, method: &str, args: Value) -> Result<Va
         ),
         "saios_knowledge_list" => Ok(saios_store::knowledge_list(root)),
         "saios_knowledge_add_doc" => {
-            let tags: Vec<String> = serde_json::from_value(
-                args.get("tags").cloned().unwrap_or(json!([])),
-            )
+            let tags: Vec<String> =
+                serde_json::from_value(args.get("tags").cloned().unwrap_or(json!([])))
             .unwrap_or_default();
             saios_store::knowledge_add_doc(
                 root,
@@ -1553,9 +1919,8 @@ pub fn dispatch_rpc(ctx: &ServerContext, method: &str, args: Value) -> Result<Va
             )
         }
         "saios_knowledge_update_doc" => {
-            let tags: Vec<String> = serde_json::from_value(
-                args.get("tags").cloned().unwrap_or(json!([])),
-            )
+            let tags: Vec<String> =
+                serde_json::from_value(args.get("tags").cloned().unwrap_or(json!([])))
             .unwrap_or_default();
             saios_store::knowledge_update_doc(
                 root,
@@ -1566,7 +1931,9 @@ pub fn dispatch_rpc(ctx: &ServerContext, method: &str, args: Value) -> Result<Va
                 tags,
             )
         }
-        "saios_knowledge_delete_doc" => saios_store::knowledge_delete_doc(root, &str_arg(&args, "id")),
+        "saios_knowledge_delete_doc" => {
+            saios_store::knowledge_delete_doc(root, &str_arg(&args, "id"))
+        }
         // 在线知识库检索与桌面端 `knowledge_search` 共用同一条 Rust 通道；
         // 浏览器端通过回环 RPC 也能检索，不再静默返回空数组。
         "knowledge_search" => {
@@ -1588,13 +1955,60 @@ pub fn dispatch_rpc(ctx: &ServerContext, method: &str, args: Value) -> Result<Va
             root,
             usize_arg(&args, "offset", 0),
             usize_arg(&args, "limit", 200),
-            args.get("kind").and_then(|v| v.as_str()).filter(|s| !s.is_empty()),
+            args.get("kind")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty()),
         )),
-        "saios_resources_delete_item" => saios_store::resources_delete_item(root, &str_arg(&args, "path")),
+        "saios_resources_delete_item" => {
+            saios_store::resources_delete_item(root, &str_arg(&args, "path"))
+        }
         "saios_agent_os_overview" => {
             let runs = ctx.engine.runs("limit=20");
             Ok(saios_store::agent_os_overview(root, Some(&runs)))
         }
+        "saios_agent_bots_list" => Ok(saios_store::agent_bots_list(root)),
+        "saios_agent_bot_save" => {
+            let routing_keywords: Vec<String> = args.get("routingKeywords")
+                .and_then(|value| serde_json::from_value(value.clone()).ok())
+                .unwrap_or_default();
+            saios_store::agent_bot_profile_save(
+                root,
+                opt_str_arg(&args, "botId").as_deref(),
+                &str_arg(&args, "name"),
+                &str_arg(&args, "description"),
+                &str_arg(&args, "instructions"),
+                &routing_keywords,
+                opt_str_arg(&args, "model").as_deref(),
+                opt_str_arg(&args, "skillId").as_deref(),
+            )
+        }
+        "saios_agent_bot_set_enabled" => saios_store::agent_bot_set_enabled(
+            root,
+            &str_arg(&args, "botId"),
+            bool_arg(&args, "enabled", true),
+        ),
+        "saios_agent_bot_set_workflows" => {
+            let allowed: Vec<String> = args.get("allowedWorkflows")
+                .and_then(|value| serde_json::from_value(value.clone()).ok())
+                .unwrap_or_default();
+            saios_store::agent_bot_set_workflows(root, &str_arg(&args, "botId"), &allowed)
+        }
+        "saios_agent_bot_set_dsh_tools" => {
+            let allowed: Vec<String> = args.get("allowedDshTools")
+                .and_then(|value| serde_json::from_value(value.clone()).ok())
+                .unwrap_or_default();
+            saios_store::agent_bot_set_dsh_tools(root, &str_arg(&args, "botId"), &allowed)
+        }
+        "saios_agent_bot_handoff" => crate::dialogue_agent::dialogue_agent_bot_handoff(
+            root,
+            &str_arg(&args, "parentRunId"),
+            &str_arg(&args, "targetBotId"),
+            &str_arg(&args, "task"),
+        ),
+        "saios_agent_bot_handoff_status" => crate::dialogue_agent::dialogue_agent_bot_handoff_status(
+            root,
+            &str_arg(&args, "parentRunId"),
+        ),
         "saios_agent_os_set_supervision" => saios_store::agent_os_set_supervision(
             root,
             &str_arg(&args, "agentId"),
@@ -1613,6 +2027,197 @@ pub fn dispatch_rpc(ctx: &ServerContext, method: &str, args: Value) -> Result<Va
             bool_arg(&args, "approved", false),
         ),
 
+        // ── Story-to-Video OS (P1) ──
+        "story_video_list" => crate::story_video_service::list_stories(root),
+        "story_video_seed_golden" => crate::story_video_service::seed_golden_story(root),
+        "story_video_draft_screenplay" => {
+            let payload: crate::story_video_service::DraftScreenplayArgs =
+                serde_json::from_value(args).map_err(|e| format!("剧本草稿参数错误：{e}"))?;
+            crate::story_video_service::draft_screenplay(root, payload)
+        }
+        "story_video_create_from_novel" => {
+            let payload: crate::story_video_service::CreateFromNovelArgs =
+                serde_json::from_value(args).map_err(|e| format!("建剧参数错误：{e}"))?;
+            crate::story_video_service::create_from_novel(root, payload)
+        }
+        "story_video_update_asset_spec" => {
+            let payload: crate::story_video_service::UpdateAssetSpecArgs =
+                serde_json::from_value(args).map_err(|e| format!("资产设定参数错误：{e}"))?;
+            crate::story_video_service::update_asset_spec(root, payload)
+        }
+        "story_video_detail" => {
+            crate::story_video_service::story_detail(root, &str_arg(&args, "storyId"))
+        }
+        "story_video_update_shot" => {
+            let payload: crate::story_video_service::UpdateShotArgs =
+                serde_json::from_value(args).map_err(|e| format!("镜头编辑参数错误：{e}"))?;
+            crate::story_video_service::update_shot(root, payload)
+        }
+        "story_video_compile_shot" => {
+            let overrides: Option<yz_story_video::compiler::ReferencePackOverrides> = args
+                .get("overrides")
+                .filter(|v| !v.is_null())
+                .cloned()
+                .map(serde_json::from_value)
+                .transpose()
+                .map_err(|e| format!("ReferencePack 覆盖参数错误：{e}"))?;
+            crate::story_video_service::compile_shot(
+                root,
+                &str_arg(&args, "storyId"),
+                &str_arg(&args, "shotId"),
+                opt_str_arg(&args, "targetProtocol").as_deref(),
+                overrides,
+            )
+        }
+        "story_video_generate_asset_visual" => crate::story_video_service::generate_asset_visual(
+            root,
+            &str_arg(&args, "storyId"),
+            &str_arg(&args, "assetId"),
+            opt_str_arg(&args, "customPrompt").as_deref(),
+        ),
+        "story_video_generate_keyframe" => crate::story_video_service::generate_keyframe(
+            root,
+            &str_arg(&args, "storyId"),
+            &str_arg(&args, "shotId"),
+        ),
+        "story_video_generate_video" => {
+            let payload: crate::story_video_service::GenerateVideoArgs =
+                serde_json::from_value(args).map_err(|e| format!("视频生成参数错误：{e}"))?;
+            crate::story_video_service::generate_video(root, payload)
+        }
+        "story_video_sync_video_take" => crate::story_video_service::sync_video_take(
+            root,
+            &str_arg(&args, "storyId"),
+            &str_arg(&args, "takeId"),
+        ),
+        "story_video_commit_shot" => crate::story_video_service::commit_shot(
+            root,
+            &str_arg(&args, "storyId"),
+            &str_arg(&args, "shotId"),
+            &str_arg(&args, "takeId"),
+            opt_str_arg(&args, "humanOverrideReason").as_deref(),
+        ),
+        "story_video_export_episode" => crate::story_video_service::export_episode(
+            &ctx.app.data,
+            &str_arg(&args, "storyId"),
+            bool_arg(&args, "allowKeyframeFallback", false),
+            bool_arg(&args, "burnSubtitles", false),
+            bool_arg(&args, "includeVoiceAudio", true),
+            opt_str_arg(&args, "bgmMood").as_deref(),
+        ),
+        "story_video_nkg_snapshot" => crate::story_video_service::nkg_snapshot(
+            root,
+            &str_arg(&args, "storyId"),
+            args.get("dayIndex").and_then(|v| v.as_i64()).map(|n| n as i32),
+            args.get("clockOrder").and_then(|v| v.as_i64()).map(|n| n as i32),
+        ),
+        "story_video_nkg_upsert_relation" => {
+            let payload: crate::story_video_service::NkgUpsertRelationArgs =
+                serde_json::from_value(args).map_err(|e| format!("时态关系参数错误：{e}"))?;
+            crate::story_video_service::nkg_upsert_relation(root, payload)
+        }
+        "story_video_nkg_upsert_knowledge" => {
+            let payload: crate::story_video_service::NkgUpsertKnowledgeArgs =
+                serde_json::from_value(args).map_err(|e| format!("角色认知参数错误：{e}"))?;
+            crate::story_video_service::nkg_upsert_knowledge(root, payload)
+        }
+        "story_video_nkg_add_causal_edge" => {
+            let payload: crate::story_video_service::NkgAddCausalEdgeArgs =
+                serde_json::from_value(args).map_err(|e| format!("因果边参数错误：{e}"))?;
+            crate::story_video_service::nkg_add_causal_edge(root, payload)
+        }
+        "story_video_asset_upsert_state" => {
+            let payload: crate::story_video_service::AssetUpsertStateArgs =
+                serde_json::from_value(args).map_err(|e| format!("资产时间态参数错误：{e}"))?;
+            crate::story_video_service::asset_upsert_state(root, payload)
+        }
+        "story_video_asset_activate_version" => {
+            crate::story_video_service::asset_activate_version(
+                root,
+                &str_arg(&args, "storyId"),
+                &str_arg(&args, "assetId"),
+                &str_arg(&args, "versionId"),
+            )
+        }
+        "story_video_rollback_shot" => crate::story_video_service::rollback_shot(
+            root,
+            &str_arg(&args, "storyId"),
+            &str_arg(&args, "shotId"),
+        ),
+        "story_video_deep_review_shot" => crate::story_video_service::deep_review_shot(
+            root,
+            &str_arg(&args, "storyId"),
+            &str_arg(&args, "shotId"),
+            opt_str_arg(&args, "takeId").as_deref(),
+            bool_arg(&args, "runVlm", true),
+        ),
+        "story_video_apply_repair" => crate::story_video_service::apply_repair(
+            root,
+            &str_arg(&args, "storyId"),
+            &str_arg(&args, "shotId"),
+            opt_str_arg(&args, "reportId").as_deref(),
+            opt_str_arg(&args, "preferredVideoEngine").as_deref(),
+        ),
+        "story_video_generate_shot_audio" => crate::story_video_service::generate_shot_audio(
+            root,
+            &str_arg(&args, "storyId"),
+            &str_arg(&args, "shotId"),
+            opt_str_arg(&args, "voice").as_deref(),
+            opt_str_arg(&args, "customText").as_deref(),
+        ),
+        "story_video_experience_create" => {
+            let payload: crate::story_video_service::ExperienceCreateArgs =
+                serde_json::from_value(args).map_err(|e| format!("生产经验参数错误：{e}"))?;
+            crate::story_video_service::experience_create(root, payload)
+        }
+        "story_video_experience_update_status" => {
+            crate::story_video_service::experience_update_status(
+                root,
+                &str_arg(&args, "storyId"),
+                &str_arg(&args, "experienceId"),
+                &str_arg(&args, "status"),
+            )
+        }
+        "story_video_experience_delete" => crate::story_video_service::experience_delete(
+            root,
+            &str_arg(&args, "storyId"),
+            &str_arg(&args, "experienceId"),
+        ),
+
+        // ── 视频技术体检 ──
+        "video_checkup_capabilities" => Ok(crate::video_checkup::capabilities()),
+        "video_checkup_start" => crate::video_checkup::start_scan_with_scope(
+            root,
+            &str_arg(&args, "storyId"),
+            opt_str_arg(&args, "shotId").as_deref(),
+            opt_str_arg(&args, "scope").as_deref(),
+            &crate::video_checkup::CheckupOptions::default(),
+        ),
+        "video_checkup_content_summary" => {
+            crate::video_checkup::content_summary(root, &str_arg(&args, "storyId"))
+        }
+        "video_checkup_job" => {
+            crate::video_checkup::job_status(root, &str_arg(&args, "jobId"))
+        }
+        "video_checkup_scan_file" => crate::video_checkup::scan_file_to_report(
+            root,
+            std::path::Path::new(&str_arg(&args, "path")),
+        ),
+        "video_checkup_cancel" => Ok(json!(crate::video_checkup::cancel_job(&str_arg(
+            &args, "jobId"
+        )))),
+        "video_checkup_apply" => crate::video_checkup::apply_repair(
+            root,
+            &str_arg(&args, "reportId"),
+            &str_arg(&args, "repairId"),
+        ),
+        "video_checkup_reports" => Ok(crate::video_checkup::list_reports(
+            root,
+            opt_str_arg(&args, "storyId").as_deref(),
+            opt_str_arg(&args, "shotId").as_deref(),
+            args.get("limit").and_then(|v| v.as_u64()).unwrap_or(20) as usize,
+        )),
+
         // ── Embedded Harness Engine ──
         "engine_status" => Ok(ctx.engine.status()),
         "engine_health" => Ok(ctx.engine.health()),
@@ -1621,7 +2226,9 @@ pub fn dispatch_rpc(ctx: &ServerContext, method: &str, args: Value) -> Result<Va
         "engine_run_trace" => ctx.engine.run_trace(&str_arg(&args, "dir")),
         "engine_traces" => Ok(ctx.engine.traces(opt_str_arg(&args, "label").as_deref())),
         "engine_checkpoints" => Ok(ctx.engine.checkpoints(&str_arg(&args, "dir"))),
-        "engine_diff" => ctx.engine.diff(&str_arg(&args, "dir"), &str_arg(&args, "round")),
+        "engine_diff" => ctx
+            .engine
+            .diff(&str_arg(&args, "dir"), &str_arg(&args, "round")),
         "engine_tools_audit" => Ok(ctx.engine.tools_audit(
             opt_str_arg(&args, "dir").as_deref(),
             opt_str_arg(&args, "label").as_deref(),
@@ -1637,7 +2244,8 @@ pub fn dispatch_rpc(ctx: &ServerContext, method: &str, args: Value) -> Result<Va
         "engine_pipeline_status" => ctx.engine.pipeline_status(&str_arg(&args, "id")),
         "engine_pipeline_run" => {
             gate_planner()?;
-            ctx.engine.pipeline_run(args.get("body").cloned().unwrap_or(args))
+            ctx.engine
+                .pipeline_run(args.get("body").cloned().unwrap_or(args))
         }
         "engine_start" => {
             gate_planner()?;
@@ -1658,6 +2266,21 @@ pub fn dispatch_rpc(ctx: &ServerContext, method: &str, args: Value) -> Result<Va
             ctx.engine.shutdown();
             Ok(json!({"stopped": true}))
         }
+
+        "browser_state" => Ok(json!({
+            "available": false,
+            "visible": false,
+            "detached": false,
+            "activeTabId": null,
+            "profileDir": root.join("browser-profile").to_string_lossy().into_owned(),
+            "tabs": [],
+            "bounds": { "x": 280, "y": 112, "width": 720, "height": 600 }
+        })),
+        "browser_classify_risk" => to_json(crate::browser_engine::classify_action_risk(
+            &str_arg(&args, "action"),
+            &str_arg(&args, "targetLabel"),
+            &str_arg(&args, "text"),
+        )),
 
         _ => Err(format!("未知 RPC 命令：{method}")),
     }
@@ -1705,34 +2328,56 @@ mod tests {
         std::fs::create_dir_all(root.join("assets")).unwrap();
         let good = root.join("assets").join("demo.png");
         std::fs::write(&good, b"png").unwrap();
-        let bad = fixture_root.join(format!("outside-secret-{}.txt", uuid::Uuid::new_v4().simple()));
+        let bad = fixture_root.join(format!(
+            "outside-secret-{}.txt",
+            uuid::Uuid::new_v4().simple()
+        ));
         std::fs::write(&bad, b"secret").unwrap();
 
         assert!(is_safe_asset_path(&root, &good).is_some());
         assert!(is_safe_asset_path(&root, &bad).is_none());
-        let sneaky = root.join("assets").join("..").join("..").join(bad.file_name().unwrap());
+        let sneaky = root
+            .join("assets")
+            .join("..")
+            .join("..")
+            .join(bad.file_name().unwrap());
         assert!(is_safe_asset_path(&root, &sneaky).is_none());
 
-        assert_eq!(check_asset_path(&root, &good), AssetPathCheck::Allowed(std::fs::canonicalize(&good).unwrap()));
+        assert_eq!(
+            check_asset_path(&root, &good),
+            AssetPathCheck::Allowed(std::fs::canonicalize(&good).unwrap())
+        );
         assert_eq!(check_asset_path(&root, &bad), AssetPathCheck::Forbidden);
         assert_eq!(check_asset_path(&root, &sneaky), AssetPathCheck::Forbidden);
 
         let missing_in_allowed = root.join("assets").join("deleted-history-edit.png");
-        assert_eq!(check_asset_path(&root, &missing_in_allowed), AssetPathCheck::MissingInAllowedRoot);
+        assert_eq!(
+            check_asset_path(&root, &missing_in_allowed),
+            AssetPathCheck::MissingInAllowedRoot
+        );
 
         let missing_sneaky = root.join("assets").join("..").join("missing-outside.png");
-        assert_eq!(check_asset_path(&root, &missing_sneaky), AssetPathCheck::Forbidden);
+        assert_eq!(
+            check_asset_path(&root, &missing_sneaky),
+            AssetPathCheck::Forbidden
+        );
 
         // 非媒体记录：即使位于受控媒体目录内也不得读取（工程元数据/账本/配置/凭据）。
         let metadata = root.join("assets").join("notes.json");
         std::fs::write(&metadata, b"{}").unwrap();
-        assert_eq!(check_asset_path(&root, &metadata), AssetPathCheck::Forbidden);
+        assert_eq!(
+            check_asset_path(&root, &metadata),
+            AssetPathCheck::Forbidden
+        );
         let ledger = root.join("assets").join("novels.db");
         std::fs::write(&ledger, b"db").unwrap();
         assert_eq!(check_asset_path(&root, &ledger), AssetPathCheck::Forbidden);
         let scriptable = root.join("assets").join("diagram.svg");
         std::fs::write(&scriptable, b"<svg/>").unwrap();
-        assert!(is_safe_asset_path(&root, &scriptable).is_some(), "SVG 设计素材应可预览（响应带 sandbox CSP）");
+        assert!(
+            is_safe_asset_path(&root, &scriptable).is_some(),
+            "SVG 设计素材应可预览（响应带 sandbox CSP）"
+        );
 
         // 数据根下的私有目录（含 .rpc-token / 工程库）不再是媒体根。
         std::fs::create_dir_all(root.join("saios")).unwrap();

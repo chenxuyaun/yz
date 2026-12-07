@@ -1410,7 +1410,7 @@ pub fn try_submit_chat_image(app: &AppState, args: ChatImageSubmitArgs) -> Resul
         }
     }
 
-    let plan = match decide_chat_image_request(
+    let mut plan = match decide_chat_image_request(
         &args.content,
         &args.attached_images,
         args.attached_label.as_deref(),
@@ -1440,6 +1440,34 @@ pub fn try_submit_chat_image(app: &AppState, args: ChatImageSubmitArgs) -> Resul
         }
         ChatImageDecision::Execute(p) => p,
     };
+
+    let previous_bot_id = thread.routed_bot_id.clone().or_else(|| {
+        thread
+            .agent_id
+            .as_deref()
+            .filter(|id| *id != "auto")
+            .map(str::to_owned)
+    });
+    let selected_bot = crate::saios_store::agent_bot_select_for_workflow(
+        root,
+        &args.content,
+        thread.agent_id.as_deref(),
+        "image",
+    )?;
+    let handoff_from_bot_id = selected_bot.as_ref().and_then(|bot| {
+        crate::saios_store::agent_bot_prompt_mentions_bot(&args.content, bot)
+            .then(|| previous_bot_id.clone())
+            .flatten()
+            .filter(|previous| previous != &bot.id)
+    });
+    let routed_bot_id = selected_bot.as_ref().map(|bot| bot.id.clone());
+    if let Some(bot) = selected_bot.as_ref() {
+        plan.prompt = crate::saios_store::agent_bot_apply_media_guidance(
+            bot,
+            "image",
+            &plan.prompt,
+        );
+    }
 
     // 再次确认目标源图文件都存在
     for src in &plan.source_images {
@@ -1667,6 +1695,8 @@ pub fn try_submit_chat_image(app: &AppState, args: ChatImageSubmitArgs) -> Resul
         role: "assistant".to_owned(),
         content: reply_text,
         model: "image-worker".to_owned(),
+        bot_id: routed_bot_id.clone(),
+        handoff_from_bot_id,
         created_at: now,
         intent: Some(if plan.is_edit { "chat_image_edit" } else { "chat_image_gen" }.to_owned()),
         delivery_status: Some("running".to_owned()),
@@ -1701,6 +1731,7 @@ pub fn try_submit_chat_image(app: &AppState, args: ChatImageSubmitArgs) -> Resul
         if !plan.is_edit && batch.ids.len() > 1 {
             t.active_edit_target = None;
         }
+        t.routed_bot_id = routed_bot_id;
         t.messages.push(user_msg);
         t.messages.push(assistant_msg);
         t.updated_at = now;
@@ -1921,6 +1952,11 @@ mod tests {
             title: "雨天书店".to_owned(),
             model: "test".to_owned(),
             skill_id: None,
+            agent_id: None,
+            routed_bot_id: None,
+            handoff_parent_run_id: None,
+            handoff_from_bot_id: None,
+            handoff_depth: 0,
             project_id: None,
             work_key: None,
             active_edit_target: None,

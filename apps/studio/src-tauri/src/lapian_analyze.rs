@@ -136,7 +136,7 @@ fn probe(ffmpeg: &Path, video: &Path) -> Result<(f64, f64), String> {
 }
 
 /// 场景变化检测：`select='gt(scene,阈值)'` + `showinfo` 打印每个切点。
-fn detect_cuts(ffmpeg: &Path, video: &Path, threshold: f64) -> Result<Vec<f64>, String> {
+pub(crate) fn detect_cuts(ffmpeg: &Path, video: &Path, threshold: f64) -> Result<Vec<f64>, String> {
     let filter = format!("select='gt(scene,{threshold:.2})',showinfo");
     let stderr = run(
         ffmpeg,

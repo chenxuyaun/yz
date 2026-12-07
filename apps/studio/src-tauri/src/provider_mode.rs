@@ -39,14 +39,25 @@ fn path_of(root: &Path) -> std::path::PathBuf {
     root.join(FILE)
 }
 
-/// 读当前模式。文件缺失/损坏一律按 `auto`（保持既有行为，不因为一个坏文件改变计费行为）。
+/// 读当前模式。
+/// - 文件首次不存在（`NotFound`）：按 `auto`；
+/// - 文件存在但读取/解析失败（损坏）：安全锁定为 `mock`，避免因坏文件意外触发真实计费。
 pub fn get(root: &Path) -> ProviderMode {
-    let Ok(text) = std::fs::read_to_string(path_of(root)) else {
-        return ProviderMode::Auto;
+    let path = path_of(root);
+    let text = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return ProviderMode::Auto,
+        Err(error) => {
+            eprintln!("[provider-mode] 读取失败，安全锁定为 mock：{error}");
+            return ProviderMode::Mock;
+        }
     };
     match serde_json::from_str::<Stored>(&text) {
         Ok(stored) => stored.mode,
-        Err(_) => ProviderMode::Auto,
+        Err(error) => {
+            eprintln!("[provider-mode] 配置损坏，安全锁定为 mock：{error}");
+            ProviderMode::Mock
+        }
     }
 }
 
@@ -87,11 +98,15 @@ mod tests {
     }
 
     #[test]
-    fn round_trips_and_corrupt_falls_back_to_auto() {
+    fn round_trips_and_corrupt_locks_to_mock() {
         let root = temp_root("roundtrip");
         assert_eq!(set(&root, ProviderMode::Mock).unwrap(), ProviderMode::Mock);
         assert!(is_mock(&root), "写进去的 mock 必须读得回来");
         std::fs::write(path_of(&root), "{ 这不是 JSON ]").unwrap();
-        assert_eq!(get(&root), ProviderMode::Auto, "坏文件必须回落到 auto");
+        assert_eq!(
+            get(&root),
+            ProviderMode::Mock,
+            "坏文件必须安全锁定为 mock，不能静默回退到付费 auto"
+        );
     }
 }

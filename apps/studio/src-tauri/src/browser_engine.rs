@@ -1,0 +1,1571 @@
+//! 云章内置浏览器与进程内原生 WebView2 CDP 引擎。
+//!
+//! 设计原则：
+//! 1. 零外部依赖、零发版体积膨胀：复用 Windows Evergreen WebView2 运行时，持久化登录态存于
+//!    `<data_root>/browser-profile`，重启与切换标签均保持登录。
+//! 2. 零暴露本地调试端口：通过 `ICoreWebView2::CallDevToolsProtocolMethod` 在进程内直调 CDP
+//!    （截图、DOM 索引快照 `@e1..@eN`、可信点击/输入/滚动、本地文件直传 `DOM.setFileInputFiles`）。
+//! 3. 防 Windows WebView2 死锁：所有子 WebView 创建与 CDP 调用均通过 `async` 命令调度，不阻塞主线程。
+//! 4. 安全与人机接力：检测登录/验证码或高危发布/提交/支付操作时强制暂停，交由用户在可见页面亲自确认或接管。
+
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tauri::{
+    webview::{NewWindowResponse, PageLoadEvent, WebviewBuilder},
+    window::WindowBuilder,
+    AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Rect, Url, Webview, WebviewUrl,
+    WindowEvent,
+};
+
+const POPOUT_WINDOW_LABEL: &str = "browser-popout";
+const DEFAULT_HOME_URL: &str = "https://creator.xiaohongshu.com/";
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BrowserBounds {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+impl Default for BrowserBounds {
+    fn default() -> Self {
+        Self {
+            x: 280.0,
+            y: 112.0,
+            width: 720.0,
+            height: 600.0,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BrowserTabInfo {
+    pub id: String,
+    pub label: String,
+    pub title: String,
+    pub url: String,
+    pub loading: bool,
+    pub detached: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BrowserStateSnapshot {
+    pub available: bool,
+    pub visible: bool,
+    pub detached: bool,
+    pub active_tab_id: Option<String>,
+    pub profile_dir: String,
+    pub tabs: Vec<BrowserTabInfo>,
+    pub bounds: BrowserBounds,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BrowserElementRef {
+    pub ref_id: String,
+    pub tag: String,
+    pub role: String,
+    pub input_type: String,
+    pub label: String,
+    pub placeholder: String,
+    pub value: String,
+    pub href: String,
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+    pub is_file_input: bool,
+    pub disabled: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BrowserPageSnapshot {
+    pub tab_id: String,
+    pub url: String,
+    pub title: String,
+    pub text_summary: String,
+    pub has_captcha_or_verify: bool,
+    pub has_login_prompt: bool,
+    pub elements: Vec<BrowserElementRef>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BrowserActionRisk {
+    pub requires_approval: bool,
+    pub risk_level: String, // low | high
+    pub reason: String,
+}
+
+struct BrowserInner {
+    profile_dir: PathBuf,
+    next_seq: u64,
+    visible: bool,
+    detached: bool,
+    active_tab_id: Option<String>,
+    bounds: BrowserBounds,
+    tabs: Vec<BrowserTabInfo>,
+    tab_order_map: HashMap<String, usize>,
+}
+
+#[derive(Clone)]
+pub struct BrowserManager {
+    inner: Arc<Mutex<BrowserInner>>,
+}
+
+impl BrowserManager {
+    pub fn new(data_root: &Path) -> Self {
+        let profile_dir = data_root.join("browser-profile");
+        let _ = std::fs::create_dir_all(&profile_dir);
+        Self {
+            inner: Arc::new(Mutex::new(BrowserInner {
+                profile_dir,
+                next_seq: 1,
+                visible: false,
+                detached: false,
+                active_tab_id: None,
+                bounds: BrowserBounds::default(),
+                tabs: Vec::new(),
+                tab_order_map: HashMap::new(),
+            })),
+        }
+    }
+
+    pub fn snapshot(&self) -> BrowserStateSnapshot {
+        let g = self.inner.lock().unwrap();
+        BrowserStateSnapshot {
+            available: true,
+            visible: g.visible,
+            detached: g.detached,
+            active_tab_id: g.active_tab_id.clone(),
+            profile_dir: g.profile_dir.to_string_lossy().into_owned(),
+            tabs: g.tabs.clone(),
+            bounds: g.bounds.clone(),
+        }
+    }
+
+    fn emit_state(&self, app: &AppHandle) {
+        let snap = self.snapshot();
+        let _ = app.emit_to("main", "browser:state", snap);
+    }
+
+    fn active_label(&self, tab_id: Option<&str>) -> Result<(String, String), String> {
+        let g = self.inner.lock().unwrap();
+        let target_id = tab_id
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .or_else(|| g.active_tab_id.clone())
+            .ok_or_else(|| "当前还没有打开的内置浏览器标签页，请先打开一个网址。".to_owned())?;
+        let tab = g
+            .tabs
+            .iter()
+            .find(|t| t.id == target_id)
+            .ok_or_else(|| format!("找不到浏览器标签页：{target_id}"))?;
+        Ok((tab.id.clone(), tab.label.clone()))
+    }
+}
+
+/// 标准化用户或 Agent 输入的网址（自动补 https://，阻止危险 scheme）。
+pub fn normalize_browser_url(raw: &str) -> Result<Url, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Url::parse(DEFAULT_HOME_URL).map_err(|e| format!("默认地址解析失败：{e}"));
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    for blocked in ["javascript:", "vbscript:", "file://", "data:"] {
+        if lower.starts_with(blocked) {
+            return Err(format!("安全策略禁止直接导航到协议：{blocked}"));
+        }
+    }
+    let with_scheme = if lower.starts_with("http://") || lower.starts_with("https://") {
+        trimmed.to_owned()
+    } else if trimmed.contains('.') && !trimmed.contains(' ') {
+        format!("https://{trimmed}")
+    } else {
+        // 按关键词使用 Bing 搜索
+        format!(
+            "https://www.bing.com/search?q={}",
+            urlencoding_basic(trimmed)
+        )
+    };
+    let parsed = Url::parse(&with_scheme).map_err(|e| format!("网址格式不正确（{with_scheme}）：{e}"))?;
+    match parsed.scheme() {
+        "http" | "https" => Ok(parsed),
+        other => Err(format!("不支持的网址协议：{other}")),
+    }
+}
+
+fn urlencoding_basic(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() * 2);
+    for b in s.as_bytes() {
+        match *b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(*b as char);
+            }
+            b' ' => out.push('+'),
+            _ => out.push_str(&format!("%{:02X}", b)),
+        }
+    }
+    out
+}
+
+/// 校验拟上传到网页文件框的本地文件路径，阻止敏感系统/凭据文件外泄。
+pub fn validate_upload_file_paths(paths: &[String]) -> Result<Vec<String>, String> {
+    if paths.is_empty() {
+        return Err("未提供待上传的本地文件路径。".to_owned());
+    }
+    let mut validated = Vec::with_capacity(paths.len());
+    for raw in paths {
+        let p = Path::new(raw.trim());
+        if !p.is_file() {
+            return Err(format!("待上传文件不存在或不是普通文件：{}", raw.trim()));
+        }
+        let canon = std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+        let lower = canon.to_string_lossy().to_ascii_lowercase();
+        for forbidden in [".rpc-token", "credentials", "id_rsa", ".env", "secrets"] {
+            if lower.contains(forbidden) {
+                return Err(format!("安全策略拦截敏感文件上传：{}", canon.display()));
+            }
+        }
+        // Windows canonicalize 可能带 `\\?\` 前缀，CDP setFileInputFiles 需要标准盘符路径
+        let clean = canon.to_string_lossy().to_string();
+        let clean = clean.strip_prefix(r"\\?\").unwrap_or(&clean).to_owned();
+        validated.push(clean);
+    }
+    Ok(validated)
+}
+
+/// 高危操作分类器：发布/提交/删除/支付等不可逆或外发动作必须经过用户显式批准。
+pub fn classify_action_risk(action: &str, target_label: &str, text: &str) -> BrowserActionRisk {
+    let combined = format!("{target_label} {text}").to_ascii_lowercase();
+    let act = action.trim().to_ascii_lowercase();
+    let high_keywords_zh = [
+        "发布", "发表", "群发", "立即发布", "确认发布", "提交发布", "正式发布",
+        "投稿", "立即投稿", "发布笔记", "发布作品", "发布视频", "发布文章",
+        "删除", "永久删除", "清空", "注销", "解绑",
+        "支付", "立即支付", "付款", "结算", "下单", "充值", "提现",
+    ];
+    let high_keywords_en = [
+        "publish", "post now", "submit order", "pay now", "checkout", "delete permanently",
+    ];
+    if matches!(act.as_str(), "click" | "submit" | "press_key") {
+        for kw in high_keywords_zh {
+            if combined.contains(kw) {
+                return BrowserActionRisk {
+                    requires_approval: true,
+                    risk_level: "high".to_owned(),
+                    reason: format!("命中高危/外发动作关键词「{kw}」，需由你在确认卡点击批准后才执行。"),
+                };
+            }
+        }
+        for kw in high_keywords_en {
+            if combined.contains(kw) {
+                return BrowserActionRisk {
+                    requires_approval: true,
+                    risk_level: "high".to_owned(),
+                    reason: format!("命中高危/外发动作关键词「{kw}」，需由你批准后才执行。"),
+                };
+            }
+        }
+    }
+    BrowserActionRisk {
+        requires_approval: false,
+        risk_level: "low".to_owned(),
+        reason: "常规浏览/填表/素材准备动作".to_owned(),
+    }
+}
+
+// ── Windows WebView2 进程内原生 CDP 调用封装 ───────────────────────────────
+
+#[cfg(target_os = "windows")]
+pub fn cdp_call_blocking(
+    webview: &Webview,
+    method: &str,
+    params: Value,
+    timeout_ms: u64,
+) -> Result<Value, String> {
+    use std::sync::mpsc;
+    use webview2_com::CallDevToolsProtocolMethodCompletedHandler;
+    use windows_core::PCWSTR;
+
+    let method_owned = method.to_owned();
+    let params_str = serde_json::to_string(&params).unwrap_or_else(|_| "{}".to_owned());
+    let (tx, rx) = mpsc::channel::<Result<String, String>>();
+
+    webview
+        .with_webview(move |platform_wv| {
+            let controller = platform_wv.controller();
+            let core = match unsafe { controller.CoreWebView2() } {
+                Ok(c) => c,
+                Err(err) => {
+                    let _ = tx.send(Err(format!("获取 CoreWebView2 失败：{err}")));
+                    return;
+                }
+            };
+            let method_wide: Vec<u16> = method_owned
+                .encode_utf16()
+                .chain(std::iter::once(0))
+                .collect();
+            let params_wide: Vec<u16> = params_str
+                .encode_utf16()
+                .chain(std::iter::once(0))
+                .collect();
+            let tx_cb = tx.clone();
+            let method_err = method_owned.clone();
+            let handler = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(
+                move |hr, result_json| {
+                    if let Err(err) = hr {
+                        let _ = tx_cb.send(Err(format!("CDP {method_err} 返回错误：{err}")));
+                    } else {
+                        let _ = tx_cb.send(Ok(result_json));
+                    }
+                    Ok(())
+                },
+            ));
+            let call_res = unsafe {
+                core.CallDevToolsProtocolMethod(
+                    PCWSTR(method_wide.as_ptr()),
+                    PCWSTR(params_wide.as_ptr()),
+                    &handler,
+                )
+            };
+            if let Err(err) = call_res {
+                let _ = tx.send(Err(format!("调用 CDP {method_owned} 失败：{err}")));
+            }
+        })
+        .map_err(|e| format!("调度 WebView2 线程失败：{e}"))?;
+
+    let raw = rx
+        .recv_timeout(Duration::from_millis(timeout_ms.max(1000)))
+        .map_err(|_| format!("CDP {method} 响应超时（>{timeout_ms}ms）"))??;
+    if raw.trim().is_empty() {
+        return Ok(json!({}));
+    }
+    serde_json::from_str(&raw).map_err(|e| format!("解析 CDP {method} 响应失败：{e}"))
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn cdp_call_blocking(
+    _webview: &Webview,
+    method: &str,
+    _params: Value,
+    _timeout_ms: u64,
+) -> Result<Value, String> {
+    Err(format!("当前平台暂未实现进程内 CDP：{method}"))
+}
+
+async fn cdp_call_async(
+    webview: Webview,
+    method: &'static str,
+    params: Value,
+    timeout_ms: u64,
+) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || cdp_call_blocking(&webview, method, params, timeout_ms))
+        .await
+        .map_err(|e| format!("CDP 后台任务中断：{e}"))?
+}
+
+/// 抽取页面可交互元素并打上 `data-yc-ref="eN"` 索引，同时检测登录弹窗与人机验证。
+/// 兼容现代 SPA 与主流创作平台（小红书/抖音/B站/公众号/知乎）的自定义组件按钮（如 `<xhs-publish-btn>`）、
+/// 非语义 clickable Tab（如 `.creator-tab`）与富文本编辑器（TipTap/ProseMirror/Quill）。
+const SNAPSHOT_JS: &str = r#"(() => {
+  const isVisible = (el) => {
+    const style = window.getComputedStyle(el);
+    if (!style || style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity) === 0) return false;
+    const rect = el.getBoundingClientRect();
+    if (el.tagName === 'INPUT' && el.type === 'file') return true;
+    return rect.width >= 4 && rect.height >= 4 && rect.bottom >= -100 && rect.top <= window.innerHeight + 600;
+  };
+  document.querySelectorAll('[data-yc-ref]').forEach((n) => n.removeAttribute('data-yc-ref'));
+  const semanticSelector = [
+    'a[href]',
+    'button',
+    'input',
+    'textarea',
+    'select',
+    '[role="button"]',
+    '[role="tab"]',
+    '[role="menuitem"]',
+    '[role="textbox"]',
+    '[contenteditable="true"]',
+    '.tiptap',
+    '.ProseMirror',
+    '.ql-editor'
+  ].join(',');
+  const candidateSet = new Set(Array.from(document.querySelectorAll(semanticSelector)));
+
+  // 补充扫描主流创作平台常见的自定义 Web Component 按钮与可点击 Tab/按钮
+  const platformActionRe = /^(上传图文|上传视频|写长文|发播客|发布|发布笔记|立即发布|确认发布|发表|群发|投稿|立即投稿|暂存离开|存草稿|保存草稿|我知道了|下一步|确认|取消|完成|关联|添加话题|话题|原创声明|收起侧边栏|#[^\s]{1,18})$/;
+  const customSelector = [
+    '[class*="creator-tab"]',
+    '[class*="publish-btn"]',
+    '[class*="publishBtn"]',
+    '[class*="d-button"]',
+    '[class*="upload-btn"]',
+    '[class*="submit-btn"]',
+    '[class*="tab-item"]'
+  ].join(',');
+  document.querySelectorAll(customSelector).forEach((el) => candidateSet.add(el));
+
+  for (const el of document.querySelectorAll('*')) {
+    const tag = (el.tagName || '').toLowerCase();
+    // 捕获关闭 Shadow DOM 的自定义组件按钮（例如小红书 <xhs-publish-btn>）
+    if (tag.includes('-') && /(publish|submit|btn|button|post|send|upload|tab)/i.test(tag)) {
+      candidateSet.add(el);
+      continue;
+    }
+    if (tag === 'div' || tag === 'span' || tag === 'li') {
+      if (el.children.length > 3) continue;
+      const txt = (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
+      if (!txt || txt.length > 20) continue;
+      const style = window.getComputedStyle(el);
+      if (style && style.cursor === 'pointer' && platformActionRe.test(txt)) {
+        candidateSet.add(el);
+      }
+    }
+  }
+
+  const inferCustomLabel = (tag) => {
+    if (/publish/i.test(tag)) return '发布 (' + tag + ')';
+    if (/submit|post|send/i.test(tag)) return '提交 (' + tag + ')';
+    if (/upload/i.test(tag)) return '上传 (' + tag + ')';
+    return tag;
+  };
+
+  const elements = [];
+  const seenKeys = new Set();
+  let seq = 1;
+  for (const el of candidateSet) {
+    if (elements.length >= 110) break;
+    if (!isVisible(el)) continue;
+    const rect = el.getBoundingClientRect();
+    const tag = (el.tagName || '').toLowerCase();
+    const inputType = tag === 'input' ? (el.getAttribute('type') || 'text').toLowerCase() : '';
+    const isFileInput = tag === 'input' && inputType === 'file';
+    const isCustomBtn = tag.includes('-') && /(publish|submit|btn|button|post|send|upload|tab)/i.test(tag);
+    const isRichEditor = Boolean(el.isContentEditable) || el.classList.contains('ProseMirror') || el.classList.contains('tiptap') || el.classList.contains('ql-editor');
+    const dataPh = (
+      el.getAttribute('placeholder') ||
+      el.getAttribute('data-placeholder') ||
+      (isRichEditor ? (el.querySelector('[data-placeholder]')?.getAttribute('data-placeholder') || '') : '')
+    ).replace(/\s+/g, ' ').trim();
+    let label = (
+      el.getAttribute('aria-label') ||
+      el.getAttribute('title') ||
+      el.innerText ||
+      el.textContent ||
+      dataPh ||
+      el.getAttribute('name') ||
+      ''
+    ).replace(/\s+/g, ' ').trim().slice(0, 80);
+    if (!label && isCustomBtn) {
+      label = inferCustomLabel(tag);
+    }
+    if (isRichEditor) {
+      const hint = dataPh || '输入正文内容';
+      label = label ? ('正文富文本编辑框: ' + label.slice(0, 50)) : ('正文富文本编辑框 (' + hint.slice(0, 40) + ')');
+    }
+    if (isFileInput) {
+      const acc = (el.getAttribute('accept') || '').trim();
+      if (!label) label = acc ? ('文件上传框 ' + acc.slice(0, 40)) : '文件上传框';
+    }
+    if (!label && !isFileInput && tag !== 'input' && tag !== 'textarea' && !isRichEditor) continue;
+
+    const cx = Math.round(rect.left + rect.width / 2);
+    const cy = Math.round(rect.top + rect.height / 2);
+    // 同坐标重叠父子节点去重（文件框永不去重）
+    if (!isFileInput) {
+      const key = label + '@' + Math.round(cx / 12) + ',' + Math.round(cy / 12);
+      if (seenKeys.has(key)) continue;
+      seenKeys.add(key);
+    }
+
+    const refId = 'e' + seq++;
+    el.setAttribute('data-yc-ref', refId);
+    elements.push({
+      refId,
+      tag,
+      role: el.getAttribute('role') || (isCustomBtn ? 'button' : (isRichEditor ? 'textbox' : '')),
+      inputType,
+      label,
+      placeholder: (dataPh || (isFileInput ? (el.getAttribute('accept') || '') : '')).slice(0, 60),
+      value: (tag === 'input' || tag === 'textarea' || tag === 'select')
+        ? (inputType === 'password' ? '***' : String(el.value || '').slice(0, 60))
+        : (el.isContentEditable ? String(el.innerText || '').trim().slice(0, 60) : ''),
+      href: tag === 'a' ? String(el.getAttribute('href') || '').slice(0, 140) : '',
+      x: cx,
+      y: cy,
+      width: Math.round(rect.width),
+      height: Math.round(rect.height),
+      isFileInput,
+      disabled: Boolean(el.disabled || el.getAttribute('aria-disabled') === 'true')
+    });
+  }
+  const bodyText = (document.body ? (document.body.innerText || '') : '').replace(/\s+/g, ' ').trim();
+  const low = bodyText.toLowerCase();
+  const hasCaptchaOrVerify =
+    /验证码|滑块验证|人机验证|安全验证|拖动滑块|点选文字|captcha|recaptcha|turnstile|verify you are human|are you a robot/i.test(bodyText) ||
+    Boolean(document.querySelector('iframe[src*="captcha"], iframe[src*="turnstile"], iframe[src*="recaptcha"], [class*="captcha" i]'));
+  const hasLoginPrompt =
+    /(扫码登录|短信登录|手机号登录|微信扫码|密码登录|请先登录|sign in|log in)/i.test(low) &&
+    (/login|signin|passport|auth/i.test(location.href) || Boolean(document.querySelector('input[type="password"]')));
+  return {
+    url: location.href,
+    title: document.title || location.hostname || '新标签页',
+    textSummary: bodyText.slice(0, 3200),
+    hasCaptchaOrVerify,
+    hasLoginPrompt,
+    elements
+  };
+})()"#;
+
+fn build_resolve_ref_js(ref_id: &str) -> String {
+    let ref_json = serde_json::to_string(ref_id).unwrap_or_else(|_| "\"\"".to_owned());
+    format!(
+        r#"(() => {{
+  const el = document.querySelector('[data-yc-ref=' + {ref_json} + ']');
+  if (!el) return {{ found: false }};
+  el.scrollIntoView({{ block: 'center', inline: 'center', behavior: 'instant' }});
+  const rect = el.getBoundingClientRect();
+  const tag = (el.tagName || '').toLowerCase();
+  // 小红书 <xhs-publish-btn> 为宽底栏（左「暂存离开」cx-72，右红「发布」cx+72），精准点击右侧发布按钮
+  const xOffset = (tag === 'xhs-publish-btn' && rect.width >= 260) ? 72 : 0;
+  return {{
+    found: true,
+    tag,
+    isContentEditable: Boolean(el.isContentEditable),
+    x: rect.left + rect.width / 2 + xOffset,
+    y: rect.top + rect.height / 2,
+    width: rect.width,
+    height: rect.height
+  }};
+}})()"#
+    )
+}
+
+fn build_focus_and_clear_js(ref_id: &str, clear: bool) -> String {
+    let ref_json = serde_json::to_string(ref_id).unwrap_or_else(|_| "\"\"".to_owned());
+    format!(
+        r#"(() => {{
+  const el = document.querySelector('[data-yc-ref=' + {ref_json} + ']');
+  if (!el) return {{ found: false }};
+  el.scrollIntoView({{ block: 'center', inline: 'center', behavior: 'instant' }});
+  const wasFocused = document.activeElement === el || el.contains(document.activeElement);
+  el.focus();
+  if ({clear}) {{
+    if ('value' in el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA')) {{
+      const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+      const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+      if (setter) setter.call(el, '');
+      else el.value = '';
+      el.dispatchEvent(new Event('input', {{ bubbles: true }}));
+      el.dispatchEvent(new Event('change', {{ bubbles: true }}));
+    }} else if (el.isContentEditable) {{
+      try {{
+        document.execCommand('selectAll', false, null);
+        document.execCommand('delete', false, null);
+      }} catch (_e) {{}}
+      if ((el.innerText || '').trim().length > 0) {{
+        el.innerHTML = '';
+      }}
+      el.dispatchEvent(new Event('input', {{ bubbles: true }}));
+    }}
+  }} else {{
+    // 追加模式：严禁跳到正文中间，强制将选区折叠到最末尾（兼容 TipTap/ProseMirror/Quill 与原生输入框）
+    if ('value' in el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA')) {{
+      const len = String(el.value || '').length;
+      if (typeof el.setSelectionRange === 'function') {{
+        el.setSelectionRange(len, len);
+      }}
+    }} else if (el.isContentEditable) {{
+      try {{
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        range.collapse(false);
+        const sel = window.getSelection();
+        if (sel) {{
+          sel.removeAllRanges();
+          sel.addRange(range);
+        }}
+      }} catch (_e) {{}}
+    }}
+  }}
+  const rect = el.getBoundingClientRect();
+  return {{
+    found: true,
+    wasFocused,
+    isContentEditable: Boolean(el.isContentEditable),
+    x: rect.left + Math.min(32, rect.width / 2),
+    y: rect.top + Math.min(22, rect.height / 2)
+  }};
+}})()"#
+    )
+}
+
+fn eval_result_value(cdp_resp: &Value) -> Result<Value, String> {
+    if let Some(exc) = cdp_resp.get("exceptionDetails") {
+        let msg = exc
+            .pointer("/exception/description")
+            .or_else(|| exc.get("text"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("页面脚本执行异常");
+        return Err(msg.to_owned());
+    }
+    Ok(cdp_resp
+        .pointer("/result/value")
+        .cloned()
+        .unwrap_or(Value::Null))
+}
+
+fn apply_tab_visibility(app: &AppHandle, manager: &BrowserManager) {
+    let (visible, detached, active_id, bounds, tabs) = {
+        let g = manager.inner.lock().unwrap();
+        (
+            g.visible,
+            g.detached,
+            g.active_tab_id.clone(),
+            g.bounds.clone(),
+            g.tabs.clone(),
+        )
+    };
+    let popout_size = if detached {
+        app.get_window(POPOUT_WINDOW_LABEL)
+            .and_then(|w| w.inner_size().ok().map(|s| (s, w.scale_factor().unwrap_or(1.0))))
+            .map(|(s, sf)| BrowserBounds {
+                x: 0.0,
+                y: 0.0,
+                width: (s.width as f64 / sf).max(320.0),
+                height: (s.height as f64 / sf).max(240.0),
+            })
+    } else {
+        None
+    };
+
+    for tab in tabs {
+        if let Some(wv) = app.get_webview(&tab.label) {
+            let is_active = active_id.as_deref() == Some(tab.id.as_str());
+            if detached && tab.detached && is_active {
+                if let Some(ref pb) = popout_size {
+                    let _ = wv.set_bounds(Rect {
+                        position: LogicalPosition::new(pb.x, pb.y).into(),
+                        size: LogicalSize::new(pb.width, pb.height).into(),
+                    });
+                }
+                let _ = wv.show();
+            } else if !detached && visible && is_active {
+                let _ = wv.set_bounds(Rect {
+                    position: LogicalPosition::new(bounds.x, bounds.y).into(),
+                    size: LogicalSize::new(bounds.width.max(120.0), bounds.height.max(120.0)).into(),
+                });
+                let _ = wv.show();
+                #[cfg(target_os = "windows")]
+                {
+                    let _ = wv.with_webview(|platform_wv| unsafe {
+                        let _ = platform_wv.controller().SetIsVisible(true);
+                    });
+                }
+            } else {
+                let _ = wv.hide();
+            }
+        }
+    }
+}
+
+// ── Tauri Async Commands（防 Windows WebView2 死锁） ────────────────────────
+
+#[tauri::command]
+pub async fn browser_state(manager: tauri::State<'_, BrowserManager>) -> Result<BrowserStateSnapshot, String> {
+    Ok(manager.snapshot())
+}
+
+#[tauri::command]
+pub async fn browser_open_tab(
+    app: AppHandle,
+    manager: tauri::State<'_, BrowserManager>,
+    url: Option<String>,
+    bounds: Option<BrowserBounds>,
+    show: Option<bool>,
+) -> Result<BrowserStateSnapshot, String> {
+    let target_url = normalize_browser_url(url.as_deref().unwrap_or(DEFAULT_HOME_URL))?;
+    let (tab_id, label, profile_dir, eff_bounds, is_detached) = {
+        let mut g = manager.inner.lock().unwrap();
+        if let Some(b) = bounds {
+            if b.width >= 80.0 && b.height >= 80.0 {
+                g.bounds = b;
+            }
+        }
+        if let Some(s) = show {
+            g.visible = s;
+        } else {
+            g.visible = true;
+        }
+        let seq = g.next_seq;
+        g.next_seq += 1;
+        let id = format!("tab-{seq}");
+        let label = format!("ycb-tab-{seq}");
+        let info = BrowserTabInfo {
+            id: id.clone(),
+            label: label.clone(),
+            title: target_url.host_str().unwrap_or("加载中…").to_owned(),
+            url: target_url.as_str().to_owned(),
+            loading: true,
+            detached: g.detached,
+        };
+        let idx = g.tabs.len();
+        g.tabs.push(info);
+        g.tab_order_map.insert(id.clone(), idx);
+        g.active_tab_id = Some(id.clone());
+        (id, label, g.profile_dir.clone(), g.bounds.clone(), g.detached)
+    };
+
+    let host_window = if is_detached {
+        app.get_window(POPOUT_WINDOW_LABEL)
+            .or_else(|| app.get_window("main"))
+    } else {
+        app.get_window("main")
+    }
+    .ok_or_else(|| "找不到云章主窗口".to_owned())?;
+
+    let app_for_load = app.clone();
+    let mgr_for_load = manager.inner().clone();
+    let tab_id_for_load = tab_id.clone();
+
+    let app_for_new = app.clone();
+    let label_for_new = label.clone();
+
+    let builder = WebviewBuilder::new(&label, WebviewUrl::External(target_url.clone()))
+        .data_directory(profile_dir)
+        .on_page_load(move |wv, payload| {
+            let event_url = payload.url().as_str().to_owned();
+            let loading = matches!(payload.event(), PageLoadEvent::Started);
+            {
+                let mut g = mgr_for_load.inner.lock().unwrap();
+                if let Some(tab) = g.tabs.iter_mut().find(|t| t.id == tab_id_for_load) {
+                    tab.url = event_url.clone();
+                    tab.loading = loading;
+                    if !loading {
+                        if let Some(host) = payload.url().host_str() {
+                            if tab.title.is_empty() || tab.title == "加载中…" {
+                                tab.title = host.to_owned();
+                            }
+                        }
+                    }
+                }
+            }
+            // 加载完成时尝试通过 WebView2 异步读取真实页面标题（非阻塞）
+            if !loading {
+                let wv_title = wv.clone();
+                let mgr_title = mgr_for_load.clone();
+                let app_title = app_for_load.clone();
+                let tid_title = tab_id_for_load.clone();
+                tauri::async_runtime::spawn(async move {
+                    if let Ok(resp) = cdp_call_async(
+                        wv_title,
+                        "Runtime.evaluate",
+                        json!({ "expression": "document.title", "returnByValue": true }),
+                        3000,
+                    )
+                    .await
+                    {
+                        if let Some(title) = resp.pointer("/result/value").and_then(|v| v.as_str()) {
+                            let clean = title.trim();
+                            if !clean.is_empty() {
+                                let mut g = mgr_title.inner.lock().unwrap();
+                                if let Some(tab) = g.tabs.iter_mut().find(|t| t.id == tid_title) {
+                                    tab.title = clean.chars().take(48).collect();
+                                }
+                            }
+                            mgr_title.emit_state(&app_title);
+                        }
+                    }
+                });
+            }
+            mgr_for_load.emit_state(&app_for_load);
+        })
+        .on_new_window(move |new_url, _features| {
+            // 拦截 target="_blank" 新窗口，直接在内置浏览器当前页打开以保持登录态与嵌入体验（异步调度避免阻塞 UI 线程）
+            let app_nav = app_for_new.clone();
+            let label_nav = label_for_new.clone();
+            tauri::async_runtime::spawn(async move {
+                if let Some(wv) = app_nav.get_webview(&label_nav) {
+                    let _ = wv.navigate(new_url);
+                }
+            });
+            NewWindowResponse::Deny
+        });
+
+    let (pos, size) = if is_detached {
+        let sf = host_window.scale_factor().unwrap_or(1.0);
+        let sz = host_window
+            .inner_size()
+            .map(|s| LogicalSize::new((s.width as f64 / sf).max(320.0), (s.height as f64 / sf).max(240.0)))
+            .unwrap_or_else(|_| LogicalSize::new(1180.0, 800.0));
+        (LogicalPosition::new(0.0, 0.0), sz)
+    } else {
+        (
+            LogicalPosition::new(eff_bounds.x, eff_bounds.y),
+            LogicalSize::new(eff_bounds.width.max(120.0), eff_bounds.height.max(120.0)),
+        )
+    };
+
+    let created = host_window
+        .add_child(builder, pos, size)
+        .map_err(|e| format!("创建内置浏览器子视图失败：{e}"))?;
+
+    // Windows 下 add_child 新建的子 WebView2 HWND 默认可能排在主 WebView2 之下（导致被底层占位遮挡，
+    // 只有弹出独立窗再收回触发 reparent 后才置顶）。创建后立即 reparent 回宿主窗口即可置顶显示。
+    if !is_detached {
+        let _ = created.reparent(&host_window);
+    }
+
+    // 隐藏其他非激活标签页，只显示新标签页（若当前 visible=false 则也先隐藏）
+    let visible_now = manager.inner.lock().unwrap().visible;
+    if !visible_now && !is_detached {
+        let _ = created.hide();
+    }
+    apply_tab_visibility(&app, manager.inner());
+    if visible_now && !is_detached {
+        let _ = created.set_focus();
+    }
+    manager.emit_state(&app);
+    Ok(manager.snapshot())
+}
+
+#[tauri::command]
+pub async fn browser_navigate(
+    app: AppHandle,
+    manager: tauri::State<'_, BrowserManager>,
+    url: String,
+    tab_id: Option<String>,
+) -> Result<BrowserStateSnapshot, String> {
+    let target_url = normalize_browser_url(&url)?;
+    // 若还没有任何标签页，直接新建一个
+    let has_tabs = !manager.inner.lock().unwrap().tabs.is_empty();
+    if !has_tabs {
+        return browser_open_tab(app, manager, Some(target_url.as_str().to_owned()), None, Some(true)).await;
+    }
+    let (tid, label) = manager.active_label(tab_id.as_deref())?;
+    let wv = app
+        .get_webview(&label)
+        .ok_or_else(|| format!("内置浏览器视图 {label} 不存在"))?;
+    wv.navigate(target_url.clone())
+        .map_err(|e| format!("页面跳转失败：{e}"))?;
+    {
+        let mut g = manager.inner.lock().unwrap();
+        if let Some(tab) = g.tabs.iter_mut().find(|t| t.id == tid) {
+            tab.url = target_url.as_str().to_owned();
+            tab.loading = true;
+        }
+    }
+    manager.emit_state(&app);
+    Ok(manager.snapshot())
+}
+
+#[tauri::command]
+pub async fn browser_select_tab(
+    app: AppHandle,
+    manager: tauri::State<'_, BrowserManager>,
+    tab_id: String,
+) -> Result<BrowserStateSnapshot, String> {
+    {
+        let mut g = manager.inner.lock().unwrap();
+        if !g.tabs.iter().any(|t| t.id == tab_id) {
+            return Err(format!("找不到标签页：{tab_id}"));
+        }
+        g.active_tab_id = Some(tab_id);
+    }
+    apply_tab_visibility(&app, manager.inner());
+    manager.emit_state(&app);
+    Ok(manager.snapshot())
+}
+
+#[tauri::command]
+pub async fn browser_close_tab(
+    app: AppHandle,
+    manager: tauri::State<'_, BrowserManager>,
+    tab_id: String,
+) -> Result<BrowserStateSnapshot, String> {
+    let label = {
+        let mut g = manager.inner.lock().unwrap();
+        let pos = g
+            .tabs
+            .iter()
+            .position(|t| t.id == tab_id)
+            .ok_or_else(|| format!("找不到标签页：{tab_id}"))?;
+        let removed = g.tabs.remove(pos);
+        if g.active_tab_id.as_deref() == Some(tab_id.as_str()) {
+            g.active_tab_id = g.tabs.last().map(|t| t.id.clone());
+        }
+        removed.label
+    };
+    if let Some(wv) = app.get_webview(&label) {
+        let _ = wv.close();
+    }
+    apply_tab_visibility(&app, manager.inner());
+    manager.emit_state(&app);
+    Ok(manager.snapshot())
+}
+
+#[tauri::command]
+pub async fn browser_set_bounds(
+    app: AppHandle,
+    manager: tauri::State<'_, BrowserManager>,
+    bounds: BrowserBounds,
+) -> Result<BrowserStateSnapshot, String> {
+    if bounds.width >= 60.0 && bounds.height >= 60.0 {
+        manager.inner.lock().unwrap().bounds = bounds;
+        apply_tab_visibility(&app, manager.inner());
+    }
+    Ok(manager.snapshot())
+}
+
+#[tauri::command]
+pub async fn browser_set_visible(
+    app: AppHandle,
+    manager: tauri::State<'_, BrowserManager>,
+    visible: bool,
+) -> Result<BrowserStateSnapshot, String> {
+    manager.inner.lock().unwrap().visible = visible;
+    apply_tab_visibility(&app, manager.inner());
+    Ok(manager.snapshot())
+}
+
+#[tauri::command]
+pub async fn browser_toggle_detach(
+    app: AppHandle,
+    manager: tauri::State<'_, BrowserManager>,
+    detach: Option<bool>,
+) -> Result<BrowserStateSnapshot, String> {
+    let currently_detached = manager.inner.lock().unwrap().detached;
+    let want_detach = detach.unwrap_or(!currently_detached);
+    if want_detach == currently_detached {
+        return Ok(manager.snapshot());
+    }
+
+    if want_detach {
+        // 创建独立停靠窗口并将现有浏览器标签 reparent 过去（零刷新、完整保留表单与登录态）
+        let popout = if let Some(existing) = app.get_window(POPOUT_WINDOW_LABEL) {
+            let _ = existing.unminimize();
+            let _ = existing.show();
+            let _ = existing.set_focus();
+            existing
+        } else {
+            let w = WindowBuilder::new(&app, POPOUT_WINDOW_LABEL)
+                .title("云章 · 内置浏览器（独立窗口）")
+                .inner_size(1200.0, 820.0)
+                .center()
+                .build()
+                .map_err(|e| format!("创建独立浏览窗口失败：{e}"))?;
+            let app_ev = app.clone();
+            let mgr_ev = manager.inner().clone();
+            w.on_window_event(move |event| match event {
+                WindowEvent::Resized(_) => {
+                    // 关键：on_window_event 运行在 Windows 主事件循环线程，严禁同步调用
+                    // w.inner_size()/w.scale_factor()/wv.reparent()，否则会造成事件循环自死锁。
+                    let app_bg = app_ev.clone();
+                    let mgr_bg = mgr_ev.clone();
+                    tauri::async_runtime::spawn(async move {
+                        apply_tab_visibility(&app_bg, &mgr_bg);
+                    });
+                }
+                WindowEvent::CloseRequested { api, .. } => {
+                    // 同步拦截关闭，再在异步工作线程中把 WebView2 reparent 回主窗口，避免 UI 线程死锁
+                    api.prevent_close();
+                    let app_bg = app_ev.clone();
+                    let mgr_bg = mgr_ev.clone();
+                    tauri::async_runtime::spawn(async move {
+                        if let Some(main_win) = app_bg.get_window("main") {
+                            let labels: Vec<String> = {
+                                let mut g = mgr_bg.inner.lock().unwrap();
+                                g.detached = false;
+                                g.visible = true;
+                                for t in &mut g.tabs {
+                                    t.detached = false;
+                                }
+                                g.tabs.iter().map(|t| t.label.clone()).collect()
+                            };
+                            for lbl in labels {
+                                if let Some(wv) = app_bg.get_webview(&lbl) {
+                                    let _ = wv.reparent(&main_win);
+                                }
+                            }
+                            let _ = main_win.set_focus();
+                        }
+                        if let Some(pw) = app_bg.get_window(POPOUT_WINDOW_LABEL) {
+                            let _ = pw.hide();
+                        }
+                        apply_tab_visibility(&app_bg, &mgr_bg);
+                        mgr_bg.emit_state(&app_bg);
+                    });
+                }
+                _ => {}
+            });
+            w
+        };
+
+        let labels: Vec<String> = {
+            let mut g = manager.inner.lock().unwrap();
+            g.detached = true;
+            for t in &mut g.tabs {
+                t.detached = true;
+            }
+            g.tabs.iter().map(|t| t.label.clone()).collect()
+        };
+        for lbl in labels {
+            if let Some(wv) = app.get_webview(&lbl) {
+                wv.reparent(&popout)
+                    .map_err(|e| format!("迁移浏览器视图到独立窗口失败：{e}"))?;
+            }
+        }
+        let _ = popout.show();
+        let _ = popout.set_focus();
+    } else {
+        let main_win = app
+            .get_window("main")
+            .ok_or_else(|| "找不到主窗口".to_owned())?;
+        let labels: Vec<String> = {
+            let mut g = manager.inner.lock().unwrap();
+            g.detached = false;
+            g.visible = true;
+            for t in &mut g.tabs {
+                t.detached = false;
+            }
+            g.tabs.iter().map(|t| t.label.clone()).collect()
+        };
+        for lbl in labels {
+            if let Some(wv) = app.get_webview(&lbl) {
+                wv.reparent(&main_win)
+                    .map_err(|e| format!("收回浏览器视图到主窗口失败：{e}"))?;
+            }
+        }
+        if let Some(pw) = app.get_window(POPOUT_WINDOW_LABEL) {
+            let _ = pw.hide();
+        }
+        let _ = main_win.set_focus();
+    }
+
+    apply_tab_visibility(&app, manager.inner());
+    manager.emit_state(&app);
+    Ok(manager.snapshot())
+}
+
+#[tauri::command]
+pub async fn browser_history_action(
+    app: AppHandle,
+    manager: tauri::State<'_, BrowserManager>,
+    action: String, // back | forward | reload
+    tab_id: Option<String>,
+) -> Result<Value, String> {
+    let (_tid, label) = manager.active_label(tab_id.as_deref())?;
+    let wv = app
+        .get_webview(&label)
+        .ok_or_else(|| format!("内置浏览器视图 {label} 不存在"))?;
+    match action.as_str() {
+        "reload" => {
+            wv.reload().map_err(|e| format!("刷新失败：{e}"))?;
+            Ok(json!({ "ok": true, "action": "reload" }))
+        }
+        "back" => {
+            let _ = cdp_call_async(
+                wv,
+                "Runtime.evaluate",
+                json!({ "expression": "history.back()", "returnByValue": true }),
+                4000,
+            )
+            .await?;
+            Ok(json!({ "ok": true, "action": "back" }))
+        }
+        "forward" => {
+            let _ = cdp_call_async(
+                wv,
+                "Runtime.evaluate",
+                json!({ "expression": "history.forward()", "returnByValue": true }),
+                4000,
+            )
+            .await?;
+            Ok(json!({ "ok": true, "action": "forward" }))
+        }
+        other => Err(format!("不支持的导航动作：{other}")),
+    }
+}
+
+#[tauri::command]
+pub async fn browser_snapshot(
+    app: AppHandle,
+    manager: tauri::State<'_, BrowserManager>,
+    tab_id: Option<String>,
+) -> Result<BrowserPageSnapshot, String> {
+    let (tid, label) = manager.active_label(tab_id.as_deref())?;
+    let wv = app
+        .get_webview(&label)
+        .ok_or_else(|| format!("内置浏览器视图 {label} 不存在"))?;
+    let resp = cdp_call_async(
+        wv,
+        "Runtime.evaluate",
+        json!({
+            "expression": SNAPSHOT_JS,
+            "returnByValue": true,
+            "awaitPromise": false
+        }),
+        8000,
+    )
+    .await?;
+    let val = eval_result_value(&resp)?;
+    let url = val.get("url").and_then(|v| v.as_str()).unwrap_or("").to_owned();
+    let title = val.get("title").and_then(|v| v.as_str()).unwrap_or("").to_owned();
+    let text_summary = val
+        .get("textSummary")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_owned();
+    let has_captcha_or_verify = val
+        .get("hasCaptchaOrVerify")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let has_login_prompt = val
+        .get("hasLoginPrompt")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let elements: Vec<BrowserElementRef> = val
+        .get("elements")
+        .cloned()
+        .and_then(|v| serde_json::from_value(v).ok())
+        .unwrap_or_default();
+
+    // 顺手同步最新 URL 与标题到 tab 列表
+    {
+        let mut g = manager.inner.lock().unwrap();
+        if let Some(tab) = g.tabs.iter_mut().find(|t| t.id == tid) {
+            if !url.is_empty() {
+                tab.url = url.clone();
+            }
+            if !title.is_empty() {
+                tab.title = title.chars().take(48).collect();
+            }
+            tab.loading = false;
+        }
+    }
+    manager.emit_state(&app);
+
+    Ok(BrowserPageSnapshot {
+        tab_id: tid,
+        url,
+        title,
+        text_summary,
+        has_captcha_or_verify,
+        has_login_prompt,
+        elements,
+    })
+}
+
+#[tauri::command]
+pub async fn browser_screenshot(
+    app: AppHandle,
+    manager: tauri::State<'_, BrowserManager>,
+    tab_id: Option<String>,
+    quality: Option<u32>,
+) -> Result<Value, String> {
+    let (tid, label) = manager.active_label(tab_id.as_deref())?;
+    let wv = app
+        .get_webview(&label)
+        .ok_or_else(|| format!("内置浏览器视图 {label} 不存在"))?;
+    let q = quality.unwrap_or(76).clamp(30, 95);
+    let resp = cdp_call_async(
+        wv,
+        "Page.captureScreenshot",
+        json!({ "format": "jpeg", "quality": q }),
+        10_000,
+    )
+    .await?;
+    let b64 = resp
+        .get("data")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| "CDP 截图未返回图像数据".to_owned())?;
+    Ok(json!({
+        "tabId": tid,
+        "mime": "image/jpeg",
+        "dataUrl": format!("data:image/jpeg;base64,{b64}")
+    }))
+}
+
+#[tauri::command]
+pub async fn browser_click(
+    app: AppHandle,
+    manager: tauri::State<'_, BrowserManager>,
+    ref_id: Option<String>,
+    x: Option<f64>,
+    y: Option<f64>,
+    tab_id: Option<String>,
+) -> Result<Value, String> {
+    let (_tid, label) = manager.active_label(tab_id.as_deref())?;
+    let wv = app
+        .get_webview(&label)
+        .ok_or_else(|| format!("内置浏览器视图 {label} 不存在"))?;
+    let (cx, cy) = if let Some(ref r) = ref_id {
+        let resp = cdp_call_async(
+            wv.clone(),
+            "Runtime.evaluate",
+            json!({ "expression": build_resolve_ref_js(r), "returnByValue": true }),
+            5000,
+        )
+        .await?;
+        let info = eval_result_value(&resp)?;
+        if !info.get("found").and_then(|v| v.as_bool()).unwrap_or(false) {
+            return Err(format!("元素 {r} 已不在当前页面，请重新获取页面快照。"));
+        }
+        (
+            info.get("x").and_then(|v| v.as_f64()).unwrap_or(0.0),
+            info.get("y").and_then(|v| v.as_f64()).unwrap_or(0.0),
+        )
+    } else if let (Some(px), Some(py)) = (x, y) {
+        (px, py)
+    } else {
+        return Err("请提供元素编号 refId 或坐标 (x, y)。".to_owned());
+    };
+
+    let _ = cdp_call_async(
+        wv.clone(),
+        "Input.dispatchMouseEvent",
+        json!({ "type": "mouseMoved", "x": cx, "y": cy }),
+        3000,
+    )
+    .await?;
+    let _ = cdp_call_async(
+        wv.clone(),
+        "Input.dispatchMouseEvent",
+        json!({ "type": "mousePressed", "x": cx, "y": cy, "button": "left", "clickCount": 1 }),
+        3000,
+    )
+    .await?;
+    let _ = cdp_call_async(
+        wv,
+        "Input.dispatchMouseEvent",
+        json!({ "type": "mouseReleased", "x": cx, "y": cy, "button": "left", "clickCount": 1 }),
+        3000,
+    )
+    .await?;
+
+    Ok(json!({ "ok": true, "x": cx, "y": cy, "refId": ref_id }))
+}
+
+#[tauri::command]
+pub async fn browser_type(
+    app: AppHandle,
+    manager: tauri::State<'_, BrowserManager>,
+    ref_id: String,
+    text: String,
+    clear: Option<bool>,
+    press_enter: Option<bool>,
+    tab_id: Option<String>,
+) -> Result<Value, String> {
+    let (_tid, label) = manager.active_label(tab_id.as_deref())?;
+    let wv = app
+        .get_webview(&label)
+        .ok_or_else(|| format!("内置浏览器视图 {label} 不存在"))?;
+    let should_clear = clear.unwrap_or(true);
+
+    // 1. 先检查元素位置；若需要清空或尚未获得焦点，先轻点一次激活编辑器框架焦点，再精准清空或把光标移至文末
+    let pre = cdp_call_async(
+        wv.clone(),
+        "Runtime.evaluate",
+        json!({
+            "expression": build_resolve_ref_js(&ref_id),
+            "returnByValue": true
+        }),
+        5000,
+    )
+    .await?;
+    let pre_info = eval_result_value(&pre)?;
+    if !pre_info.get("found").and_then(|v| v.as_bool()).unwrap_or(false) {
+        return Err(format!("输入框 {ref_id} 已不在当前页面，请重新快照。"));
+    }
+    if should_clear {
+        let cx = pre_info.get("x").and_then(|v| v.as_f64()).unwrap_or(0.0);
+        let cy = pre_info.get("y").and_then(|v| v.as_f64()).unwrap_or(0.0);
+        let _ = cdp_call_async(
+            wv.clone(),
+            "Input.dispatchMouseEvent",
+            json!({ "type": "mousePressed", "x": cx, "y": cy, "button": "left", "clickCount": 1 }),
+            3000,
+        )
+        .await;
+        let _ = cdp_call_async(
+            wv.clone(),
+            "Input.dispatchMouseEvent",
+            json!({ "type": "mouseReleased", "x": cx, "y": cy, "button": "left", "clickCount": 1 }),
+            3000,
+        )
+        .await;
+    }
+
+    // 2. 清空（clear=true）或把选区折叠到文末（clear=false，防止在 TipTap/ProseMirror 中间插入）
+    let resp = cdp_call_async(
+        wv.clone(),
+        "Runtime.evaluate",
+        json!({
+            "expression": build_focus_and_clear_js(&ref_id, should_clear),
+            "returnByValue": true
+        }),
+        5000,
+    )
+    .await?;
+    let info = eval_result_value(&resp)?;
+    if !info.get("found").and_then(|v| v.as_bool()).unwrap_or(false) {
+        return Err(format!("输入框 {ref_id} 已不在当前页面，请重新快照。"));
+    }
+
+    if !text.is_empty() {
+        let _ = cdp_call_async(
+            wv.clone(),
+            "Input.insertText",
+            json!({ "text": text }),
+            5000,
+        )
+        .await?;
+    }
+    if press_enter.unwrap_or(false) {
+        let _ = cdp_call_async(
+            wv.clone(),
+            "Input.dispatchKeyEvent",
+            json!({ "type": "keyDown", "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13, "nativeVirtualKeyCode": 13 }),
+            3000,
+        )
+        .await;
+        let _ = cdp_call_async(
+            wv,
+            "Input.dispatchKeyEvent",
+            json!({ "type": "keyUp", "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13, "nativeVirtualKeyCode": 13 }),
+            3000,
+        )
+        .await;
+    }
+    Ok(json!({ "ok": true, "refId": ref_id, "chars": text.chars().count() }))
+}
+
+#[tauri::command]
+pub async fn browser_scroll(
+    app: AppHandle,
+    manager: tauri::State<'_, BrowserManager>,
+    delta_y: f64,
+    tab_id: Option<String>,
+) -> Result<Value, String> {
+    let (_tid, label) = manager.active_label(tab_id.as_deref())?;
+    let wv = app
+        .get_webview(&label)
+        .ok_or_else(|| format!("内置浏览器视图 {label} 不存在"))?;
+    let dy = delta_y.clamp(-4000.0, 4000.0);
+    let _ = cdp_call_async(
+        wv,
+        "Runtime.evaluate",
+        json!({ "expression": format!("window.scrollBy({{ top: {dy}, behavior: 'smooth' }}); window.scrollY"), "returnByValue": true }),
+        4000,
+    )
+    .await?;
+    Ok(json!({ "ok": true, "deltaY": dy }))
+}
+
+#[tauri::command]
+pub async fn browser_upload_files(
+    app: AppHandle,
+    manager: tauri::State<'_, BrowserManager>,
+    files: Vec<String>,
+    ref_id: Option<String>,
+    selector: Option<String>,
+    tab_id: Option<String>,
+) -> Result<Value, String> {
+    let clean_files = validate_upload_file_paths(&files)?;
+    let (_tid, label) = manager.active_label(tab_id.as_deref())?;
+    let wv = app
+        .get_webview(&label)
+        .ok_or_else(|| format!("内置浏览器视图 {label} 不存在"))?;
+
+    let css = if let Some(ref s) = selector.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        (*s).to_owned()
+    } else {
+        // 即使 LLM 误传了「上传图片」按钮的 refId，也要校验其是否为真实 <input type="file">；
+        // 若不是，则自动按待上传文件扩展名智能匹配页面中真实的 <input type="file">，杜绝 DOM.setFileInputFiles 0x80070057 错误。
+        let ref_json = serde_json::to_string(ref_id.as_deref().unwrap_or("").trim())
+            .unwrap_or_else(|_| "\"\"".to_owned());
+        let want_image = clean_files.iter().any(|p| {
+            let low = p.to_ascii_lowercase();
+            low.ends_with(".png")
+                || low.ends_with(".jpg")
+                || low.ends_with(".jpeg")
+                || low.ends_with(".webp")
+                || low.ends_with(".gif")
+        });
+        let want_video = clean_files.iter().any(|p| {
+            let low = p.to_ascii_lowercase();
+            low.ends_with(".mp4")
+                || low.ends_with(".mov")
+                || low.ends_with(".mkv")
+                || low.ends_with(".webm")
+        });
+        let pick_js = format!(
+            r#"(() => {{
+  document.querySelectorAll('[data-yc-upload-target]').forEach((n) => n.removeAttribute('data-yc-upload-target'));
+  const refId = {ref_json};
+  if (refId) {{
+    const byRef = document.querySelector('[data-yc-ref="' + refId + '"]');
+    if (byRef && byRef.tagName === 'INPUT' && (byRef.type || '').toLowerCase() === 'file') {{
+      byRef.setAttribute('data-yc-upload-target', '1');
+      return true;
+    }}
+  }}
+  const inputs = Array.from(document.querySelectorAll('input[type="file"]'));
+  if (!inputs.length) return false;
+  let chosen = null;
+  if ({want_image}) {{
+    chosen = inputs.find((el) => /image|png|jpg|jpeg|webp/i.test(el.getAttribute('accept') || ''));
+  }} else if ({want_video}) {{
+    chosen = inputs.find((el) => /video|mp4|mov|mkv|webm/i.test(el.getAttribute('accept') || ''));
+  }}
+  (chosen || inputs[0]).setAttribute('data-yc-upload-target', '1');
+  return true;
+}})()"#
+        );
+        let picked = cdp_call_async(
+            wv.clone(),
+            "Runtime.evaluate",
+            json!({ "expression": pick_js, "returnByValue": true }),
+            4000,
+        )
+        .await
+        .ok()
+        .and_then(|v| eval_result_value(&v).ok())
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+        if picked {
+            "[data-yc-upload-target=\"1\"]".to_owned()
+        } else {
+            "input[type=\"file\"]".to_owned()
+        }
+    };
+
+    let _ = cdp_call_async(wv.clone(), "DOM.enable", json!({}), 4000).await?;
+    let doc = cdp_call_async(
+        wv.clone(),
+        "DOM.getDocument",
+        json!({ "depth": 1, "pierce": true }),
+        5000,
+    )
+    .await?;
+    let root_node_id = doc
+        .pointer("/root/nodeId")
+        .and_then(|v| v.as_i64())
+        .ok_or_else(|| "获取页面 DOM 根节点失败".to_owned())?;
+
+    let q = cdp_call_async(
+        wv.clone(),
+        "DOM.querySelector",
+        json!({ "nodeId": root_node_id, "selector": css }),
+        5000,
+    )
+    .await?;
+    let node_id = q.get("nodeId").and_then(|v| v.as_i64()).unwrap_or(0);
+    if node_id <= 0 {
+        return Err(format!(
+            "当前页面未找到文件上传控件（选择器：{css}）。请先点击进入发布/上传页面再试。"
+        ));
+    }
+
+    let _ = cdp_call_async(
+        wv,
+        "DOM.setFileInputFiles",
+        json!({ "nodeId": node_id, "files": clean_files }),
+        8000,
+    )
+    .await?;
+
+    Ok(json!({
+        "ok": true,
+        "selector": css,
+        "uploadedCount": clean_files.len(),
+        "files": clean_files
+    }))
+}
+
+#[tauri::command]
+pub async fn browser_eval(
+    app: AppHandle,
+    manager: tauri::State<'_, BrowserManager>,
+    expression: String,
+    tab_id: Option<String>,
+) -> Result<Value, String> {
+    let (_tid, label) = manager.active_label(tab_id.as_deref())?;
+    let wv = app
+        .get_webview(&label)
+        .ok_or_else(|| format!("内置浏览器视图 {label} 不存在"))?;
+    let resp = cdp_call_async(
+        wv,
+        "Runtime.evaluate",
+        json!({ "expression": expression, "returnByValue": true }),
+        8000,
+    )
+    .await?;
+    eval_result_value(&resp)
+}
+
+#[tauri::command]
+pub async fn browser_classify_risk(
+    action: String,
+    target_label: String,
+    text: Option<String>,
+) -> Result<BrowserActionRisk, String> {
+    Ok(classify_action_risk(&action, &target_label, text.as_deref().unwrap_or("")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normalizes_urls_and_blocks_dangerous_schemes() {
+        assert_eq!(
+            normalize_browser_url("creator.xiaohongshu.com").unwrap().as_str(),
+            "https://creator.xiaohongshu.com/"
+        );
+        assert!(normalize_browser_url("https://mp.weixin.qq.com/").is_ok());
+        assert!(normalize_browser_url("云章工作室 教程")
+            .unwrap()
+            .as_str()
+            .starts_with("https://www.bing.com/search?q="));
+        assert!(normalize_browser_url("javascript:alert(1)").is_err());
+        assert!(normalize_browser_url("file:///C:/Windows/win.ini").is_err());
+    }
+
+    #[test]
+    fn classifies_high_risk_publish_and_payment_actions() {
+        let r1 = classify_action_risk("click", "发布笔记", "");
+        assert!(r1.requires_approval);
+        assert_eq!(r1.risk_level, "high");
+
+        let r2 = classify_action_risk("click", "确认支付", "");
+        assert!(r2.requires_approval);
+
+        let r3 = classify_action_risk("click", "上传图文", "");
+        assert!(!r3.requires_approval);
+        assert_eq!(r3.risk_level, "low");
+
+        // 验证小红书自定义发布按钮标签同样受高危门禁保护
+        let r4 = classify_action_risk("click", "发布 (xhs-publish-btn)", "");
+        assert!(r4.requires_approval);
+        assert_eq!(r4.risk_level, "high");
+    }
+
+    #[test]
+    fn rejects_sensitive_or_missing_upload_files() {
+        assert!(validate_upload_file_paths(&[]).is_err());
+        assert!(validate_upload_file_paths(&["Z:/definitely-missing-file-12345.png".into()]).is_err());
+    }
+}

@@ -60,7 +60,7 @@ fn write_config(root: &Path, cfg: &JevConfigFile) -> Result<(), String> {
 }
 
 /// 解析 key 的优先级：环境变量（CI/脚本覆盖）> 凭据管理器 > 无。
-fn resolve_key() -> Option<(String, &'static str)> {
+pub(crate) fn resolve_key() -> Option<(String, &'static str)> {
     if let Ok(key) = std::env::var("JEV_API_KEY") {
         if !key.trim().is_empty() {
             return Some((key, "env"));
@@ -123,7 +123,7 @@ pub(crate) fn state_of(root: &Path) -> JevState {
             cfg.base_url
         },
         model: if cfg.model.is_empty() {
-            "jev-latest".to_owned()
+            "jev-1.14".to_owned()
         } else {
             cfg.model
         },

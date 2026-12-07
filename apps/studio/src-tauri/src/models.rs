@@ -31,7 +31,7 @@ pub struct ModelProvider {
     pub model: String,
     #[serde(default)]
     pub provider: String,
-    /// "chat" = 对话模型（harness 用）；"image" = 图片模型（出图用）。
+    /// chat / image / edit / video / speech 表示各自的服务用途；旧空类型仍按 chat 处理。
     #[serde(default = "default_kind")]
     pub kind: String,
     /// 语音服务的**朗读**模型（可选）：转写与朗读通常不是同一个模型（SenseVoice 只识别，
@@ -50,6 +50,9 @@ struct Store {
     /// 出图用哪一组（文生图 / 图生图），空 = 自动取第一个有密钥的。
     #[serde(default)]
     image_id: String,
+    /// 视频用哪一组，空 = 自动取第一个有密钥的视频服务（兼容旧配置）。
+    #[serde(default)]
+    video_id: String,
 }
 
 fn default_kind() -> String {
@@ -78,6 +81,22 @@ fn save_store(root: &Path, store: &Store) -> Result<(), String> {
     crate::write_text_atomic(&store_path(root), &text).map_err(|error| format!("写入模型服务失败：{error}"))
 }
 
+fn repair_video_selection(store: &mut Store) {
+    if store
+        .providers
+        .iter()
+        .any(|provider| provider.id == store.video_id && provider.kind == "video")
+    {
+        return;
+    }
+    store.video_id = store
+        .providers
+        .iter()
+        .find(|provider| provider.kind == "video")
+        .map(|provider| provider.id.clone())
+        .unwrap_or_default();
+}
+
 /// 对外视图：带上「有没有密钥」，**不回密钥本身**。
 fn view(store: &Store) -> Value {
     let providers: Vec<Value> = store
@@ -101,6 +120,7 @@ fn view(store: &Store) -> Value {
         "providers": providers,
         "defaultId": store.default_id,
         "imageId": store.image_id,
+        "videoId": store.video_id,
     })
 }
 
@@ -149,17 +169,21 @@ pub fn save(
                     .unwrap_or(0)
             )
         });
-    // 类别收束：image/edit 是图片服务，speech 是语音服务（M1 起有消费方），
-    // 其余一律按对话处理。（早先 "edit" 会被静默改写成 "chat"，导致图生图服务掉出出图候选。）
+    // 类别收束：只接受云章实际消费的服务用途。未知值回落到 chat 以兼容旧 UI，
+    // 但 video 必须保留，否则 video_service() 无法从模型中心找到已保存的视频服务。
     let kind = match kind.as_str() {
         "image" => "image",
         "edit" => "edit",
+        "video" => "video",
         "speech" => "speech",
         _ => "chat",
     }
     .to_owned();
     if make_default && kind != "chat" {
-        return Err("默认服务是给 harness 对话用的，不能选出图服务；出图请用「出图用」选择器".to_owned());
+        return Err(
+            "默认服务必须是对话（chat）类模型；图片、视频和语音服务不能设为默认对话模型"
+                .to_owned(),
+        );
     }
     if let Some(existing) = store.providers.iter_mut().find(|p| p.id == pid) {
         existing.name = name;
@@ -189,6 +213,7 @@ pub fn save(
     if (kind == "image" || kind == "edit") && store.image_id.is_empty() {
         store.image_id = pid.clone();
     }
+    repair_video_selection(&mut store);
     // 自动补默认：只补对话类。默认服务空着时也不能把刚存的出图服务塞进去
     // （那等于下一单就往出图端点发对话请求）。
     if kind == "chat"
@@ -225,6 +250,7 @@ pub fn delete(root: &Path, id: &str) -> Result<Value, String> {
             .map(|p| p.id.clone())
             .unwrap_or_default();
     }
+    repair_video_selection(&mut store);
     let _ = yz_kernel::delete_secret(&key_target(id));
     save_store(root, &store)?;
     Ok(view(&store))
@@ -238,9 +264,12 @@ pub fn set_default(root: &Path, id: &str) -> Result<Value, String> {
         .iter()
         .find(|p| p.id == id)
         .ok_or_else(|| "没有这个模型服务".to_owned())?;
-    // 默认服务是给 harness 对话用的：图片服务当默认会让每一单都往出图端点发对话请求。
+    // 默认服务是给 harness 对话用的：媒体服务当默认会把对话请求路由到错误端点。
     if !is_chat(provider) {
-        return Err("默认服务必须是对话（chat）类模型；出图请在模型中心选「出图用」".to_owned());
+        return Err(
+            "默认服务必须是对话（chat）类模型；图片、视频和语音服务不能设为默认对话模型"
+                .to_owned(),
+        );
     }
     store.default_id = id.to_owned();
     save_store(root, &store)?;
@@ -361,19 +390,134 @@ pub fn chat_service_by_model(root: &Path, model_id: &str) -> Option<(String, Str
     ))
 }
 
-/// 视频用哪一组（R5 视频 provider）：模型中心里第一个「视频（video）」且真有密钥的服务。
+#[derive(Clone, Debug)]
+pub struct VideoServiceRecord {
+    pub id: String,
+    pub label: String,
+    pub base_url: String,
+    pub model: String,
+    pub key: String,
+}
+
+/// 视频用哪一组（含稳定服务 ID）：先用明确选择的服务；无效或无密钥时回退到首个可用视频服务。
+pub fn video_service_record(root: &Path) -> Option<VideoServiceRecord> {
+    let store = load_store(root);
+    let is_video = |p: &&ModelProvider| p.kind == "video";
+    let selected = store
+        .providers
+        .iter()
+        .find(|p| p.id == store.video_id && p.kind == "video")
+        .and_then(|p| yz_kernel::load_secret(&key_target(&p.id)).map(|key| (p, key)));
+    let (chosen, key) = match selected {
+        Some(found) => found,
+        None => store
+            .providers
+            .iter()
+            .filter(is_video)
+            .find_map(|p| yz_kernel::load_secret(&key_target(&p.id)).map(|key| (p, key)))?,
+    };
+    Some(VideoServiceRecord {
+        id: chosen.id.clone(),
+        label: chosen.name.clone(),
+        base_url: chosen.base_url.clone(),
+        model: chosen.model.clone(),
+        key,
+    })
+}
+
+/// 按原始 Provider ID 精准回查视频服务（供运行中任务轮询/取消/断点下载，切换默认服务绝不串线）。
+pub fn video_service_by_id(root: &Path, id: &str) -> Option<VideoServiceRecord> {
+    let pid = id.trim();
+    if pid.is_empty() {
+        return None;
+    }
+    let store = load_store(root);
+    let chosen = store
+        .providers
+        .iter()
+        .find(|p| p.id == pid && p.kind == "video")?;
+    let key = yz_kernel::load_secret(&key_target(&chosen.id))?;
+    Some(VideoServiceRecord {
+        id: chosen.id.clone(),
+        label: chosen.name.clone(),
+        base_url: chosen.base_url.clone(),
+        model: chosen.model.clone(),
+        key,
+    })
+}
+
+/// 按任意服务 ID 回查带密钥的服务记录（不限 kind，供复用同账号火山方舟/硅基流动密钥的已提交视频任务对账）。
+pub fn provider_by_id_with_key(root: &Path, id: &str) -> Option<VideoServiceRecord> {
+    let pid = id.trim();
+    if pid.is_empty() {
+        return None;
+    }
+    let store = load_store(root);
+    let chosen = store.providers.iter().find(|p| p.id == pid)?;
+    let key = yz_kernel::load_secret(&key_target(&chosen.id))?;
+    Some(VideoServiceRecord {
+        id: chosen.id.clone(),
+        label: chosen.name.clone(),
+        base_url: chosen.base_url.clone(),
+        model: chosen.model.clone(),
+        key,
+    })
+}
+
+/// 按服务商主机名（如 `volces.com` / `siliconflow.cn`）查找已配置密钥的服务：
+/// 优先选用 `kind == "video"` 的专属条目；若用户仅配置了同主机的 image/speech/chat 密钥，
+/// 则安全复用同一账号密钥并套用默认视频模型 ID，避免重复录入密钥。
+pub fn provider_by_host_with_key(
+    root: &Path,
+    host_substr: &str,
+    default_video_model: &str,
+) -> Option<VideoServiceRecord> {
+    let needle = host_substr.trim().to_ascii_lowercase();
+    if needle.is_empty() {
+        return None;
+    }
+    let store = load_store(root);
+    let matches_host = |p: &&ModelProvider| p.base_url.to_ascii_lowercase().contains(&needle);
+
+    if let Some((chosen, key)) = store
+        .providers
+        .iter()
+        .filter(|p| p.kind == "video" && matches_host(p))
+        .find_map(|p| yz_kernel::load_secret(&key_target(&p.id)).map(|k| (p, k)))
+    {
+        return Some(VideoServiceRecord {
+            id: chosen.id.clone(),
+            label: chosen.name.clone(),
+            base_url: chosen.base_url.clone(),
+            model: if chosen.model.trim().is_empty() {
+                default_video_model.to_owned()
+            } else {
+                chosen.model.clone()
+            },
+            key,
+        });
+    }
+
+    let (chosen, key) = store
+        .providers
+        .iter()
+        .filter(matches_host)
+        .find_map(|p| yz_kernel::load_secret(&key_target(&p.id)).map(|k| (p, k)))?;
+
+    Some(VideoServiceRecord {
+        id: chosen.id.clone(),
+        label: chosen.name.clone(),
+        base_url: chosen.base_url.clone(),
+        model: default_video_model.to_owned(),
+        key,
+    })
+}
+
+/// 视频用哪一组（R5 视频 provider）：先用明确选择的服务；无效或无密钥时回退到首个可用视频服务。
 ///
 /// 返回 `(展示名, base_url, model, key)`；没有就 None（视频面板如实显示未配置）。
 pub fn video_service(root: &Path) -> Option<(String, String, String, String)> {
-    let store = load_store(root);
-    store
-        .providers
-        .iter()
-        .filter(|p| p.kind == "video")
-        .find_map(|p| {
-            yz_kernel::load_secret(&key_target(&p.id))
-                .map(|key| (p.name.clone(), p.base_url.clone(), p.model.clone(), key))
-        })
+    video_service_record(root).map(|r| (r.label, r.base_url, r.model, r.key))
 }
 
 /// 语音用哪一组（M1）：模型中心里第一个「语音（speech）」且真有密钥的服务。
@@ -408,6 +552,23 @@ pub fn set_image_provider(root: &Path, id: &str) -> Result<Value, String> {
         return Err("「出图用」只能选图片类服务；对话模型请在「设为默认」里指定".to_owned());
     }
     store.image_id = id.to_owned();
+    save_store(root, &store)?;
+    Ok(view(&store))
+}
+
+/// 指定视频生成使用的 Provider（必须是 `video` 类型）。
+pub fn set_video_provider(root: &Path, id: &str) -> Result<Value, String> {
+    let _guard = models_mutex().lock();
+    let mut store = load_store(root);
+    let provider = store
+        .providers
+        .iter()
+        .find(|p| p.id == id)
+        .ok_or_else(|| "没有这个模型服务".to_owned())?;
+    if provider.kind != "video" {
+        return Err("视频服务只能选择类型为「视频」的模型服务".to_owned());
+    }
+    store.video_id = id.to_owned();
     save_store(root, &store)?;
     Ok(view(&store))
 }
@@ -721,6 +882,146 @@ mod tests {
             None,
         );
         assert!(err.is_err(), "make_default + 图片类必须拒绝");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// 视频 Provider 必须保留为 video，供 video_service() 路由；不能串入 chat/image。
+    #[test]
+    fn save_keeps_video_kind_and_never_defaults_to_chat_or_image() {
+        let root = temp_root("video-kind");
+        let video_id = format!("video-{}", uuid::Uuid::new_v4().simple());
+        write_store(
+            &root,
+            r#"{ "providers": [], "defaultId": "", "imageId": "" }"#,
+        );
+
+        let saved = save(
+            &root,
+            Some(video_id.clone()),
+            "视频服务".to_owned(),
+            "http://127.0.0.1:9/v1".to_owned(),
+            "video-model".to_owned(),
+            String::new(),
+            "video".to_owned(),
+            None,
+            false,
+            None,
+        )
+        .expect("保存视频服务应成功");
+
+        assert_eq!(saved["providers"][0]["kind"], "video");
+        assert_eq!(saved["defaultId"], "", "视频服务不能自动成为对话默认");
+        assert_eq!(saved["imageId"], "", "视频服务不能自动成为出图服务");
+        assert_eq!(saved["videoId"], video_id, "第一组视频服务应成为视频默认");
+        assert!(
+            video_service(&root).is_none(),
+            "无密钥时不能伪报视频服务可用"
+        );
+        assert!(
+            set_default(&root, &video_id).is_err(),
+            "视频服务不能设为对话默认"
+        );
+        assert!(
+            set_image_provider(&root, &video_id).is_err(),
+            "视频服务不能设为出图服务"
+        );
+
+        let default_err = save(
+            &root,
+            Some(video_id.clone()),
+            "视频服务".to_owned(),
+            "http://127.0.0.1:9/v1".to_owned(),
+            "video-model".to_owned(),
+            String::new(),
+            "video".to_owned(),
+            None,
+            true,
+            None,
+        );
+        assert!(default_err.is_err(), "视频服务不能通过保存选为对话默认");
+        assert_eq!(
+            state(&root)["providers"][0]["kind"],
+            "video",
+            "拒绝设默认不能改写已有类型"
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn video_provider_selection_is_persistent_and_falls_back_safely() {
+        let root = temp_root("video-selection");
+        let tag = uuid::Uuid::new_v4().simple().to_string();
+        let video_a = format!("{tag}-video-a");
+        let video_b = format!("{tag}-video-b");
+        let chat = format!("{tag}-chat");
+        let key_a = key_target(&video_a);
+        let key_b = key_target(&video_b);
+        let _ = yz_kernel::delete_secret(&key_a);
+        let _ = yz_kernel::delete_secret(&key_b);
+        write_store(
+            &root,
+            r#"{ "providers": [], "defaultId": "", "imageId": "" }"#,
+        );
+
+        let first = save(
+            &root,
+            Some(video_a.clone()),
+            "视频 A".to_owned(),
+            "http://127.0.0.1:9/v1".to_owned(),
+            "video-a".to_owned(),
+            String::new(),
+            "video".to_owned(),
+            Some("secret-a".to_owned()),
+            false,
+            None,
+        )
+        .expect("视频 A 应保存");
+        assert_eq!(first["videoId"], video_a);
+
+        save(
+            &root,
+            Some(video_b.clone()),
+            "视频 B".to_owned(),
+            "http://127.0.0.1:8/v1".to_owned(),
+            "video-b".to_owned(),
+            String::new(),
+            "video".to_owned(),
+            Some("secret-b".to_owned()),
+            false,
+            None,
+        )
+        .expect("视频 B 应保存");
+        assert_eq!(video_service(&root).expect("默认应选 A").2, "video-a");
+
+        let selected = set_video_provider(&root, &video_b).expect("应可选视频 B");
+        assert_eq!(selected["videoId"], video_b);
+        assert_eq!(video_service(&root).expect("应路由至 B").2, "video-b");
+
+        yz_kernel::delete_secret(&key_b).expect("模拟已选视频服务丢失密钥");
+        assert_eq!(video_service(&root).expect("无密钥时应回退到 A").2, "video-a");
+        yz_kernel::save_secret(&key_target(&chat), "chat-secret").unwrap();
+        save(
+            &root,
+            Some(chat.clone()),
+            "对话服务".to_owned(),
+            "http://127.0.0.1:7/v1".to_owned(),
+            "chat-model".to_owned(),
+            String::new(),
+            "chat".to_owned(),
+            None,
+            false,
+            None,
+        )
+        .expect("对话服务应保存");
+        assert!(set_video_provider(&root, &chat).is_err(), "不能将聊天服务设为视频默认");
+
+        delete(&root, &video_b).expect("删除当前视频服务应成功");
+        assert_eq!(state(&root)["videoId"], video_a);
+        assert_eq!(video_service(&root).expect("删除后应回退到 A").2, "video-a");
+
+        let _ = yz_kernel::delete_secret(&key_a);
+        let _ = yz_kernel::delete_secret(&key_target(&chat));
         let _ = std::fs::remove_dir_all(&root);
     }
 

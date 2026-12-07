@@ -7,40 +7,51 @@
 //!
 //! 业务逻辑一行都不在这里重写 —— 全在 kernel 里，和旧的原生壳共用同一份实现。
 
-use std::path::PathBuf;
 use std::collections::HashSet;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, mpsc};
 
-mod engine;
-mod harness;
-mod image_tools;
-mod jev;
-mod job_store;
-mod local_prompts;
-pub mod local_update;
+mod autocut;
+pub mod browser_engine;
 mod bridge_video;
-mod muse_video;
 mod chat;
+mod close_guard;
 mod comfy;
+pub mod creator_assets;
+pub mod desktop_agent;
 mod design_db;
-mod drawing_anim;
-mod executor_lease;
-mod exports;
-mod lapian_analyze;
-mod models;
-mod novel_db;
-mod provider;
-mod provider_mode;
-mod resources;
-mod store_lock;
 pub mod dialogue_agent;
 pub mod dialogue_media;
 pub mod dialogue_novel;
 pub mod dialogue_video;
+mod drawing_anim;
 pub mod dsh_bridge;
+mod engine;
+mod executor_lease;
+mod exports;
+mod file_grants;
+use file_grants::*;
+mod harness;
 pub mod http_bridge;
+mod image_tools;
+mod jev;
+mod job_store;
+mod lapian_analyze;
+mod local_motion;
+mod local_prompts;
+mod image_inspirations;
+pub mod local_update;
+mod models;
+mod muse_video;
+mod novel_db;
+mod provider;
+mod provider_mode;
+mod resources;
+mod scnet_video;
 pub mod saios_store;
-mod close_guard;
+mod store_lock;
+pub mod story_video_service;
+mod video_checkup;
 mod video_tools;
 mod voice;
 
@@ -50,9 +61,8 @@ use tauri::Manager;
 // `emit_to` 来自 Emitter trait（关窗保护转发事件需要）。
 use tauri::Emitter;
 use yz_kernel::{
-    AspectRatio, HistoryDb, HistoryEntry, ImageJobRequest, ImageOperation,
-    ImageProvider, PromptClient, PromptConfig, PromptEntry, PromptQuery,
-    UserData,
+    AspectRatio, HistoryDb, HistoryEntry, ImageJobRequest, ImageOperation, ImageProvider,
+    PromptClient, PromptConfig, PromptEntry, PromptQuery, UserData,
 };
 
 /// 前端看到的一条任务，也是持久账本（job_store）里的记录形状。
@@ -132,6 +142,7 @@ pub struct AppState {
 
 impl AppState {
     /// 数据目录（模型服务配置等从这里取）。
+    pub(crate) fn user_data(&self) -> &UserData { &self.data }
     pub(crate) fn data_root(&self) -> &std::path::Path {
         self.data.root()
     }
@@ -149,7 +160,10 @@ impl AppState {
     }
 
     #[cfg(test)]
-    pub(crate) fn new_for_test(root: PathBuf, queue_cap: usize) -> (Self, mpsc::Receiver<JobMsg>, mpsc::Sender<WorkerEvent>) {
+    pub(crate) fn new_for_test(
+        root: PathBuf,
+        queue_cap: usize,
+    ) -> (Self, mpsc::Receiver<JobMsg>, mpsc::Sender<WorkerEvent>) {
         let data = UserData::at(root);
         let _ = data.ensure_assets_dir();
         let history = HistoryDb::open_in_memory().unwrap();
@@ -168,7 +182,8 @@ impl AppState {
                 cancelled,
                 history_warning: None,
                 executor_lease: Mutex::new(None),
-                executor_conflict: None,            },
+                executor_conflict: None,
+            },
             submit_rx,
             events_tx,
         )
@@ -211,12 +226,7 @@ impl AppState {
                 }
             };
         if executor_conflict.is_none() {
-            spawn_worker(
-                submit_rx,
-                events_tx,
-                data.clone(),
-                Arc::clone(&cancelled),
-            );
+            spawn_worker(submit_rx, events_tx, data.clone(), Arc::clone(&cancelled));
         } else {
             // 不启动 Worker：丢弃队列两端，后续提交会得到「执行者未启动」的明确错误。
             drop(submit_rx);
@@ -247,11 +257,21 @@ fn spawn_worker(
 ) {
     std::thread::spawn(move || {
         // rusqlite 的连接不能跨线程，这里自己开一个指向同一文件的连接。
-        let mut db = HistoryDb::open(data.history_db_path()).ok();
+        let (mut db, db_open_err) = match HistoryDb::open(data.history_db_path()) {
+            Ok(db) => (Some(db), None),
+            Err(error) => {
+                eprintln!("[history] worker 打开历史库失败：{error}");
+                (None, Some(format!("历史库连接失败：{error}")))
+            }
+        };
 
         while let Ok(job) = rx.recv() {
             // 排队期间被取消的，直接跳过（不发请求、不落盘）
-            if cancelled.lock().map(|set| set.contains(&job.id)).unwrap_or(false) {
+            if cancelled
+                .lock()
+                .map(|set| set.contains(&job.id))
+                .unwrap_or(false)
+            {
                 let _ = events.send(WorkerEvent::Done(JobDone {
                     id: job.id,
                     path: None,
@@ -290,12 +310,16 @@ fn spawn_worker(
                                 asset_path: path.clone(),
                                 width,
                                 height,
-                                created_at: chrono::Local::now().format("%Y-%m-%d %H:%M").to_string(),
+                                created_at: chrono::Local::now()
+                                    .format("%Y-%m-%d %H:%M")
+                                    .to_string(),
                             };
                             if let Err(error) = db.insert(&entry) {
                                 eprintln!("[history] 插入失败：{error}");
                                 history_note = Some(format!("历史写入失败：{error}"));
                             }
+                        } else if let Some(ref open_err) = db_open_err {
+                            history_note = Some(open_err.clone());
                         }
                         JobDone {
                             id: job.id,
@@ -422,7 +446,11 @@ pub(crate) fn list_history_of(
     limit: usize,
     offset: usize,
 ) -> Result<Vec<HistoryView>, String> {
-    let db = state.history.lock().map_err(|_| "历史库被占用".to_owned())?;
+    let limit = limit.clamp(1, 200);
+    let db = state
+        .history
+        .lock()
+        .map_err(|_| "历史库被占用".to_owned())?;
     let entries = db
         .list_range(limit, offset)
         .map_err(|error| error.to_string())?;
@@ -445,7 +473,11 @@ pub(crate) fn search_history_of(
     limit: usize,
     offset: usize,
 ) -> Result<Vec<HistoryView>, String> {
-    let db = state.history.lock().map_err(|_| "历史库被占用".to_owned())?;
+    let limit = limit.clamp(1, 200);
+    let db = state
+        .history
+        .lock()
+        .map_err(|_| "历史库被占用".to_owned())?;
     let entries = db
         .search(query, limit, offset)
         .map_err(|error| error.to_string())?;
@@ -464,7 +496,10 @@ fn search_history(
 }
 
 pub(crate) fn history_count_of(state: &AppState) -> Result<i64, String> {
-    let db = state.history.lock().map_err(|_| "历史库被占用".to_owned())?;
+    let db = state
+        .history
+        .lock()
+        .map_err(|_| "历史库被占用".to_owned())?;
     db.count().map_err(|error| error.to_string())
 }
 
@@ -476,10 +511,11 @@ fn history_count(state: tauri::State<'_, AppState>) -> Result<i64, String> {
 /// 创作趋势的真实数据源：最近 `days` 天每天的真实成图条数。
 /// 前端趋势图/时间范围筛选直接吃这份计数，不再用固定公式编造曲线。
 pub(crate) fn history_trend_of(state: &AppState, days: u32) -> Result<serde_json::Value, String> {
-    let db = state.history.lock().map_err(|_| "历史库被占用".to_owned())?;
-    let daily = db
-        .daily_counts(days)
-        .map_err(|error| error.to_string())?;
+    let db = state
+        .history
+        .lock()
+        .map_err(|_| "历史库被占用".to_owned())?;
+    let daily = db.daily_counts(days).map_err(|error| error.to_string())?;
     let total: i64 = daily.iter().map(|(_, count)| *count).sum();
     Ok(serde_json::json!({
         "days": days,
@@ -493,7 +529,10 @@ pub(crate) fn history_trend_of(state: &AppState, days: u32) -> Result<serde_json
 }
 
 #[tauri::command]
-fn history_trend(state: tauri::State<'_, AppState>, days: Option<u32>) -> Result<serde_json::Value, String> {
+fn history_trend(
+    state: tauri::State<'_, AppState>,
+    days: Option<u32>,
+) -> Result<serde_json::Value, String> {
     history_trend_of(&state, days.unwrap_or(7))
 }
 
@@ -522,13 +561,15 @@ pub(crate) struct SubmitPayload {
 /// 比例标签 → (枚举, 宽, 高)：按**真实比例**换算（16:9 / 3:4 是真实比例，不再是 3:2 / 2:3 的别名）。
 /// `submit_job` 与 `bridge_generate` 共用这一套，保证两条出图路径行为一致；未知标签兜底 3:2。
 pub(crate) fn ratio_dimensions(label: &str, long_edge: u32) -> (AspectRatio, u32, u32) {
+    let long_edge = long_edge.clamp(256, 4096);
+    let scale = |num: u64, den: u64| -> u32 { ((long_edge as u64 * num) / den).max(64) as u32 };
     match label {
         "1:1" => (AspectRatio::Square, long_edge, long_edge),
-        "16:9" => (AspectRatio::Wide, long_edge, (long_edge * 9 / 16).max(64)),
-        "3:2" => (AspectRatio::Landscape, long_edge, (long_edge * 2 / 3).max(64)),
-        "3:4" => (AspectRatio::Tall, (long_edge * 3 / 4).max(64), long_edge),
-        "2:3" => (AspectRatio::Portrait, (long_edge * 2 / 3).max(64), long_edge),
-        _ => (AspectRatio::Landscape, long_edge, (long_edge * 2 / 3).max(64)),
+        "16:9" => (AspectRatio::Wide, long_edge, scale(9, 16)),
+        "3:2" => (AspectRatio::Landscape, long_edge, scale(2, 3)),
+        "3:4" => (AspectRatio::Tall, scale(3, 4), long_edge),
+        "2:3" => (AspectRatio::Portrait, scale(2, 3), long_edge),
+        _ => (AspectRatio::Landscape, long_edge, scale(2, 3)),
     }
 }
 
@@ -557,10 +598,23 @@ pub struct BatchSubmitResult {
     pub message: String,
 }
 
-pub(crate) fn submit_job_of(state: &AppState, payload: SubmitPayload) -> Result<BatchSubmitResult, String> {
+pub(crate) fn submit_job_of(
+    state: &AppState,
+    payload: SubmitPayload,
+) -> Result<BatchSubmitResult, String> {
     if payload.prompt.trim().is_empty() {
         return Err("请先写下画面描述".to_owned());
     }
+    let source_image = if let Some(raw) = payload.source_image.as_deref() {
+        Some(
+            check_read_source_path(&state.data.root(), raw, SourceKind::Image)?
+                .to_string_lossy()
+                .into_owned(),
+        )
+    } else {
+        None
+    };
+    let mut verified_source_images: Vec<PathBuf> = Vec::new();
     if let Some(ref images) = payload.source_images {
         const MAX_REFS: usize = 4;
         if images.len() > MAX_REFS {
@@ -571,15 +625,13 @@ pub(crate) fn submit_job_of(state: &AppState, payload: SubmitPayload) -> Result<
         }
         let mut total: u64 = 0;
         for image in images {
-            let path = std::path::Path::new(image);
-            if !path.is_file() {
-                return Err(format!("参考图不存在：{image}"));
-            }
+            let path = check_read_source_path(&state.data.root(), image, SourceKind::Image)?;
             total = total.saturating_add(
-                std::fs::metadata(path)
+                std::fs::metadata(&path)
                     .map(|meta| meta.len())
                     .map_err(|error| format!("读不了参考图信息：{error}"))?,
             );
+            verified_source_images.push(path);
         }
         let cap = yz_kernel::MAX_SOURCE_IMAGE_BYTES.saturating_mul(MAX_REFS as u64);
         if total > cap {
@@ -597,17 +649,14 @@ pub(crate) fn submit_job_of(state: &AppState, payload: SubmitPayload) -> Result<
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_owned);
-    let mask_image = payload
+    let mask_image = if let Some(raw) = payload
         .mask_image
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .map(PathBuf::from);
-    if let Some(ref mask_path) = mask_image {
-        if !mask_path.is_file() {
-            return Err(format!("遮罩图不存在：{}", mask_path.display()));
-        }
-        let mask_len = std::fs::metadata(mask_path)
+    {
+        let mask_path = check_read_source_path(&state.data.root(), raw, SourceKind::Image)?;
+        let mask_len = std::fs::metadata(&mask_path)
             .map(|m| m.len())
             .map_err(|error| format!("读不了遮罩图信息：{error}"))?;
         if mask_len > yz_kernel::MAX_SOURCE_IMAGE_BYTES {
@@ -616,14 +665,17 @@ pub(crate) fn submit_job_of(state: &AppState, payload: SubmitPayload) -> Result<
                 yz_kernel::MAX_SOURCE_IMAGE_BYTES / 1024 / 1024
             ));
         }
-    }
+        Some(mask_path)
+    } else {
+        None
+    };
     let preferred_provider_id = payload
         .provider_id
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_owned);
-    let operation = if payload.source_image.is_some() {
+    let operation = if source_image.is_some() {
         ImageOperation::Edit
     } else {
         ImageOperation::Generate
@@ -647,7 +699,7 @@ pub(crate) fn submit_job_of(state: &AppState, payload: SubmitPayload) -> Result<
             ratio: ratio_label.clone(),
             long_edge: payload.long_edge,
             count: repeats,
-            source_image: payload.source_image.clone(),
+            source_image: source_image.clone(),
         };
         state
             .job_store
@@ -660,14 +712,8 @@ pub(crate) fn submit_job_of(state: &AppState, payload: SubmitPayload) -> Result<
             request: ImageJobRequest {
                 operation,
                 prompt: prompt.clone(),
-                source_image: payload.source_image.clone().map(PathBuf::from),
-                source_images: payload
-                    .source_images
-                    .clone()
-                    .unwrap_or_default()
-                    .into_iter()
-                    .map(PathBuf::from)
-                    .collect(),
+                source_image: source_image.clone().map(PathBuf::from),
+                source_images: verified_source_images.clone(),
                 mask_image: mask_image.clone(),
                 negative_prompt: negative_prompt.clone(),
                 preferred_provider_id: preferred_provider_id.clone(),
@@ -766,7 +812,8 @@ pub(crate) fn save_uploaded_image_base64(
     let dir = root.join("assets").join("uploads");
     std::fs::create_dir_all(&dir).map_err(|error| format!("创建上传目录失败：{error}"))?;
     // 以真实内容决定扩展名：JPEG/WebP/GIF 不再被强行命名成 .png（媒体响应带 nosniff）。
-    let (ext, _mime) = crate::design_db::detect_image_format("upload", &bytes).ok_or_else(|| {
+    let (ext, _mime) =
+        crate::design_db::detect_image_format("upload", &bytes).ok_or_else(|| {
         "不是受支持的图片格式（仅 PNG、JPEG、WebP、GIF、SVG），请重新导出后再试".to_owned()
     })?;
     let safe_prefix = prefix
@@ -775,8 +822,15 @@ pub(crate) fn save_uploaded_image_base64(
         .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
         .take(24)
         .collect::<String>();
-    let name_prefix = if safe_prefix.is_empty() { "upload".to_owned() } else { safe_prefix };
-    let path = dir.join(format!("{name_prefix}-{}.{ext}", uuid::Uuid::new_v4().simple()));
+    let name_prefix = if safe_prefix.is_empty() {
+        "upload".to_owned()
+    } else {
+        safe_prefix
+    };
+    let path = dir.join(format!(
+        "{name_prefix}-{}.{ext}",
+        uuid::Uuid::new_v4().simple()
+    ));
     std::fs::write(&path, &bytes).map_err(|error| format!("保存上传图片失败：{error}"))?;
     Ok(path.to_string_lossy().into_owned())
 }
@@ -969,7 +1023,9 @@ fn kernel_run_save(
 }
 
 #[tauri::command]
-fn kernel_run_list(state: tauri::State<'_, AppState>) -> Result<Vec<design_db::KernelRunRecord>, String> {
+fn kernel_run_list(
+    state: tauri::State<'_, AppState>,
+) -> Result<Vec<design_db::KernelRunRecord>, String> {
     design_db::list_kernel_runs(state.data.root())
 }
 
@@ -991,7 +1047,8 @@ async fn comfy_run_controlnet(
     tauri::async_runtime::spawn_blocking(move || {
         let base = comfy::resolve_comfy_url(url.as_deref());
         let uploaded = comfy::upload_image(&base, std::path::Path::new(&image_path))?;
-        let graph = comfy::build_controlnet_prompt(&prompt, &control_kind, &uploaded, width, height);
+        let graph =
+            comfy::build_controlnet_prompt(&prompt, &control_kind, &uploaded, width, height);
         comfy::submit_prompt(&base, graph)
     })
     .await
@@ -1099,7 +1156,10 @@ fn apply_local_update(
 }
 
 #[tauri::command]
-fn submit_job(state: tauri::State<'_, AppState>, payload: SubmitPayload) -> Result<BatchSubmitResult, String> {
+fn submit_job(
+    state: tauri::State<'_, AppState>,
+    payload: SubmitPayload,
+) -> Result<BatchSubmitResult, String> {
     submit_job_of(&state, payload)
 }
 
@@ -1274,7 +1334,11 @@ pub(crate) fn job_by_id_of(state: &AppState, id: &str) -> Option<JobView> {
         .and_then(|r| r.job)
 }
 
-pub(crate) fn query_jobs_of(state: &AppState, ids: Vec<String>) -> Result<Vec<JobQueryResult>, String> {    const MAX_BATCH: usize = 256;
+pub(crate) fn query_jobs_of(
+    state: &AppState,
+    ids: Vec<String>,
+) -> Result<Vec<JobQueryResult>, String> {
+    const MAX_BATCH: usize = 256;
     if ids.len() > MAX_BATCH {
         return Err(format!("一次最多核对 {MAX_BATCH} 个任务"));
     }
@@ -1369,7 +1433,10 @@ fn job_capabilities(state: tauri::State<'_, AppState>) -> JobCapabilities {
 }
 
 pub(crate) fn delete_history_of(state: &AppState, id: &str) -> Result<(), String> {
-    let mut db = state.history.lock().map_err(|_| "历史库被占用".to_owned())?;
+    let mut db = state
+        .history
+        .lock()
+        .map_err(|_| "历史库被占用".to_owned())?;
     db.delete(id).map_err(|error| error.to_string())
 }
 
@@ -1529,7 +1596,10 @@ struct ImportedAsset {
 }
 
 #[tauri::command]
-fn import_asset(state: tauri::State<'_, AppState>, source: String) -> Result<ImportedAsset, String> {
+fn import_asset(
+    state: tauri::State<'_, AppState>,
+    source: String,
+) -> Result<ImportedAsset, String> {
     use std::path::Path;
     let from = Path::new(&source);
     if !from.is_file() {
@@ -1682,6 +1752,60 @@ fn submit_bridge_video(prompt: String, clips: u32) -> Result<bridge_video::Bridg
     bridge_video::submit(&yz_kernel::resolve_bridge_config(), &prompt, clips)
 }
 
+/// SCNet Hygon SVD-XT：以当前镜头关键帧提交图生视频任务。
+#[tauri::command]
+fn submit_scnet_video(prompt: String, first_image: String) -> Result<scnet_video::ScnetVideoJob, String> {
+    scnet_video::submit(
+        &yz_kernel::resolve_bridge_config(),
+        std::path::Path::new(&first_image),
+        &prompt,
+    )
+}
+
+/// SCNet Hygon Wan2.2 TI2V-5B：提交同时由首帧和动作提示词控制的视频任务。
+#[tauri::command]
+fn submit_scnet_wan22_video(
+    prompt: String,
+    negative_prompt: String,
+    seed: u32,
+    first_image: String,
+) -> Result<scnet_video::ScnetVideoJob, String> {
+    scnet_video::submit_wan22(
+        &yz_kernel::resolve_bridge_config(),
+        std::path::Path::new(&first_image),
+        &prompt,
+        &negative_prompt,
+        seed,
+    )
+}
+
+/// SCNet Hygon Cosmos3 Nano: experimental motion-first I2V, not yet approved for production fidelity.
+#[tauri::command]
+fn submit_scnet_cosmos3_video(
+    prompt: String,
+    negative_prompt: String,
+    seed: u32,
+    first_image: String,
+) -> Result<scnet_video::ScnetVideoJob, String> {
+    scnet_video::submit_cosmos3(
+        &yz_kernel::resolve_bridge_config(),
+        std::path::Path::new(&first_image),
+        &prompt,
+        &negative_prompt,
+        seed,
+    )
+}
+
+/// SCNet Hygon SVD-XT：读取远端 Slurm 状态，完成后将 MP4 落到本地视频库。
+#[tauri::command]
+fn poll_scnet_video(
+    state: tauri::State<'_, AppState>,
+    id: String,
+) -> Result<scnet_video::ScnetVideoStatus, String> {
+    let videos = state.data.root().join("videos");
+    scnet_video::poll(&yz_kernel::resolve_bridge_config(), &videos, &id)
+}
+
 /// muse2api 视频服务解析：模型中心里 kind=video 且有密钥的第一组。
 /// 优先于本地媒体桥——设置里配了就用它（免费通道，费用标签在前端如实展示）。
 pub(crate) fn resolve_muse_video_config(
@@ -1699,19 +1823,71 @@ pub(crate) fn resolve_muse_video_config(
                 .map(|s| s.trim().to_owned())
                 .filter(|s| !s.is_empty())
                 .unwrap_or_else(|| "muse2api".to_owned());
+            let model = std::env::var("YC_MUSE_VIDEO_MODEL")
+                .ok()
+                .map(|s| s.trim().to_owned())
+                .unwrap_or_default();
             return Some(muse_video::MuseVideoConfig {
+                provider_id: Some("env:muse".to_owned()),
                 base_url: u,
+                model,
                 key: k,
                 label,
             });
         }
     }
-    models::video_service(root).map(|(label, base_url, _model, key)| {
-        muse_video::MuseVideoConfig {
-            base_url,
-            key,
-            label,
+    models::video_service_record(root).map(|rec| muse_video::MuseVideoConfig {
+        provider_id: Some(rec.id),
+        base_url: rec.base_url,
+        model: rec.model,
+        key: rec.key,
+        label: rec.label,
+    })
+}
+
+/// 按原始 Provider ID 精准回查 muse/OpenAI 兼容视频配置（供运行中任务轮询/取消/断点下载，切换默认服务绝不串线）。
+pub(crate) fn resolve_muse_video_config_by_id(
+    root: &std::path::Path,
+    provider_id: &str,
+) -> Option<muse_video::MuseVideoConfig> {
+    let pid = provider_id.trim();
+    if pid.is_empty() {
+        return None;
+    }
+    if pid == "env:muse" {
+        if let (Ok(url), Ok(key)) = (
+            std::env::var("YC_MUSE_VIDEO_URL"),
+            std::env::var("YC_MUSE_VIDEO_KEY"),
+        ) {
+            let u = url.trim().to_owned();
+            let k = key.trim().to_owned();
+            if !u.is_empty() && !k.is_empty() {
+                let label = std::env::var("YC_MUSE_VIDEO_LABEL")
+                    .ok()
+                    .map(|s| s.trim().to_owned())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| "muse2api".to_owned());
+                let model = std::env::var("YC_MUSE_VIDEO_MODEL")
+                    .ok()
+                    .map(|s| s.trim().to_owned())
+                    .unwrap_or_default();
+                return Some(muse_video::MuseVideoConfig {
+                    provider_id: Some("env:muse".to_owned()),
+                    base_url: u,
+                    model,
+                    key: k,
+                    label,
+                });
+            }
         }
+        return None;
+    }
+    models::video_service_by_id(root, pid).map(|rec| muse_video::MuseVideoConfig {
+        provider_id: Some(rec.id),
+        base_url: rec.base_url,
+        model: rec.model,
+        key: rec.key,
+        label: rec.label,
     })
 }
 
@@ -1724,8 +1900,9 @@ fn submit_muse_video(
     landscape: bool,
     first_image: Option<String>,
 ) -> Result<muse_video::MuseVideoJob, String> {
-    let config = resolve_muse_video_config(&state.data.root())
-        .ok_or_else(|| "还没有配置视频服务：模型中心 → 添加一个「视频生成」类型的服务".to_owned())?;
+    let config = resolve_muse_video_config(&state.data.root()).ok_or_else(|| {
+        "还没有配置视频服务：模型中心 → 添加一个「视频生成」类型的服务".to_owned()
+    })?;
     let first = first_image.as_deref().map(std::path::Path::new);
     muse_video::submit(&config, &prompt, duration, landscape, first)
 }
@@ -1737,8 +1914,9 @@ fn poll_muse_video(
     id: String,
 ) -> Result<muse_video::MuseVideoStatus, String> {
     let videos = state.data.root().join("videos");
-    let config = resolve_muse_video_config(&state.data.root())
-        .ok_or_else(|| "还没有配置视频服务：模型中心 → 添加一个「视频生成」类型的服务".to_owned())?;
+    let config = resolve_muse_video_config(&state.data.root()).ok_or_else(|| {
+        "还没有配置视频服务：模型中心 → 添加一个「视频生成」类型的服务".to_owned()
+    })?;
     muse_video::poll(&config, &videos, &id)
 }
 
@@ -1752,80 +1930,13 @@ fn poll_bridge_video(
     bridge_video::poll(&yz_kernel::resolve_bridge_config(), &videos, &id)
 }
 
-/// 拉片导入用的文档上限（JSON / SRT 都是纯文本，5MB 足够）。
-const MAX_DOCUMENT_BYTES: u64 = 5 * 1024 * 1024;
-
-/// 拉片导入：读用户当场选的文档（JSON / SRT / TXT）。
-///
-/// 与 `read_text` 分开：那个只放行数据目录内的路径；这里要读用户自己挑的文件，
-/// 所以收束成「扩展名白名单 + 5MB 上限 + 拒绝系统目录」，与 `check_write_path` 对称。
 #[tauri::command]
-fn read_document(path: String) -> Result<String, String> {
-    let target = check_document_read_path(&path)?;
-    let meta = std::fs::metadata(&target).map_err(|error| format!("读不了文件信息：{error}"))?;
-    if meta.len() > MAX_DOCUMENT_BYTES {
-        return Err(format!(
-            "文件超过 {}MB，先精简再导入",
-            MAX_DOCUMENT_BYTES / 1024 / 1024
-        ));
-    }
-    std::fs::read_to_string(&target).map_err(|error| format!("读取失败：{error}"))
-}
-
-/// 导入文档的读路径白名单：只放行 json / srt / txt，且不在系统目录下。
-fn check_document_read_path(path: &str) -> Result<std::path::PathBuf, String> {
-    let target = std::path::Path::new(path);
-    for key in [
-        "WINDIR",
-        "SYSTEMROOT",
-        "PROGRAMFILES",
-        "ProgramFiles(x86)",
-        "PROGRAMDATA",
-    ] {
-        if let Ok(dir) = std::env::var(key) {
-            if normalized_starts_with(&dir, target) {
-                return Err("不能读系统目录里的文件".to_owned());
-            }
-        }
-    }
-    let ext = target
-        .extension()
-        .and_then(|value| value.to_str())
-        .map(|value| value.to_ascii_lowercase())
-        .unwrap_or_default();
-    if !matches!(ext.as_str(), "json" | "srt" | "txt") {
-        return Err(format!("导入只支持 json / srt / txt，不支持 .{ext}"));
-    }
-    if !target.is_file() {
-        return Err("找不到这个文件".to_owned());
-    }
-    Ok(target.to_path_buf())
-}
-
-#[cfg(test)]
-mod document_read_tests {
-    use super::*;
-
-    #[test]
-    fn document_read_path_whitelist() {
-        let dir = std::env::temp_dir().join(format!("yc-doc-{}", uuid::Uuid::new_v4().simple()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let json = dir.join("拉片.json");
-        std::fs::write(&json, "{}").unwrap();
-        let srt = dir.join("subtitles.srt");
-        std::fs::write(&srt, "1\n").unwrap();
-        let png = dir.join("a.png");
-        std::fs::write(&png, b"x").unwrap();
-
-        assert!(check_document_read_path(&json.to_string_lossy()).is_ok());
-        assert!(check_document_read_path(&srt.to_string_lossy()).is_ok());
-        assert!(check_document_read_path(&png.to_string_lossy()).is_err(), "图片不是文档");
-        assert!(
-            check_document_read_path(&dir.join("missing.json").to_string_lossy()).is_err(),
-            "不存在的文件要拒"
-        );
-        let _ = std::fs::remove_dir_all(&dir);
-    }
+fn read_document(
+    state: tauri::State<'_, AppState>,
+    path: Option<String>,
+    grant: Option<u64>,
+) -> Result<String, String> {
+    read_document_with_root(&state.data.root(), path.as_deref(), grant)
 }
 
 /// 拉片：把一条真实视频变成拉片数据（本机 ffmpeg 自动切镜 + 每镜取帧）。
@@ -1871,200 +1982,7 @@ fn read_text(state: tauri::State<'_, AppState>, path: String) -> Result<Option<S
 ///   且 Windows\系统目录直接拒绝。
 /// 仍拦不住「导出到用户主目录一个 foo.json」这种写位；这是保留的已知边界，
 /// 要彻底堵住得让对话框也走 Rust（记录在 docs/HARNESS-INTEGRATION.md）。
-fn check_write_path(state_root: &std::path::Path, path: &str) -> Result<std::path::PathBuf, String> {
-    let target = std::path::Path::new(path);
-    // 系统目录：%WINDIR% / %PROGRAMFILES% / %SYSTEMROOT%（含常见大小写与本地化差异时宁可多拒）
-    for key in ["WINDIR", "SYSTEMROOT", "PROGRAMFILES", "ProgramFiles(x86)", "PROGRAMDATA"] {
-        if let Ok(dir) = std::env::var(key) {
-            if normalized_starts_with(&dir, target) {
-                return Err("不能写入系统目录".to_owned());
-            }
-        }
-    }
-    // 数据目录内：应用自己的账（含 .bak / 临时文件），扩展名不管
-    if normalized_starts_with(&state_root.display().to_string(), target) {
-        return Ok(std::path::PathBuf::from(path));
-    }
-    // root 之外：只放行本应用会导出的类型（成片 mp4/webm/mov 也算导出，否则「另存为视频」必被拒）
-    let ext = target
-        .extension()
-        .and_then(|x| x.to_str())
-        .map(|x| x.to_ascii_lowercase())
-        .unwrap_or_default();
-    if !matches!(
-        ext.as_str(),
-        "json" | "md" | "csv" | "txt" | "png" | "html" | "diff" | "mp4" | "webm" | "mov"
-    ) {
-        return Err(format!(
-            "数据目录外只能导出 json/md/csv/txt/png/html/diff/mp4/webm/mov，不支持 .{ext}"
-        ));
-    }
-    Ok(std::path::PathBuf::from(path))
-}
-
-/// 「p 是否位于 base 之下」的规范比较：两边都尝试 canonicalize（不存在时用父目录），
-/// 避免 `dataDir\..\Windows` 这种拼字符串绕过。
-fn normalized_starts_with(base: &str, p: &std::path::Path) -> bool {
-    let base_canonical = canonical_prefix(std::path::Path::new(base));
-    let p_canonical = canonical_prefix(p);
-    p_canonical.starts_with(&base_canonical)
-}
-
-fn canonical_prefix(p: &std::path::Path) -> std::path::PathBuf {
-    if let Ok(c) = p.canonicalize() {
-        return c;
-    }
-    // 路径还不存在（新建文件）：规范其父目录
-    match p.parent() {
-        Some(parent) => canonical_prefix(parent),
-        None => p.to_path_buf(),
-    }
-}
-
-/// 读路径白名单：规范化后必须仍在数据目录内。
-fn within_data_root(root: &std::path::Path, path: &str) -> Result<std::path::PathBuf, String> {
-    let p = std::path::Path::new(path);
-    let root_text = root.display().to_string();
-    if !normalized_starts_with(&root_text, p) {
-        return Err("只能读应用数据目录内的文件".to_owned());
-    }
-    Ok(p.to_path_buf())
-}
-
-// ── F4：一次性文件授权句柄 ────────────────────────────────────────────────
-//
-// 目标：文件选择移到 Rust 端原生对话框，渲染层拿不到真实路径，只拿一个
-// 单次使用的授权句柄；写/读命令凭句柄放行，消费即失效。
-//
-// 兼容边界（如实标注，不冒充已完全隔离）：数据目录内的既有调用继续按
-// within_data_root / check_write_path 放行；数据目录外、扩展名白名单内的
-// 导出路径（check_write_path 既有规则）保持不变，避免打断尚未迁移到句柄的
-// 前端调用点。句柄是新增的「已授权」通道：命中即用句柄里的路径，忽略渲染层
-// 传来的 path（防错位注入），消费即失效。剩余边界见 docs/FIX-CONTRACT-2026-11-13.md。
-static FILE_GRANTS: std::sync::LazyLock<
-    std::sync::Mutex<std::collections::HashMap<u64, std::path::PathBuf>>,
-> = std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
-static FILE_GRANT_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-
-/// 签发一个一次性授权句柄（只由 Rust 端原生对话框调用）。
-fn grant_file(path: std::path::PathBuf) -> u64 {
-    let id = FILE_GRANT_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    FILE_GRANTS.lock().unwrap().insert(id, path);
-    id
-}
-
-/// 消费句柄：取出授权路径并立即失效（单次使用）。
-fn take_file_grant(id: u64) -> Option<std::path::PathBuf> {
-    FILE_GRANTS.lock().unwrap().remove(&id)
-}
-
-/// 写命令统一入口：有句柄 → 用句柄路径（并消费）；无句柄 → 既有
-/// check_write_path 规则（数据目录内 / 导出扩展名白名单）。
-fn authorized_write_path(
-    state_root: &std::path::Path,
-    grant: Option<u64>,
-    path: &str,
-) -> Result<std::path::PathBuf, String> {
-    if let Some(id) = grant {
-        return take_file_grant(id).ok_or_else(|| "授权句柄无效或已使用".to_owned());
-    }
-    check_write_path(state_root, path)
-}
-
-/// 读源的类型：决定扩展名白名单与体积上限。
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum SourceKind {
-    Image,
-    Video,
-}
-
-/// 无句柄时的读源校验：绝对路径 + 真实存在 + 扩展名白名单 + 体积上限 + 拒绝敏感/系统目录。
-///
-/// 挡的是「渲染进程被注入后，随手让后端读任意文件」这一类：即便路径塞得进来，
-/// 也读不到 `~/.ssh`、浏览器配置、系统目录，扩展名与体积还被收紧。
-fn check_read_source_path(
-    data_root: &std::path::Path,
-    path: &str,
-    kind: SourceKind,
-) -> Result<std::path::PathBuf, String> {
-    let target = std::path::Path::new(path);
-    if path.trim().is_empty() {
-        return Err("没有给文件路径".to_owned());
-    }
-    if path.chars().any(|ch| ch.is_control()) {
-        return Err("路径里有不可见字符，已拒绝".to_owned());
-    }
-    if !target.is_absolute() {
-        return Err("只接受绝对路径".to_owned());
-    }
-    for key in ["WINDIR", "SYSTEMROOT", "PROGRAMFILES", "ProgramFiles(x86)", "PROGRAMDATA"] {
-        if let Ok(dir) = std::env::var(key) {
-            if normalized_starts_with(&dir, target) {
-                return Err("不读系统目录里的文件".to_owned());
-            }
-        }
-    }
-    for key in ["USERPROFILE", "APPDATA", "LOCALAPPDATA", "HOME"] {
-        if let Ok(home) = std::env::var(key) {
-            for sensitive in [
-                ".ssh",
-                ".aws",
-                ".gnupg",
-                "Microsoft\\\\Credentials",
-                "Google\\\\Chrome\\\\User Data",
-                "Mozilla\\\\Firefox",
-                "Microsoft\\\\Edge\\\\User Data",
-            ] {
-                let dir = std::path::Path::new(&home).join(sensitive);
-                if normalized_starts_with(&dir.display().to_string(), target) {
-                    return Err("这个目录属于凭据或浏览器配置，已拒绝读取".to_owned());
-                }
-            }
-        }
-    }
-    if !target.exists() {
-        return Err(format!("文件不存在：{}", target.display()));
-    }
-    if !target.is_file() {
-        return Err("这不是一个文件".to_owned());
-    }
-    let ext = target
-        .extension()
-        .and_then(|value| value.to_str())
-        .map(|value| value.to_ascii_lowercase())
-        .unwrap_or_default();
-    let (allowed, limit, label): (&[&str], u64, &str) = match kind {
-        SourceKind::Image => (&["png", "jpg", "jpeg", "webp"], 50 * 1024 * 1024, "图片"),
-        SourceKind::Video => (&["mp4", "mov", "mkv", "webm"], 2 * 1024 * 1024 * 1024, "视频"),
-    };
-    if !allowed.contains(&ext.as_str()) {
-        return Err(format!("只接受 {label}（{}），不支持 .{ext}", allowed.join(" / ")));
-    }
-    let size = std::fs::metadata(target)
-        .map(|meta| meta.len())
-        .map_err(|error| format!("读不了文件信息：{error}"))?;
-    if size > limit {
-        return Err(format!("{label}超过 {}MB，先压缩或换一个文件", limit / 1024 / 1024));
-    }
-    // 数据目录里的路径是我们自己的资产，放行。
-    if normalized_starts_with(&data_root.display().to_string(), target) {
-        return Ok(target.to_path_buf());
-    }
-    Ok(target.to_path_buf())
-}
-
-/// 读源命令统一入口（图片变换 / 拉片分析）：有句柄 → 用句柄路径；
-/// 无句柄 → 走 `check_read_source_path` 的静态校验（真实调用点已改为这样）。
-fn authorized_source_path(grant: Option<u64>, path: &str) -> Result<std::path::PathBuf, String> {
-    match grant {
-        Some(id) => take_file_grant(id).ok_or_else(|| "授权句柄无效或已使用".to_owned()),
-        // 没有句柄就**不再放行裸路径**：所有调用点要么带句柄，要么先过
-        // `check_read_source_path`。留着"直接返回 path"等于给未来留一个洞。
-        None => Err(format!(
-            "没有授权句柄，已拒绝直接读取：{path}（请先通过应用内选择文件）"
-        )),
-    }
-}
+// 文件授权句柄与路径读写白名单已迁至 `crate::file_grants`。
 
 /// Rust 端原生保存对话框：选出目标文件后只返回一次性授权句柄，不回传路径。
 /// 返回 None = 用户取消。
@@ -2123,9 +2041,7 @@ fn list_boards(state: tauri::State<'_, AppState>) -> Result<Vec<String>, String>
         .filter_map(|entry| {
             let path = entry.path();
             if path.extension().and_then(|x| x.to_str()) == Some("json") {
-                path.file_stem()
-                    .and_then(|x| x.to_str())
-                    .map(str::to_owned)
+                path.file_stem().and_then(|x| x.to_str()).map(str::to_owned)
             } else {
                 None
             }
@@ -2163,11 +2079,7 @@ pub(crate) fn write_text_atomic(target: &std::path::Path, text: &str) -> std::io
         .extension()
         .and_then(|value| value.to_str())
         .unwrap_or("json");
-    let tmp = target.with_extension(format!(
-        "{}.{}.tmp",
-        ext,
-        uuid::Uuid::new_v4().simple()
-    ));
+    let tmp = target.with_extension(format!("{}.{}.tmp", ext, uuid::Uuid::new_v4().simple()));
 
     let write_result = (|| -> std::io::Result<()> {
         let mut file = std::fs::File::create(&tmp)?;
@@ -2217,11 +2129,12 @@ pub(crate) fn write_text_atomic(target: &std::path::Path, text: &str) -> std::io
 #[cfg(windows)]
 fn replace_file_windows(tmp: &std::path::Path, target: &std::path::Path) -> std::io::Result<()> {
     use std::os::windows::ffi::OsStrExt;
-    use windows_sys::Win32::Storage::FileSystem::{
-        ReplaceFileW, REPLACEFILE_WRITE_THROUGH,
-    };
+    use windows_sys::Win32::Storage::FileSystem::{REPLACEFILE_WRITE_THROUGH, ReplaceFileW};
     let to_wide = |p: &std::path::Path| -> Vec<u16> {
-        p.as_os_str().encode_wide().chain(std::iter::once(0)).collect()
+        p.as_os_str()
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect()
     };
     let tmp_wide = to_wide(tmp);
     let target_wide = to_wide(target);
@@ -2277,6 +2190,230 @@ fn delete_local_prompt(
 ) -> Result<serde_json::Value, String> {
     local_prompts::delete(state.data.root(), &id)
 }
+
+#[tauri::command]
+fn image_inspirations(state: tauri::State<'_, AppState>) -> serde_json::Value {
+    image_inspirations::list(state.data.root())
+}
+
+#[tauri::command]
+fn save_image_inspiration(
+    state: tauri::State<'_, AppState>,
+    entry: image_inspirations::ImageInspiration,
+) -> Result<serde_json::Value, String> {
+    image_inspirations::upsert(state.data.root(), entry)
+}
+
+#[tauri::command]
+fn delete_image_inspiration(
+    state: tauri::State<'_, AppState>,
+    id: String,
+) -> Result<serde_json::Value, String> {
+    image_inspirations::delete(state.data.root(), &id)
+}
+
+#[tauri::command]
+async fn reverse_image_inspiration_prompt(
+    state: tauri::State<'_, AppState>,
+    id: String,
+) -> Result<serde_json::Value, String> {
+    let root = state.data.root().to_path_buf();
+    tauri::async_runtime::spawn_blocking(move || image_inspirations::reverse_prompt_for_entry(&root, &id))
+        .await
+        .map_err(|e| format!("反推任务失败：{e}"))?
+}
+
+#[tauri::command]
+fn creator_assets_status(state: tauri::State<'_, AppState>) -> serde_json::Value {
+    creator_assets::assets_status(state.data.root())
+}
+
+#[tauri::command]
+fn set_creator_assets_dir(
+    state: tauri::State<'_, AppState>,
+    dir: String,
+) -> Result<serde_json::Value, String> {
+    creator_assets::set_assets_dir(state.data.root(), &dir)
+}
+
+#[tauri::command]
+async fn search_creator_topics(
+    state: tauri::State<'_, AppState>,
+    text: String,
+    category: Option<String>,
+    offset: usize,
+    limit: usize,
+) -> Result<creator_assets::PagedCreatorResult<creator_assets::CreatorTopicItem>, String> {
+    let root = state.data.root().to_path_buf();
+    tauri::async_runtime::spawn_blocking(move || {
+        creator_assets::search_topics(&root, &text, category.as_deref(), offset, limit)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn search_creator_lowfans(
+    state: tauri::State<'_, AppState>,
+    text: String,
+    category: Option<String>,
+    offset: usize,
+    limit: usize,
+) -> Result<creator_assets::PagedCreatorResult<creator_assets::CreatorLowfanItem>, String> {
+    let root = state.data.root().to_path_buf();
+    tauri::async_runtime::spawn_blocking(move || {
+        creator_assets::search_lowfans(&root, &text, category.as_deref(), offset, limit)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn search_creator_images(
+    state: tauri::State<'_, AppState>,
+    text: String,
+    category: Option<String>,
+    offset: usize,
+    limit: usize,
+) -> Result<creator_assets::PagedCreatorResult<creator_assets::CreatorImageItem>, String> {
+    let root = state.data.root().to_path_buf();
+    tauri::async_runtime::spawn_blocking(move || {
+        creator_assets::search_images(&root, &text, category.as_deref(), offset, limit)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn list_creator_hotspots(
+    state: tauri::State<'_, AppState>,
+    platform: Option<String>,
+    text: String,
+    offset: usize,
+    limit: usize,
+) -> Result<serde_json::Value, String> {
+    let root = state.data.root().to_path_buf();
+    tauri::async_runtime::spawn_blocking(move || {
+        creator_assets::list_hotspots(&root, platform.as_deref(), &text, offset, limit)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn gaoren_deai_clean(
+    state: tauri::State<'_, AppState>,
+    content: String,
+    use_model: Option<bool>,
+    model: Option<String>,
+) -> Result<creator_assets::GaorenDeaiResult, String> {
+    let root = state.data.root().to_path_buf();
+    tauri::async_runtime::spawn_blocking(move || {
+        Ok::<_, String>(creator_assets::gaoren_deai_clean(
+            &root,
+            &content,
+            use_model.unwrap_or(false),
+            model.as_deref(),
+        ))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn wechat_article_list(state: tauri::State<'_, AppState>) -> serde_json::Value {
+    creator_assets::wechat_article_list(state.data.root())
+}
+
+#[tauri::command]
+fn wechat_article_save(
+    state: tauri::State<'_, AppState>,
+    record: creator_assets::WechatArticleRecord,
+    revision_label: Option<String>,
+) -> Result<serde_json::Value, String> {
+    creator_assets::wechat_article_save(state.data.root(), record, revision_label.as_deref())
+}
+
+#[tauri::command]
+fn wechat_article_delete(
+    state: tauri::State<'_, AppState>,
+    id: String,
+) -> Result<serde_json::Value, String> {
+    creator_assets::wechat_article_delete(state.data.root(), &id)
+}
+
+#[tauri::command]
+fn export_wechat_markdown(
+    state: tauri::State<'_, AppState>,
+    title: String,
+    summary: String,
+    body: String,
+) -> Result<serde_json::Value, String> {
+    creator_assets::export_wechat_markdown(state.data.root(), &title, &summary, &body)
+}
+
+#[tauri::command]
+async fn refresh_creator_hotspots(
+    state: tauri::State<'_, AppState>,
+    base_url: Option<String>,
+) -> Result<serde_json::Value, String> {
+    let root = state.data.root().to_path_buf();
+    tauri::async_runtime::spawn_blocking(move || {
+        Ok::<_, String>(creator_assets::refresh_hotspots(&root, base_url.as_deref()))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn baoyu_wechat_status(state: tauri::State<'_, AppState>) -> serde_json::Value {
+    creator_assets::baoyu_wechat_status(state.data.root())
+}
+
+#[tauri::command]
+fn save_baoyu_wechat_credentials(
+    state: tauri::State<'_, AppState>,
+    app_id: String,
+    app_secret: String,
+) -> Result<serde_json::Value, String> {
+    creator_assets::save_baoyu_wechat_credentials(state.data.root(), &app_id, &app_secret)
+}
+
+#[tauri::command]
+async fn web_search_creator(query: String) -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(move || Ok::<_, String>(creator_assets::web_search_creator(&query)))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn push_wechat_draft(
+    state: tauri::State<'_, AppState>,
+    title: String,
+    summary: String,
+    body: String,
+    mode: String,
+    theme: Option<String>,
+    article_type: Option<String>,
+    image_paths: Option<Vec<String>>,
+) -> Result<serde_json::Value, String> {
+    let root = state.data.root().to_path_buf();
+    tauri::async_runtime::spawn_blocking(move || {
+        creator_assets::push_wechat_draft(
+            &root,
+            &title,
+            &summary,
+            &body,
+            &mode,
+            theme.as_deref().unwrap_or("grace"),
+            article_type.as_deref().unwrap_or("news"),
+            image_paths.as_deref().unwrap_or(&[]),
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /// 拉取某组服务的模型目录（表单未保存也能试）。
 #[tauri::command]
 fn fetch_model_catalog(base_url: String, key: String) -> Result<serde_json::Value, String> {
@@ -2296,6 +2433,15 @@ fn set_image_provider(
     id: String,
 ) -> Result<serde_json::Value, String> {
     models::set_image_provider(state.data.root(), &id)
+}
+
+/// 指定视频生成使用的模型服务（必须是视频类）。
+#[tauri::command]
+fn set_video_provider(
+    state: tauri::State<'_, AppState>,
+    id: String,
+) -> Result<serde_json::Value, String> {
+    models::set_video_provider(state.data.root(), &id)
 }
 
 /** 从 URL 里取 host[:port]，用于「当前出图服务」的展示（解析失败就原样返回）。 */
@@ -2322,7 +2468,10 @@ fn active_image_provider_for(
 ) -> Box<dyn yz_kernel::ImageProvider> {
     // 显式演练开关优先于一切配置（含模型中心里的图片服务）：
     // 见 RISK R22 —— 之前"以为在演练"却打了真上游，扣了两次费。
-    if matches!(std::env::var("YZ_FORCE_MOCK").as_deref(), Ok("1") | Ok("true")) {
+    if matches!(
+        std::env::var("YZ_FORCE_MOCK").as_deref(),
+        Ok("1") | Ok("true")
+    ) {
         return Box::new(yz_kernel::MockImageProvider);
     }
     // 设置页里勾了「演练模式」就只用本地假实现 —— 这是用户显式选择，优先级高于一切配置。
@@ -2330,7 +2479,9 @@ fn active_image_provider_for(
         return Box::new(yz_kernel::MockImageProvider);
     }
     if let Some((label, base_url, model, key)) = models::image_service_for(root, preferred_id) {
-        return Box::new(yz_kernel::OpenAiImageProvider::new(&label, &base_url, &model, &key));
+        return Box::new(yz_kernel::OpenAiImageProvider::new(
+            &label, &base_url, &model, &key,
+        ));
     }
     yz_kernel::active_provider()
 }
@@ -2338,9 +2489,7 @@ fn active_image_provider_for(
 /// 资源图库索引（衣服 / 姿势 / 人物…）。前端只拿结构化数据，不去碰外链（CSP 也不允许）。
 #[tauri::command]
 async fn resource_index() -> Result<Vec<resources::ResourceEntry>, String> {
-    tauri::async_runtime::spawn_blocking(|| {
-        resources::fetch_index(&yz_kernel::api_base_url())
-    })
+    tauri::async_runtime::spawn_blocking(|| resources::fetch_index(&yz_kernel::api_base_url()))
     .await
     .map_err(|error| format!("索引任务失败：{error}"))?
 }
@@ -2538,7 +2687,7 @@ fn open_in_system(path: &str) -> Result<(), String> {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct PromptView {
+pub(crate) struct PromptView {
     id: String,
     title: String,
     category: String,
@@ -2550,7 +2699,7 @@ struct PromptView {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct PromptPageView {
+pub(crate) struct PromptPageView {
     total: usize,
     categories: Vec<CategoryView>,
     items: Vec<PromptView>,
@@ -2558,7 +2707,7 @@ struct PromptPageView {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct CategoryView {
+pub(crate) struct CategoryView {
     name: String,
     count: usize,
 }
@@ -2571,19 +2720,30 @@ async fn search_prompts(
     offset: usize,
     limit: usize,
 ) -> Result<PromptPageView, String> {
+    tauri::async_runtime::spawn_blocking(move || search_prompts_page(text, category, offset, limit))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+/// Tauri 与本机 HTTP Bridge 共用同一搜索实现，浏览器开发壳不复制提示词鉴权或数据逻辑。
+pub(crate) fn search_prompts_page(
+    text: String,
+    category: Option<String>,
+    offset: usize,
+    limit: usize,
+) -> Result<PromptPageView, String> {
     let config = PromptConfig::resolve();
     if !config.is_configured() {
-        return Err("还没有登录，提示词库需要账号".to_owned());
+        return Err("还没有配置提示词库令牌".to_owned());
     }
-    tauri::async_runtime::spawn_blocking(move || {
-        let client = PromptClient::new(config);
-        let page = client.fetch(&PromptQuery {
-            text,
-            category,
-            offset,
+    let query = PromptQuery {
+        text: text.chars().take(200).collect(),
+        category: category.map(|value| value.chars().take(100).collect()),
+        offset: offset.min(1_000_000),
             limit: limit.clamp(1, 100),
-        })?;
-        Ok::<_, String>(PromptPageView {
+    };
+    let page = PromptClient::new(config).fetch(&query)?;
+    Ok(PromptPageView {
             total: page.total,
             categories: page
                 .categories
@@ -2603,9 +2763,6 @@ async fn search_prompts(
                 })
                 .collect(),
         })
-    })
-    .await
-    .map_err(|error| error.to_string())?
 }
 
 // ── 账号 ──────────────────────────────────────────────────────────────
@@ -2667,9 +2824,7 @@ async fn auth_authenticate(
 #[tauri::command]
 async fn auth_forgot(email: String) -> Result<(), String> {
     let base = yz_kernel::api_base_url();
-    tauri::async_runtime::spawn_blocking(move || {
-        yz_kernel::request_password_code(&base, &email)
-    })
+    tauri::async_runtime::spawn_blocking(move || yz_kernel::request_password_code(&base, &email))
     .await
     .map_err(|error| error.to_string())?
 }
@@ -2699,17 +2854,54 @@ async fn chat_complete_v2(
     model: Option<String>,
     max_tokens: Option<u32>,
     temperature: Option<f32>,
+    image_data_urls: Option<Vec<String>>,
 ) -> Result<dsh_bridge::ChatV2Response, String> {
     let root = state.data.root().to_path_buf();
     tauri::async_runtime::spawn_blocking(move || {
-        dsh_bridge::chat_complete_v2_blocking(
-            &root,
-            &messages,
-            provider_id.as_deref(),
-            model.as_deref(),
-            max_tokens,
-            temperature,
-        )
+        let mut vision_paths: Vec<PathBuf> = Vec::new();
+        if let Some(urls) = image_data_urls {
+            use base64::Engine as _;
+            let thumbs_dir = root.join("thumbs");
+            let _ = std::fs::create_dir_all(&thumbs_dir);
+            for (idx, data_url) in urls.into_iter().take(2).enumerate() {
+                let trimmed = data_url.trim();
+                let Some((meta, b64)) = trimmed.split_once(",") else {
+                    continue;
+                };
+                if !meta.starts_with("data:image/") {
+                    continue;
+                }
+                let ext = if meta.contains("png") { "png" } else { "jpg" };
+                if let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(b64.trim()) {
+                    if !bytes.is_empty() && bytes.len() <= 6 * 1024 * 1024 {
+                        let tmp = thumbs_dir.join(format!("browser-vision-{idx}.{ext}"));
+                        if std::fs::write(&tmp, bytes).is_ok() {
+                            vision_paths.push(tmp);
+                        }
+                    }
+                }
+            }
+        }
+        if vision_paths.is_empty() {
+            dsh_bridge::chat_complete_v2_blocking(
+                &root,
+                &messages,
+                provider_id.as_deref(),
+                model.as_deref(),
+                max_tokens,
+                temperature,
+            )
+        } else {
+            dsh_bridge::chat_complete_v2_blocking_with_images(
+                &root,
+                &messages,
+                provider_id.as_deref(),
+                model.as_deref(),
+                max_tokens,
+                temperature,
+                &vision_paths,
+            )
+        }
     })
     .await
     .map_err(|e| format!("对话任务线程失败：{e}"))?
@@ -2781,6 +2973,7 @@ async fn dsh_run_agent_turn(
     prompt: String,
     model: Option<String>,
     prefer_sdk_runtime: Option<bool>,
+    bot_id: Option<String>,
 ) -> Result<serde_json::Value, String> {
     let root = state.data.root().to_path_buf();
     tauri::async_runtime::spawn_blocking(move || {
@@ -2789,6 +2982,7 @@ async fn dsh_run_agent_turn(
             &prompt,
             model.as_deref(),
             prefer_sdk_runtime.unwrap_or(false),
+            bot_id.as_deref(),
         )
     })
     .await
@@ -2814,7 +3008,9 @@ fn dsh_mcp_toggle(
 }
 
 #[tauri::command]
-async fn model_router_overview(state: tauri::State<'_, AppState>) -> Result<serde_json::Value, String> {
+async fn model_router_overview(
+    state: tauri::State<'_, AppState>,
+) -> Result<serde_json::Value, String> {
     let root = state.data.root().to_path_buf();
     tauri::async_runtime::spawn_blocking(move || dsh_bridge::model_router_overview(&root))
         .await
@@ -2861,8 +3057,14 @@ fn saios_dialogue_create(
     state: tauri::State<'_, AppState>,
     title: Option<String>,
     model: Option<String>,
+    agent_id: Option<String>,
 ) -> Result<serde_json::Value, String> {
-    saios_store::dialogue_create(state.data.root(), title.as_deref(), model.as_deref())
+    saios_store::dialogue_create_for_agent(
+        state.data.root(),
+        title.as_deref(),
+        model.as_deref(),
+        agent_id.as_deref(),
+    )
 }
 
 #[tauri::command]
@@ -3024,6 +3226,7 @@ fn saios_dialogue_stream_start(
     use_knowledge: Option<bool>,
     project_id: Option<String>,
     work_key: Option<String>,
+    attached_images: Option<Vec<String>>,
     idempotency_key: Option<String>,
 ) -> Result<serde_json::Value, String> {
     let skill_arg = if clear_skill.unwrap_or(false) {
@@ -3036,7 +3239,7 @@ fn saios_dialogue_stream_start(
         std::sync::Arc::new(move |ev| {
             let _ = tauri::Emitter::emit(&handle, "dialogue-stream", ev);
         });
-    dialogue_agent::dialogue_agent_send_stream_start(
+    dialogue_agent::dialogue_agent_send_stream_start_with_images(
         state.data.root(),
         &thread_id,
         &content,
@@ -3046,6 +3249,7 @@ fn saios_dialogue_stream_start(
         use_knowledge.unwrap_or(false),
         project_id.as_deref(),
         work_key.as_deref(),
+        attached_images.as_deref().unwrap_or(&[]),
         idempotency_key.as_deref(),
         false,
         Some(sink),
@@ -3331,7 +3535,12 @@ fn saios_dialogue_resolve_approval(
     ticket_id: String,
     approved: bool,
 ) -> Result<serde_json::Value, String> {
-    dialogue_agent::dialogue_resolve_approval_with_app(Some(&state), state.data.root(), &ticket_id, approved)
+    dialogue_agent::dialogue_resolve_approval_with_app(
+        Some(&state),
+        state.data.root(),
+        &ticket_id,
+        approved,
+    )
 }
 
 #[tauri::command]
@@ -3340,7 +3549,8 @@ fn saios_dialogue_cancel_run(
     state: tauri::State<'_, AppState>,
     run_id: String,
 ) -> Result<serde_json::Value, String> {
-    let res = dialogue_agent::dialogue_cancel_run_with_app(Some(&state), state.data.root(), &run_id)?;
+    let res =
+        dialogue_agent::dialogue_cancel_run_with_app(Some(&state), state.data.root(), &run_id)?;
     if let (Some(eng), Some(hdir)) = (
         app.try_state::<engine::EmbeddedEngine>(),
         res.get("run")
@@ -3384,7 +3594,11 @@ fn saios_dialogue_reconcile_runs(
     state: tauri::State<'_, AppState>,
     thread_id: Option<String>,
 ) -> Result<serde_json::Value, String> {
-    dialogue_agent::dialogue_reconcile_runs_with_app(Some(&state), state.data.root(), thread_id.as_deref())
+    dialogue_agent::dialogue_reconcile_runs_with_app(
+        Some(&state),
+        state.data.root(),
+        thread_id.as_deref(),
+    )
 }
 
 #[tauri::command]
@@ -3393,6 +3607,22 @@ fn saios_dialogue_runs_list(
     thread_id: Option<String>,
 ) -> serde_json::Value {
     dialogue_agent::dialogue_runs_list(state.data.root(), thread_id.as_deref())
+}
+
+#[tauri::command]
+fn saios_dialogue_pending_image_jobs(
+    state: tauri::State<'_, AppState>,
+    thread_id: String,
+    project_id: String,
+    work_key: Option<String>,
+) -> Result<serde_json::Value, String> {
+    dialogue_agent::dialogue_pending_image_jobs(
+        state.data.root(),
+        &state,
+        &thread_id,
+        &project_id,
+        work_key.as_deref(),
+    )
 }
 
 #[tauri::command]
@@ -3658,7 +3888,11 @@ fn saios_comic_export_pages(
     comic_id: String,
     panels_per_page: Option<usize>,
 ) -> Result<serde_json::Value, String> {
-    dialogue_agent::export_comic_pages_direct(state.data.root(), &comic_id, panels_per_page.unwrap_or(4))
+    dialogue_agent::export_comic_pages_direct(
+        state.data.root(),
+        &comic_id,
+        panels_per_page.unwrap_or(4),
+    )
 }
 
 #[tauri::command]
@@ -3837,6 +4071,122 @@ fn saios_agent_os_overview(
 }
 
 #[tauri::command]
+fn saios_agent_bots_list(state: tauri::State<'_, AppState>) -> serde_json::Value {
+    saios_store::agent_bots_list(state.data.root())
+}
+
+#[tauri::command]
+fn saios_agent_bot_save(
+    state: tauri::State<'_, AppState>,
+    bot_id: Option<String>,
+    name: String,
+    description: String,
+    instructions: String,
+    routing_keywords: Vec<String>,
+    model: Option<String>,
+    skill_id: Option<String>,
+) -> Result<serde_json::Value, String> {
+    saios_store::agent_bot_profile_save(
+        state.data.root(),
+        bot_id.as_deref(),
+        &name,
+        &description,
+        &instructions,
+        &routing_keywords,
+        model.as_deref(),
+        skill_id.as_deref(),
+    )
+}
+
+#[tauri::command]
+fn saios_agent_bot_set_enabled(
+    state: tauri::State<'_, AppState>,
+    bot_id: String,
+    enabled: bool,
+) -> Result<serde_json::Value, String> {
+    saios_store::agent_bot_set_enabled(state.data.root(), &bot_id, enabled)
+}
+
+#[tauri::command]
+fn saios_agent_bot_set_workflows(
+    state: tauri::State<'_, AppState>,
+    bot_id: String,
+    allowed_workflows: Vec<String>,
+) -> Result<serde_json::Value, String> {
+    saios_store::agent_bot_set_workflows(state.data.root(), &bot_id, &allowed_workflows)
+}
+
+#[tauri::command]
+fn saios_agent_bot_set_dialogue_tools(
+    state: tauri::State<'_, AppState>,
+    bot_id: String,
+    allowed_dialogue_tools: Option<Vec<String>>,
+) -> Result<serde_json::Value, String> {
+    saios_store::agent_bot_set_dialogue_tools(
+        state.data.root(),
+        &bot_id,
+        allowed_dialogue_tools.as_deref(),
+    )
+}
+
+#[tauri::command]
+fn saios_agent_bot_set_dsh_tools(
+    state: tauri::State<'_, AppState>,
+    bot_id: String,
+    allowed_dsh_tools: Vec<String>,
+) -> Result<serde_json::Value, String> {
+    saios_store::agent_bot_set_dsh_tools(state.data.root(), &bot_id, &allowed_dsh_tools)
+}
+
+#[tauri::command]
+fn saios_agent_bot_handoff(
+    state: tauri::State<'_, AppState>,
+    parent_run_id: String,
+    target_bot_id: String,
+    task: String,
+) -> Result<serde_json::Value, String> {
+    dialogue_agent::dialogue_agent_bot_handoff(
+        state.data.root(),
+        &parent_run_id,
+        &target_bot_id,
+        &task,
+    )
+}
+
+#[tauri::command]
+fn saios_agent_bot_handoff_status(
+    state: tauri::State<'_, AppState>,
+    parent_run_id: String,
+) -> Result<serde_json::Value, String> {
+    dialogue_agent::dialogue_agent_bot_handoff_status(state.data.root(), &parent_run_id)
+}
+
+#[tauri::command]
+fn saios_agent_dialogue_tool_registry() -> serde_json::Value {
+    let tools = dialogue_agent::tool_registry()
+        .into_iter()
+        .map(|tool| {
+            serde_json::json!({
+                "name": tool.name,
+                "title": tool.title,
+                "description": tool.description,
+                "mediaScope": tool.media_scope,
+                "readOnly": tool.read_only,
+                "requiresApproval": tool.requires_approval,
+            })
+        })
+        .collect::<Vec<_>>();
+    serde_json::json!({ "tools": tools })
+}
+
+#[tauri::command]
+fn saios_agent_dsh_tool_registry(
+    state: tauri::State<'_, AppState>,
+) -> Result<serde_json::Value, String> {
+    dsh_bridge::dsh_tool_registry(state.data.root())
+}
+
+#[tauri::command]
 fn saios_agent_os_set_supervision(
     state: tauri::State<'_, AppState>,
     agent_id: String,
@@ -3896,17 +4246,22 @@ fn set_global_summon_shortcut(app: tauri::AppHandle, shortcut: String) -> Result
 pub fn run() {
     // 先建 AppState：单执行者租约必须在启动 Worker / 重启对账之前拿到。
     let app_state = AppState::new();
+    let browser_manager = browser_engine::BrowserManager::new(app_state.data_root());
     let executor_conflict = app_state.executor_conflict().map(str::to_owned);
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
-                .with_handler(|app, _shortcut, event| {
-                    if event.state() == tauri_plugin_global_shortcut::ShortcutState::Pressed {
+                .with_handler(|app, shortcut, event| {
+                    use tauri_plugin_global_shortcut::{Code, Modifiers, ShortcutState};
+                    if event.state() == ShortcutState::Pressed {
                         if let Some(win) = app.get_webview_window("main") {
                             let _ = win.unminimize();
                             let _ = win.show();
                             let _ = win.set_focus();
+                        }
+                        if shortcut.matches(Modifiers::ALT, Code::Space) {
+                            let _ = app.emit_to("main", "handraw:quickshot", ());
                         }
                     }
                 })
@@ -3915,13 +4270,15 @@ pub fn run() {
         // 记住窗口尺寸/位置（旧原生壳也有这个行为）
         .plugin(tauri_plugin_window_state::Builder::default().build())
         .manage(app_state)
+        .manage(browser_manager)
         // P0-1 关窗未保存保护：拦截主窗口关窗，转交前端保存后再批准关闭。
         // 渲染层无响应时 5 秒内第二次关窗请求强制放行，避免卡死无法退出。
         .manage(close_guard::CloseGuard::new())
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 if window.label() == "main" {
-                    if let Some(guard) = window.app_handle().try_state::<close_guard::CloseGuard>() {
+                    if let Some(guard) = window.app_handle().try_state::<close_guard::CloseGuard>()
+                    {
                         if guard.take_approval() {
                             return; // 前端已批准：放行
                         }
@@ -3962,7 +4319,13 @@ pub fn run() {
             {
                 let scope = app.asset_protocol_scope();
                 let data_root = app.state::<AppState>().data_root().to_path_buf();
-                for dir in ["assets", "videos", "thumbs", "music-exports", "comic-exports"] {
+                for dir in [
+                    "assets",
+                    "videos",
+                    "thumbs",
+                    "music-exports",
+                    "comic-exports",
+                ] {
                     let path = data_root.join(dir);
                     if let Err(err) = std::fs::create_dir_all(&path) {
                         log::warn!("创建媒体目录失败 {path:?}: {err}");
@@ -3987,6 +4350,14 @@ pub fn run() {
             if let Err(err) = app.global_shortcut().register("CommandOrControl+Shift+Y") {
                 log::warn!("注册默认全局唤起快捷键 CommandOrControl+Shift+Y 失败: {err}");
             }
+            // 手绘快门（Quick Shot）系统级全局快捷键：唤起主窗口并弹出快门悬浮窗
+            if let Err(err) = app.global_shortcut().register("Alt+Space") {
+                log::warn!("注册手绘快门全局快捷键 Alt+Space 失败（若已被其他软件占用则跳过）: {err}");
+            }
+            // 内置 X 一键同步美图服务（127.0.0.1:18421），开着云章即可在 X 一键存图，无需另起脚本
+            crate::image_inspirations::spawn_x_sync_server(
+                app.state::<AppState>().data_root().to_path_buf(),
+            );
             // Jev 决策层 key 注入：在建引擎、起任何 run 子进程之前把凭据管理器里的
             // key 放进本进程环境变量，run 子进程由 Command::spawn 继承。
             jev::inject_key();
@@ -4014,14 +4385,85 @@ pub fn run() {
             delete_model_provider,
             set_default_model_provider,
             set_image_provider,
+            set_video_provider,
             test_model_provider,
             write_text,
             write_bytes,
             image_transform,
             import_asset,
             render_video,
-
             cancel_render,
+            autocut::autocut_capabilities,
+            autocut::autocut_probe_media,
+            autocut::autocut_analyze,
+            autocut::autocut_render,
+            autocut::autocut_batch_render,
+            autocut::autocut_export_timeline,
+            autocut::autocut_transcribe,
+            browser_engine::browser_state,
+            browser_engine::browser_open_tab,
+            browser_engine::browser_navigate,
+            browser_engine::browser_select_tab,
+            browser_engine::browser_close_tab,
+            browser_engine::browser_set_bounds,
+            browser_engine::browser_set_visible,
+            browser_engine::browser_toggle_detach,
+            browser_engine::browser_history_action,
+            browser_engine::browser_snapshot,
+            browser_engine::browser_screenshot,
+            browser_engine::browser_click,
+            browser_engine::browser_type,
+            browser_engine::browser_scroll,
+            browser_engine::browser_upload_files,
+            browser_engine::browser_eval,
+            browser_engine::browser_classify_risk,
+            desktop_agent::desktop_list_windows,
+            desktop_agent::desktop_screenshot,
+            desktop_agent::desktop_focus_window,
+            desktop_agent::desktop_click,
+            desktop_agent::desktop_type,
+            desktop_agent::desktop_hotkey,
+            desktop_agent::desktop_scroll,
+            desktop_agent::desktop_drag,
+            desktop_agent::desktop_paste,
+            desktop_agent::desktop_move_window,
+            story_video_service::story_video_list,
+            story_video_service::story_video_seed_golden,
+            story_video_service::story_video_draft_screenplay,
+            story_video_service::story_video_create_from_novel,
+            story_video_service::story_video_update_asset_spec,
+            story_video_service::story_video_detail,
+            story_video_service::story_video_update_shot,
+            story_video_service::story_video_compile_shot,
+            story_video_service::story_video_generate_asset_visual,
+            story_video_service::story_video_generate_keyframe,
+            story_video_service::story_video_generate_video,
+            story_video_service::story_video_sync_video_take,
+            story_video_service::story_video_commit_shot,
+            story_video_service::story_video_export_episode,
+            story_video_service::story_video_nkg_snapshot,
+            story_video_service::story_video_nkg_upsert_relation,
+            story_video_service::story_video_nkg_upsert_knowledge,
+            story_video_service::story_video_nkg_add_causal_edge,
+            story_video_service::story_video_asset_upsert_state,
+            story_video_service::story_video_asset_activate_version,
+            story_video_service::story_video_rollback_shot,
+            story_video_service::story_video_deep_review_shot,
+            story_video_service::story_video_apply_repair,
+            story_video_service::story_video_generate_shot_audio,
+            story_video_service::story_video_experience_create,
+            story_video_service::story_video_experience_update_status,
+            story_video_service::story_video_experience_delete,
+            video_checkup::video_checkup_capabilities,
+            video_checkup::video_checkup_start,
+            video_checkup::video_checkup_content_summary,
+            video_checkup::video_checkup_job,
+            video_checkup::video_checkup_scan_file,
+            video_checkup::video_checkup_cancel,
+            video_checkup::video_checkup_apply,
+            video_checkup::video_checkup_reports,
+            autocut::autocut_jev_review,
+            local_motion::local_motion_render,
             drawing_render,
             drawing_render_progress,
             drawing_env,
@@ -4034,6 +4476,10 @@ pub fn run() {
             delete_video,
             submit_bridge_video,
             poll_bridge_video,
+            submit_scnet_video,
+            submit_scnet_wan22_video,
+            submit_scnet_cosmos3_video,
+            poll_scnet_video,
             submit_muse_video,
             poll_muse_video,
             read_text,
@@ -4093,6 +4539,26 @@ pub fn run() {
             toggle_prompt_favorite,
             save_local_prompt,
             delete_local_prompt,
+            image_inspirations,
+            save_image_inspiration,
+            delete_image_inspiration,
+            reverse_image_inspiration_prompt,
+            creator_assets_status,
+            set_creator_assets_dir,
+            search_creator_topics,
+            search_creator_lowfans,
+            search_creator_images,
+            list_creator_hotspots,
+            gaoren_deai_clean,
+            wechat_article_list,
+            wechat_article_save,
+            wechat_article_delete,
+            export_wechat_markdown,
+            refresh_creator_hotspots,
+            web_search_creator,
+            baoyu_wechat_status,
+            save_baoyu_wechat_credentials,
+            push_wechat_draft,
             account_state,
             auth_authenticate,
             auth_forgot,
@@ -4208,6 +4674,7 @@ pub fn run() {
             saios_dialogue_task_cancel,
             saios_dialogue_reconcile_runs,
             saios_dialogue_runs_list,
+            saios_dialogue_pending_image_jobs,
             saios_dialogue_adopt_artifact,
             saios_dialogue_memory_list,
             saios_dialogue_memory_confirm,
@@ -4257,6 +4724,16 @@ pub fn run() {
             saios_resources_overview,
             saios_resources_delete_item,
             saios_agent_os_overview,
+            saios_agent_bots_list,
+            saios_agent_bot_save,
+            saios_agent_bot_set_enabled,
+            saios_agent_bot_set_workflows,
+            saios_agent_bot_set_dialogue_tools,
+            saios_agent_bot_set_dsh_tools,
+            saios_agent_bot_handoff,
+            saios_agent_bot_handoff_status,
+            saios_agent_dialogue_tool_registry,
+            saios_agent_dsh_tool_registry,
             saios_agent_os_set_supervision,
             saios_agent_os_submit_approval,
             saios_agent_os_resolve_approval
@@ -4284,7 +4761,10 @@ mod tests {
     /// 展示名要带域名：否则「model-center」分不出是本机假上游还是真火山（RISK R22 的直接诱因）。
     #[test]
     fn host_of_extracts_host_and_port() {
-        assert_eq!(host_of("https://ark.cn-beijing.volces.com/api/v3"), "ark.cn-beijing.volces.com");
+        assert_eq!(
+            host_of("https://ark.cn-beijing.volces.com/api/v3"),
+            "ark.cn-beijing.volces.com"
+        );
         assert_eq!(host_of("http://127.0.0.1:8797/v1"), "127.0.0.1:8797");
         assert_eq!(host_of("http://127.0.0.1:9/v1"), "127.0.0.1:9");
         assert_eq!(host_of("乱写"), "乱写");
@@ -4368,6 +4848,12 @@ mod tests {
         // 未知标签兜底 3:2（旧行为兼容）。
         let (e, w, h) = ratio_dimensions("9:16", 1024);
         assert_eq!(e, AspectRatio::Landscape);
+
+        // 极端尺寸必须在后端夹紧在 256..=4096，防止整数溢出或 OOM。
+        let (_, max_w, max_h) = ratio_dimensions("16:9", u32::MAX);
+        assert_eq!((max_w, max_h), (4096, 2304));
+        let (_, min_w, min_h) = ratio_dimensions("1:1", 10);
+        assert_eq!((min_w, min_h), (256, 256));
         assert_eq!((w, h), (1024, 682));
     }
 
@@ -4377,8 +4863,16 @@ mod tests {
     fn batch_submit_result_serializes_ids_failed_and_items() {
         let result = BatchSubmitResult {
             items: vec![
-                BatchItemResult { ok: true, id: "job-1".to_owned(), error: None },
-                BatchItemResult { ok: false, id: "job-2".to_owned(), error: Some("队列已满：等前面几单跑完再提交".to_owned()) },
+                BatchItemResult {
+                    ok: true,
+                    id: "job-1".to_owned(),
+                    error: None,
+                },
+                BatchItemResult {
+                    ok: false,
+                    id: "job-2".to_owned(),
+                    error: Some("队列已满：等前面几单跑完再提交".to_owned()),
+                },
             ],
             ids: vec!["job-1".to_owned()],
             failed: 1,
@@ -4390,7 +4884,12 @@ mod tests {
         assert_eq!(json["items"][0]["ok"], true);
         assert_eq!(json["items"][0]["id"], "job-1");
         assert_eq!(json["items"][1]["ok"], false);
-        assert!(json["items"][1]["error"].as_str().unwrap().contains("队列已满"));
+        assert!(
+            json["items"][1]["error"]
+                .as_str()
+                .unwrap()
+                .contains("队列已满")
+        );
         // camelCase 契约：不能退化成 snake_case。
         assert!(json.get("items").is_some() && json.get("failed").is_some());
         let raw = serde_json::to_string(&result).unwrap();
@@ -4408,7 +4907,10 @@ mod tests {
             file_size(file.to_string_lossy().into_owned()).unwrap(),
             1234
         );
-        assert!(file_size(dir.to_string_lossy().into_owned()).is_err(), "目录不是文件");
+        assert!(
+            file_size(dir.to_string_lossy().into_owned()).is_err(),
+            "目录不是文件"
+        );
         assert!(file_size(String::new()).is_err(), "空路径要报错");
         assert!(
             file_size(dir.join("nope.bin").to_string_lossy().into_owned()).is_err(),
@@ -4483,7 +4985,9 @@ mod tests {
 
         // 系统目录：即使「名字像导出文件」也拒绝
         if let Ok(windir) = std::env::var("WINDIR") {
-            let sneaky = std::path::Path::new(&windir).join("system32").join("evil.json");
+            let sneaky = std::path::Path::new(&windir)
+                .join("system32")
+                .join("evil.json");
             assert!(
                 check_write_path(&base, sneaky.to_str().unwrap()).is_err(),
                 "WINDIR 下的写入必须被拒"
@@ -4502,7 +5006,10 @@ mod tests {
         assert!(within_data_root(&base, good.to_str().unwrap()).is_ok());
         // 拼一个跳出 root 的（文件不存在也没关系，父目录会规范化）
         let sneaky = format!("{}\\boards\\..\\..\\..\\secret.txt", base.display());
-        assert!(within_data_root(&base, &sneaky).is_err(), "越界读取必须拒绝");
+        assert!(
+            within_data_root(&base, &sneaky).is_err(),
+            "越界读取必须拒绝"
+        );
         let _ = std::fs::remove_dir_all(&base);
     }
 
@@ -4592,7 +5099,9 @@ mod tests {
         assert!(jobs.iter().any(|j| j.id == "p1"), "排队中必须保留");
         assert!(jobs.iter().any(|j| j.id == "p2"), "运行中必须保留");
         assert_eq!(
-            jobs.iter().filter(|j| matches!(j.status.as_str(), "完成" | "失败" | "已取消")).count(),
+            jobs.iter()
+                .filter(|j| matches!(j.status.as_str(), "完成" | "失败" | "已取消"))
+                .count(),
             50,
             "落定总数仍受 50 上限约束"
         );
@@ -4628,10 +5137,12 @@ mod tests {
             })],
         );
         assert_eq!(jobs[0].status, "完成");
-        assert!(jobs[0]
+        assert!(
+            jobs[0]
             .result_path
             .as_deref()
-            .is_some_and(|path| path.ends_with("out.png")));
+                .is_some_and(|path| path.ends_with("out.png"))
+        );
     }
 
     /// 图已落盘、但历史没入库：状态仍是「完成」，附加说明走 message，不吞。
