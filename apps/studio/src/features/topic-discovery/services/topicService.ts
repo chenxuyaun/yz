@@ -1,6 +1,7 @@
 import { inTauri } from "../../../lib/api-base";
 import { readText, writeText } from "../../../lib/api-files";
 import { getAppInfo } from "../../../lib/api-jobs";
+import { saiosRpc } from "../../../saios/saios-api";
 import { buildDemoTopics } from "../data/demoTopics";
 import type {
   Topic,
@@ -10,10 +11,47 @@ import type {
 } from "../types/topic";
 import { calculateTopicSignals } from "../utils/calculateTopicSignals";
 
+export interface HotSourceStatus {
+  name: string;
+  count: number;
+  ok: boolean;
+  error?: string | null;
+}
+
+export interface LiveHotTopicDto {
+  id: string;
+  title: string;
+  summary: string;
+  hook: string;
+  category: TopicCategory;
+  platform: TopicPlatform;
+  sourceType: "platform";
+  sourceLabel: string;
+  originalUrl: string;
+  authorName: string;
+  likes: number | null;
+  favorites: number | null;
+  comments: number | null;
+  hotValue: number | null;
+  publishedAt: number;
+  isHotspot: boolean;
+  popularityScore: number;
+}
+
+export interface LiveHotTopicsResponse {
+  fetchedAt: number;
+  complianceNote: string;
+  sources: HotSourceStatus[];
+  items: LiveHotTopicDto[];
+}
+
 export interface TopicDiscoveryPersistedState {
   version: number;
   favoriteIds: string[];
   manualTopics: Topic[];
+  liveTopics?: Topic[];
+  liveFetchedAt?: number;
+  liveSources?: HotSourceStatus[];
   deletedIds: string[];
   analysisCache: Record<string, TopicAnalysis>;
 }
@@ -45,6 +83,9 @@ export async function loadTopicDiscoveryState(): Promise<TopicDiscoveryPersisted
       version: 1,
       favoriteIds: Array.isArray(parsed.favoriteIds) ? parsed.favoriteIds.map(String) : [],
       manualTopics: Array.isArray(parsed.manualTopics) ? parsed.manualTopics : [],
+      liveTopics: Array.isArray(parsed.liveTopics) ? parsed.liveTopics : [],
+      liveFetchedAt: typeof parsed.liveFetchedAt === "number" ? parsed.liveFetchedAt : 0,
+      liveSources: Array.isArray(parsed.liveSources) ? parsed.liveSources : [],
       deletedIds: Array.isArray(parsed.deletedIds) ? parsed.deletedIds.map(String) : [],
       analysisCache:
         parsed.analysisCache && typeof parsed.analysisCache === "object"
@@ -63,18 +104,64 @@ export async function saveTopicDiscoveryState(
   await writeText(path, JSON.stringify(state, null, 2));
 }
 
+export function mapLiveDtoToTopic(dto: LiveHotTopicDto): Topic {
+  const signals = calculateTopicSignals({
+    likes: dto.likes,
+    favorites: dto.favorites,
+    comments: dto.comments,
+    authorFollowers: null,
+  });
+  return {
+    id: dto.id,
+    title: dto.title,
+    summary: dto.summary,
+    hook: dto.hook,
+    category: dto.category,
+    platform: dto.platform,
+    sourceType: "platform",
+    originalUrl: dto.originalUrl,
+    authorName: dto.authorName,
+    authorFollowers: null,
+    likes: dto.likes,
+    favorites: dto.favorites,
+    comments: dto.comments,
+    publishedAt: dto.publishedAt,
+    collected: false,
+    isLowFollowerViral: signals.isLowFollowerViral,
+    favoriteRatio: signals.favoriteRatio,
+    popularityScore: dto.popularityScore || signals.popularityScore,
+    isHotspot: dto.isHotspot,
+    notes: `${dto.sourceLabel}（免登录官方公开源）`,
+    analysisStatus: "idle",
+    analysis: null,
+    createdAt: dto.publishedAt,
+    updatedAt: dto.publishedAt,
+  };
+}
+
+/** 调用 Rust 后端免登录公开热榜接口（抖音公开热榜 / B站全站热门 / 微博公开热搜，0 Cookie 0 封号风险） */
+export async function fetchLiveHotTopics(perSource = 8): Promise<LiveHotTopicsResponse> {
+  return saiosRpc<LiveHotTopicsResponse>("fetch_live_hot_topics_cmd", { perSource });
+}
+
 export async function loadAllTopics(): Promise<{
   topics: Topic[];
   state: TopicDiscoveryPersistedState;
+  hasLiveData: boolean;
 }> {
   const state = await loadTopicDiscoveryState();
   const favSet = new Set(state.favoriteIds);
   const deletedSet = new Set(state.deletedIds);
 
-  const demoTopics = buildDemoTopics().filter((t) => !deletedSet.has(t.id));
   const manualTopics = state.manualTopics.filter((t) => !deletedSet.has(t.id));
+  const liveTopics = (state.liveTopics ?? []).filter((t) => !deletedSet.has(t.id));
+  const hasLiveData = liveTopics.length > 0;
+  // 有真实公开热榜数据时不再混入假样例；仅在完全离线且无缓存时用样例兜底
+  const baseTopics = hasLiveData
+    ? liveTopics
+    : buildDemoTopics().filter((t) => !deletedSet.has(t.id));
 
-  const merged = [...manualTopics, ...demoTopics].map((topic) => {
+  const merged = [...manualTopics, ...baseTopics].map((topic) => {
     const cached = state.analysisCache[topic.id] ?? topic.analysis ?? null;
     return {
       ...topic,
@@ -84,7 +171,7 @@ export async function loadAllTopics(): Promise<{
     };
   });
 
-  return { topics: merged, state };
+  return { topics: merged, state, hasLiveData };
 }
 
 export interface CreateManualTopicInput {

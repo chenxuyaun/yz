@@ -42,6 +42,9 @@ export function TopicDiscoveryPage({
     topics,
     visibleTopics,
     loading,
+    liveRefreshing,
+    liveStatusText,
+    refreshLiveTopics,
     error,
     reload,
     sourceTab,
@@ -126,6 +129,13 @@ export function TopicDiscoveryPage({
         <div className="mx-auto w-full max-w-[1560px] space-y-5 pb-10">
           {/* 4.1 顶部 */}
           <TopicHeader
+            liveRefreshing={liveRefreshing}
+            onRefreshLive={() => {
+              void refreshLiveTopics(false).then((res) => {
+                if (res.count > 0) showToast(`已刷新 ${res.count} 条实时公开热榜选题（0 封号风险）`);
+                else showToast(res.error || "刷新实时热榜失败，请检查网络或桌面服务");
+              });
+            }}
             onOpenPasteLink={() => setPasteLinkOpen(true)}
             onOpenCreateTopic={() => setCreateOpen(true)}
           />
@@ -149,7 +159,7 @@ export function TopicDiscoveryPage({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <CategoryFilters selected={category} onChange={setCategory} />
             <span className="text-[12px] text-[#8C93A4]">
-              共 {visibleTopics.length} 条选题（内置演示数据）
+              共 {visibleTopics.length} 条选题 · {liveStatusText}
             </span>
           </div>
 

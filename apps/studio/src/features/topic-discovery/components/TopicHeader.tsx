@@ -1,11 +1,18 @@
-import { Link2, Plus } from "lucide-react";
+import { Link2, Plus, RefreshCw } from "lucide-react";
 
 interface Props {
   onOpenPasteLink: () => void;
   onOpenCreateTopic: () => void;
+  onRefreshLive: () => void;
+  liveRefreshing?: boolean;
 }
 
-export function TopicHeader({ onOpenPasteLink, onOpenCreateTopic }: Props) {
+export function TopicHeader({
+  onOpenPasteLink,
+  onOpenCreateTopic,
+  onRefreshLive,
+  liveRefreshing = false,
+}: Props) {
   return (
     <header className="flex flex-wrap items-center justify-between gap-4">
       <div>
@@ -19,11 +26,20 @@ export function TopicHeader({ onOpenPasteLink, onOpenCreateTopic }: Props) {
           </h1>
         </div>
         <p className="mt-1 pl-[14px] text-[13px] text-[#777B83]">
-          发现高藏赞、低粉高爆的短视频好选题
+          实时公开热榜 + 手动粘贴对标链接（免登录 0 Cookie · 不触发账号风控）
         </p>
       </div>
 
-      <div className="flex items-center gap-2.5">
+      <div className="flex flex-wrap items-center gap-2.5">
+        <button
+          type="button"
+          disabled={liveRefreshing}
+          onClick={onRefreshLive}
+          className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-[#FF7545]/35 bg-[#FFF5F1] px-4 text-[13px] font-medium text-[#D84E24] shadow-[0_1px_2px_rgba(23,25,29,0.03)] transition-colors hover:bg-[#FFEBE3] disabled:opacity-55"
+        >
+          <RefreshCw className={`h-4 w-4 ${liveRefreshing ? "animate-spin" : ""}`} />
+          {liveRefreshing ? "拉取实时热榜…" : "刷新实时热榜"}
+        </button>
         <button
           type="button"
           onClick={onOpenPasteLink}

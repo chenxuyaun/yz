@@ -32,6 +32,7 @@ mod exports;
 mod file_grants;
 use file_grants::*;
 mod harness;
+pub mod hot_topics;
 pub mod http_bridge;
 mod image_tools;
 mod jev;
@@ -4465,6 +4466,7 @@ pub fn run() {
             video_checkup::video_checkup_cancel,
             video_checkup::video_checkup_apply,
             video_checkup::video_checkup_export_redraw,
+            hot_topics::fetch_live_hot_topics_cmd,
             video_checkup::video_checkup_reports,
             autocut::autocut_jev_review,
             local_motion::local_motion_render,

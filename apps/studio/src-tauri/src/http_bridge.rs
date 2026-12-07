@@ -2200,6 +2200,14 @@ pub fn dispatch_rpc(ctx: &ServerContext, method: &str, args: Value) -> Result<Va
         "video_checkup_export_redraw" => {
             crate::video_checkup::export_redraw_job(root, &str_arg(&args, "reportId"))
         }
+        "fetch_live_hot_topics_cmd" => {
+            let per_source = args
+                .get("perSource")
+                .and_then(|v| v.as_u64())
+                .map(|n| n as usize)
+                .unwrap_or(8);
+            to_json(crate::hot_topics::fetch_live_hot_topics(per_source))
+        }
         "video_checkup_reports" => Ok(crate::video_checkup::list_reports(
             root,
             opt_str_arg(&args, "storyId").as_deref(),
