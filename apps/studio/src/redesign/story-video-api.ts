@@ -736,6 +736,14 @@ export const storyVideoApi = {
       outputPath: string;
       verify: CheckupVerifyView;
     }>("video_checkup_apply", { reportId, repairId }),
+
+  checkupExportRedraw: (reportId: string) =>
+    saiosRpc<{
+      reportId: string;
+      outputDir: string;
+      jobPath: string;
+      segmentCount: number;
+    }>("video_checkup_export_redraw", { reportId }),
   checkupReports: (storyId: string, shotId?: string, limit = 20) =>
     saiosRpc<{ reports: CheckupReportView[] }>("video_checkup_reports", {
       storyId,

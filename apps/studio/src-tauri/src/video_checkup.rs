@@ -517,6 +517,68 @@ pub fn apply_repair(root: &Path, report_id: &str, repair_id: &str) -> Result<Val
     }))
 }
 
+/// 视频体检二期：离线导出局部重画任务包（`job.json` + 提示词草稿，0 费用，绝不自动调用付费模型）。
+pub fn export_redraw_job(root: &Path, report_id: &str) -> Result<Value, String> {
+    let (report, _) = load_report(root, report_id)?;
+    let out_dir = root
+        .join("videos")
+        .join("checkup")
+        .join(format!("redraw-{}", safe_name(report_id)));
+    std::fs::create_dir_all(&out_dir).map_err(|e| format!("创建重画任务目录失败：{e}"))?;
+
+    let segments: Vec<Value> = report
+        .findings
+        .iter()
+        .filter(|f| f.severity == "blocker" || f.severity == "warn" || f.start_sec.is_some())
+        .enumerate()
+        .map(|(idx, f)| {
+            json!({
+                "index": idx + 1,
+                "category": f.category,
+                "code": f.code,
+                "severity": f.severity,
+                "startSec": f.start_sec,
+                "endSec": f.end_sec,
+                "summary": f.summary,
+                "suggestedPrompt": format!("保持镜头主体与光线一致，平滑补全并替换 {}({}) 问题片段：{}", f.category, f.code, f.summary),
+            })
+        })
+        .collect();
+
+    let job_path = out_dir.join("job.json");
+    let readme_path = out_dir.join("README-redraw.txt");
+    let job_json = json!({
+        "format": "yuncai-redraw-job/v1",
+        "reportId": report.report_id,
+        "storyId": report.target.story_id,
+        "shotId": report.target.shot_id,
+        "sourceVideo": report.target.path,
+        "verdict": report.verdict,
+        "costNotice": "纯离线导出任务包（0 费用），不会自动调用任何付费视频重画模型。",
+        "segmentCount": segments.len(),
+        "segments": segments,
+    });
+    write_text_atomic(
+        &job_path,
+        &serde_json::to_string_pretty(&job_json).unwrap_or_default(),
+    )
+    .map_err(|e| format!("写入重画 job.json 失败：{e}"))?;
+    let readme = format!(
+        "云章视频体检 · 局部重画任务包\n报告 ID：{}\n源视频：{}\n检出待重画片段：{} 条\n说明：请将 job.json 中的时间区间与 suggestedPrompt 导入你指定的重画工作流；本导出为 0 费用离线操作。\n",
+        report.report_id,
+        report.target.path,
+        job_json["segmentCount"].as_u64().unwrap_or(0)
+    );
+    let _ = write_text_atomic(&readme_path, &readme);
+
+    Ok(json!({
+        "reportId": report.report_id,
+        "outputDir": out_dir.display().to_string(),
+        "jobPath": job_path.display().to_string(),
+        "segmentCount": job_json["segmentCount"],
+    }))
+}
+
 // ── 扫描 ────────────────────────────────────────────────────────────────
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1817,6 +1879,14 @@ pub async fn video_checkup_apply(
 }
 
 #[tauri::command]
+pub fn video_checkup_export_redraw(
+    state: tauri::State<'_, crate::AppState>,
+    report_id: String,
+) -> Result<Value, String> {
+    export_redraw_job(state.data.root(), &report_id)
+}
+
+#[tauri::command]
 pub fn video_checkup_reports(
     state: tauri::State<'_, crate::AppState>,
     story_id: Option<String>,
@@ -1973,5 +2043,59 @@ mod tests {
         assert_eq!(summary["blockers"], 1);
         assert_eq!(summary["warns"], 1);
         assert_eq!(summary["shots"].as_array().map(Vec::len), Some(2));
+    }
+
+    #[test]
+    fn export_redraw_job_writes_offline_manifest_without_paid_calls() {
+        let root = std::env::temp_dir().join(format!(
+            "yz-checkup-redraw-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let report_id = "chk-test-redraw-01";
+        let report = CheckupReport {
+            report_id: report_id.to_owned(),
+            target: CheckupTarget {
+                story_id: Some("story-1".to_owned()),
+                shot_id: Some("shot-1".to_owned()),
+                take_id: None,
+                path: "C:/tmp/demo.mp4".to_owned(),
+                duration_sec: 5.0,
+                fps: 24.0,
+                width: 1280,
+                height: 720,
+                has_video: true,
+                has_audio: true,
+            },
+            verdict: "REPAIR_REQUIRED".to_owned(),
+            score: 0.65,
+            findings: vec![CheckupFinding {
+                id: "f1".to_owned(),
+                category: "visual".to_owned(),
+                severity: "warn".to_owned(),
+                code: "FREEZE_FRAME".to_owned(),
+                summary: "1.20-2.00s 画面冻结".to_owned(),
+                start_sec: Some(1.2),
+                end_sec: Some(2.0),
+                start_frame: None,
+                end_frame: None,
+                remediation: "剪除或局部重画".to_owned(),
+            }],
+            media_warnings: vec![],
+            repair_options: vec![],
+            verify: None,
+            created_at: 1765065600,
+            engine: ENGINE.to_owned(),
+            guarantee: "technical-only".to_owned(),
+        };
+        save_report(&root, &report).unwrap();
+
+        let res = export_redraw_job(&root, report_id).expect("导出重画任务包应成功");
+        assert_eq!(res["segmentCount"].as_u64(), Some(1));
+        let job_path = PathBuf::from(res["jobPath"].as_str().unwrap());
+        assert!(job_path.is_file());
+        let parsed: Value = serde_json::from_str(&std::fs::read_to_string(&job_path).unwrap()).unwrap();
+        assert_eq!(parsed["format"], "yuncai-redraw-job/v1");
+        assert_eq!(parsed["segments"].as_array().unwrap().len(), 1);
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

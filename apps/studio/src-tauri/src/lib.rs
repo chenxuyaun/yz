@@ -255,7 +255,10 @@ fn spawn_worker(
     data: UserData,
     cancelled: Arc<Mutex<HashSet<String>>>,
 ) {
-    std::thread::spawn(move || {
+    let _ = std::thread::Builder::new()
+        .name("yuncai-job-worker".into())
+        .stack_size(8 * 1024 * 1024)
+        .spawn(move || {
         // rusqlite 的连接不能跨线程，这里自己开一个指向同一文件的连接。
         let (mut db, db_open_err) = match HistoryDb::open(data.history_db_path()) {
             Ok(db) => (Some(db), None),
@@ -4461,6 +4464,7 @@ pub fn run() {
             video_checkup::video_checkup_scan_file,
             video_checkup::video_checkup_cancel,
             video_checkup::video_checkup_apply,
+            video_checkup::video_checkup_export_redraw,
             video_checkup::video_checkup_reports,
             autocut::autocut_jev_review,
             local_motion::local_motion_render,

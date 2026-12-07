@@ -98,6 +98,8 @@ fn persist_rpc_token() {
     }
 }
 
+const HTTP_WORKER_STACK_BYTES: usize = 8 * 1024 * 1024;
+
 pub fn run_server_blocking(port: u16) -> Result<(), String> {
     let ctx = ServerContext::initialize()?;
     persist_rpc_token();
@@ -110,9 +112,15 @@ pub fn run_server_blocking(port: u16) -> Result<(), String> {
             continue;
         };
         let ctx_ref = Arc::clone(&ctx);
-        std::thread::spawn(move || {
-            let _ = handle_connection(stream, &ctx_ref);
-        });
+        if let Err(err) = std::thread::Builder::new()
+            .name("saios-http-worker".into())
+            .stack_size(HTTP_WORKER_STACK_BYTES)
+            .spawn(move || {
+                let _ = handle_connection(stream, &ctx_ref);
+            })
+        {
+            eprintln!("[saios-server] 创建请求处理线程失败：{err}");
+        }
     }
     Ok(())
 }
@@ -1302,30 +1310,8 @@ pub fn dispatch_rpc(ctx: &ServerContext, method: &str, args: Value) -> Result<Va
                     .map_err(|e| format!("局部动效渲染参数错误：{e}"))?;
             to_json(crate::local_motion::render_local_motion(&ctx.app.data, &req)?)
         }
-        "submit_muse_video" => {
-            let config = crate::resolve_muse_video_config(root).ok_or_else(|| {
-                "还没有配置视频服务：模型中心 → 添加一个「视频生成」类型的服务".to_owned()
-            })?;
-            let prompt = str_arg(&args, "prompt");
-            let duration = args.get("duration").and_then(|v| v.as_u64()).unwrap_or(4) as u32;
-            let landscape = args
-                .get("landscape")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(true);
-            let first_image = opt_str_arg(&args, "firstImage");
-            let first = first_image.as_deref().map(std::path::Path::new);
-            to_json(crate::muse_video::submit(
-                &config, &prompt, duration, landscape, first,
-            )?)
-        }
-        "poll_muse_video" => {
-            let config = crate::resolve_muse_video_config(root).ok_or_else(|| {
-                "还没有配置视频服务：模型中心 → 添加一个「视频生成」类型的服务".to_owned()
-            })?;
-            let videos = root.join("videos");
-            let id = str_arg(&args, "id");
-            to_json(crate::muse_video::poll(&config, &videos, &id)?)
-        }
+        "submit_muse_video" => dispatch_submit_muse_video(root, &args),
+        "poll_muse_video" => dispatch_poll_muse_video(root, &args),
         "submit_scnet_video" => {
             let config = yz_kernel::resolve_bridge_config();
             let prompt = str_arg(&args, "prompt");
@@ -2211,6 +2197,9 @@ pub fn dispatch_rpc(ctx: &ServerContext, method: &str, args: Value) -> Result<Va
             &str_arg(&args, "reportId"),
             &str_arg(&args, "repairId"),
         ),
+        "video_checkup_export_redraw" => {
+            crate::video_checkup::export_redraw_job(root, &str_arg(&args, "reportId"))
+        }
         "video_checkup_reports" => Ok(crate::video_checkup::list_reports(
             root,
             opt_str_arg(&args, "storyId").as_deref(),
@@ -2284,6 +2273,34 @@ pub fn dispatch_rpc(ctx: &ServerContext, method: &str, args: Value) -> Result<Va
 
         _ => Err(format!("未知 RPC 命令：{method}")),
     }
+}
+
+#[inline(never)]
+fn dispatch_submit_muse_video(root: &Path, args: &Value) -> Result<Value, String> {
+    let config = crate::resolve_muse_video_config(root).ok_or_else(|| {
+        "还没有配置视频服务：模型中心 → 添加一个「视频生成」类型的服务".to_owned()
+    })?;
+    let prompt = str_arg(args, "prompt");
+    let duration = args.get("duration").and_then(|v| v.as_u64()).unwrap_or(4) as u32;
+    let landscape = args
+        .get("landscape")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(true);
+    let first_image = opt_str_arg(args, "firstImage");
+    let first = first_image.as_deref().map(std::path::Path::new);
+    to_json(crate::muse_video::submit(
+        &config, &prompt, duration, landscape, first,
+    )?)
+}
+
+#[inline(never)]
+fn dispatch_poll_muse_video(root: &Path, args: &Value) -> Result<Value, String> {
+    let config = crate::resolve_muse_video_config(root).ok_or_else(|| {
+        "还没有配置视频服务：模型中心 → 添加一个「视频生成」类型的服务".to_owned()
+    })?;
+    let videos = root.join("videos");
+    let id = str_arg(args, "id");
+    to_json(crate::muse_video::poll(&config, &videos, &id)?)
 }
 
 #[cfg(test)]
@@ -2415,5 +2432,10 @@ mod tests {
         assert_eq!(parse_byte_range("bytes=1000-", 1000), Err(()));
         assert_eq!(parse_byte_range("bytes=500-200", 1000), Err(()));
         assert_eq!(parse_byte_range("", 1000), Ok(None));
+    }
+
+    #[test]
+    fn http_worker_stack_size_is_at_least_8_mib() {
+        assert!(HTTP_WORKER_STACK_BYTES >= 8 * 1024 * 1024);
     }
 }

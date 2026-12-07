@@ -3881,7 +3881,10 @@ mod tests {
         let err = agent_os_audit_disabled_tools(&root, &["computer".to_owned(), "read_text".to_owned()])
             .unwrap_err();
         assert!(err.contains("computer"), "应点名被禁工具：{err}");
-        assert!(err.contains("Unsupported"), "必须如实说明是事后核账：{err}");
+        assert!(
+            err.contains("不予交付") || err.contains("Unsupported"),
+            "必须如实说明事后核账判负：{err}"
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 

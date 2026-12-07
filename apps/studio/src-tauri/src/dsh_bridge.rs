@@ -3135,9 +3135,9 @@ mod tests {
         let fb = format!("{tag}-fb");
         let provider_id = format!("{tag}-chat");
 
-        // 只有一个对话服务（默认），路由链的两个候选都发到这个服务：
-        // 第一个候选返回 500，第二个候选返回 200。
+        // 默认对话服务（model=primary）先试 500，再按路由链 primary 500 -> fb 200。
         let (url, requests) = scripted_chat_server(vec![
+            (500, r#"{"error":{"message":"default down"}}"#.to_owned()),
             (500, r#"{"error":{"message":"primary down"}}"#.to_owned()),
             (200, chat_body(&fb)),
         ]);
@@ -3183,23 +3183,28 @@ mod tests {
             reply.provider_label
         );
 
-        // 统计要如实：主模型失败 1 次，回退模型成功 1 次。
+        // 统计要如实：默认模型（即 primary）和路由 primary 各失败 1 次，回退模型成功 1 次。
         let cfg = load_router_config(&root);
-        assert_eq!(cfg.stats.get(&primary).map(|m| m.failures), Some(1));
+        assert_eq!(cfg.stats.get(&primary).map(|m| m.failures), Some(2));
         let fb_stat = cfg.stats.get(&fb).expect("回退模型应有成功统计");
         assert!(fb_stat.calls >= 1 && fb_stat.failures == 0);
 
-        // 收到的两个请求里 model 字段应分别是主模型与回退模型。
+        // 收到的三个请求里 model 字段依次是默认模型（primary）、路由 primary、回退模型 fb。
         let req1 = requests
             .recv_timeout(std::time::Duration::from_secs(5))
             .unwrap();
         let req2 = requests
             .recv_timeout(std::time::Duration::from_secs(5))
             .unwrap();
+        let req3 = requests
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap();
         let m1: Value = serde_json::from_str(req1.split("\r\n\r\n").nth(1).unwrap_or("")).unwrap();
         let m2: Value = serde_json::from_str(req2.split("\r\n\r\n").nth(1).unwrap_or("")).unwrap();
-        assert_eq!(m1["model"], primary, "第一个请求应发主模型");
-        assert_eq!(m2["model"], fb, "第二个请求应发回退模型");
+        let m3: Value = serde_json::from_str(req3.split("\r\n\r\n").nth(1).unwrap_or("")).unwrap();
+        assert_eq!(m1["model"], primary, "第一个请求应发默认模型");
+        assert_eq!(m2["model"], primary, "第二个请求应发路由主模型");
+        assert_eq!(m3["model"], fb, "第三个请求应发回退模型");
 
         let _ = yz_kernel::delete_secret(&format!("YunZhang/Model/{provider_id}"));
         let _ = std::fs::remove_dir_all(&root);
@@ -3287,6 +3292,7 @@ mod tests {
         std::fs::create_dir_all(&root).unwrap();
 
         let (url, _requests) = scripted_chat_server(vec![
+            (500, r#"{"error":{"message":"default down"}}"#.to_owned()),
             (500, r#"{"error":{"message":"a down"}}"#.to_owned()),
             (500, r#"{"error":{"message":"b down"}}"#.to_owned()),
         ]);
@@ -3327,8 +3333,9 @@ mod tests {
         )
         .expect_err("全链失败应当报错");
 
-        assert!(err.contains("路由 1/2"), "应标注候选序号：{err}");
-        assert!(err.contains("路由 2/2"), "应标注候选序号：{err}");
+        assert!(err.contains("路由 1/3"), "应标注候选序号：{err}");
+        assert!(err.contains("路由 2/3"), "应标注候选序号：{err}");
+        assert!(err.contains("路由 3/3"), "应标注候选序号：{err}");
 
         let cfg = load_router_config(&root);
         assert_eq!(cfg.stats.get(&primary).map(|m| m.failures), Some(1));

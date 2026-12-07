@@ -240,6 +240,23 @@ export function VideoCheckupPanel({
     }
   };
 
+  const exportRedrawJob = async () => {
+    if (!selected) return;
+    setError(null);
+    const label = "正在离线导出局部重画任务包（0 费用）…";
+    setBusy(label);
+    onBusy?.(label);
+    try {
+      const exported = await storyVideoApi.checkupExportRedraw(selected.reportId);
+      onNotice?.(`已离线导出重画任务包（${exported.segmentCount} 段，0 费用）：${exported.jobPath}`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(null);
+      onBusy?.(null);
+    }
+  };
+
   const contentCandidates = useMemo(
     () => contentReviewCandidates(shots),
     [shots],
@@ -578,10 +595,20 @@ export function VideoCheckupPanel({
               </div>
 
               <div className="rounded-2xl border border-line bg-paper/85 p-4">
-                <h3 className="flex items-center gap-1.5 text-[13px] font-medium text-ink">
-                  <Wrench className="h-3.5 w-3.5 text-cinnabar" aria-hidden="true" />
-                  免费修复
-                </h3>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="flex items-center gap-1.5 text-[13px] font-medium text-ink">
+                    <Wrench className="h-3.5 w-3.5 text-cinnabar" aria-hidden="true" />
+                    免费修复与任务导出
+                  </h3>
+                  <button
+                    type="button"
+                    disabled={Boolean(busy)}
+                    onClick={() => void exportRedrawJob()}
+                    className="rounded-full border border-line bg-paper-2/60 px-2.5 py-1 text-[11px] text-ink-2 hover:bg-paper-2 disabled:opacity-50"
+                  >
+                    导出重画任务包（0 费用）
+                  </button>
+                </div>
                 {selected.repairOptions.length === 0 ? (
                   <p className="mt-2 text-[12px] text-ink-3">这份报告没有可自动应用的免费修复。</p>
                 ) : (
