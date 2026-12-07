@@ -60,8 +60,11 @@ import { getPlatformPreset } from "./creator-flow/platform-presets";
 import {
   buildFallbackCreatorPlan,
   generateCreatorContentPlan,
+  getVideoDurationTier,
+  VIDEO_DURATION_TIERS,
   type CreatorContentPlan,
   type CreatorShotPlan,
+  type VideoDurationTierId,
 } from "./creator-flow/script-planner";
 import {
   buildStyleLockedPrompt,
@@ -205,6 +208,8 @@ export function LiveCreatorFlowPage({
   const [topicSummary, setTopicSummary] = useState("3 个实用工作流，轻松搞定日常重复工作！");
   const [editingTopic, setEditingTopic] = useState(false);
   const [primaryPlatform, setPrimaryPlatform] = useState<"douyin" | "xhs">("douyin");
+  const [durationTier, setDurationTier] = useState<VideoDurationTierId>("standard40");
+  const activeDurationTier = useMemo(() => getVideoDurationTier(durationTier), [durationTier]);
   const [stylePackId, setStylePackId] = useState<string>(CREATOR_STYLE_PACKS[0].id);
   const [directorId, setDirectorId] = useState<string>(AI_DIRECTORS[0].id);
   const activeDirector = useMemo(() => getAiDirectorById(directorId), [directorId]);
@@ -212,25 +217,28 @@ export function LiveCreatorFlowPage({
   const [subjectLock, setSubjectLock] = useState("");
   const [anchorFirstImage, setAnchorFirstImage] = useState(true);
 
-  // ② AI 策划与分镜（默认带出一套可立即编辑与预览的起手分镜，点「AI 拆解爆款分镜」可随时重拆）
+  // ② AI 策划与分镜（默认 30-45s 爆款标准 8 镜起手分镜，点「AI 拆解爆款分镜」可随时按当前时长挡位重拆）
   const [planning, setPlanning] = useState(false);
   const [plan, setPlan] = useState<CreatorContentPlan | null>(() =>
     buildFallbackCreatorPlan({
       topic: "普通人如何用 AI 提升工作效率？这 5 个技巧让你事半功倍",
-      shotCount: 4,
+      shotCount: 8,
     }),
   );
   const [expandedShotId, setExpandedShotId] = useState<string | null>(null);
   const [draggedShotId, setDraggedShotId] = useState<string | null>(null);
   const [statusNote, setStatusNote] = useState<string>("");
 
-  // 批量出图与首图锚定
+  // 批量出图与首图锚定 + 批量图生视频（I2V）
   const [shotMedia, setShotMedia] = useState<Record<string, ShotMediaState>>({});
   const [anchorImagePath, setAnchorImagePath] = useState<string | null>(null);
   const [generatingBatch, setGeneratingBatch] = useState(false);
   const [batchProgress, setBatchProgress] = useState<{ done: number; total: number } | null>(null);
   const cancelBatchRef = useRef(false);
   const activeJobIdRef = useRef<string | null>(null);
+  const [animatingBatch, setAnimatingBatch] = useState(false);
+  const [i2vProgress, setI2vProgress] = useState<{ done: number; total: number } | null>(null);
+  const cancelI2vRef = useRef(false);
 
   // 右栏：实时预览联动 + 质量/合规展开 + TTS + 渲染进度
   const [activeShotIndex, setActiveShotIndex] = useState(0);
@@ -510,7 +518,8 @@ export function LiveCreatorFlowPage({
         primaryPlatform,
         platforms: [primaryPlatform],
         stylePack,
-        shotCount: primaryPlatform === "xhs" ? 4 : 5,
+        shotCount: activeDurationTier.shotCount,
+        durationTier,
         subjectLock,
         director: activeDirector,
       });
@@ -533,7 +542,7 @@ export function LiveCreatorFlowPage({
     } finally {
       setPlanning(false);
     }
-  }, [activeDirector, primaryPlatform, stylePack, subjectLock, topic, topicSummary]);
+  }, [activeDirector, activeDurationTier.shotCount, durationTier, primaryPlatform, stylePack, subjectLock, topic, topicSummary]);
 
   const updateShot = useCallback((shotId: string, patch: Partial<CreatorShotPlan>) => {
     setPlan((prev) =>
@@ -545,7 +554,7 @@ export function LiveCreatorFlowPage({
 
   const addShot = useCallback(() => {
     setPlan((prev) => {
-      if (!prev || prev.shots.length >= 8) return prev;
+      if (!prev || prev.shots.length >= 12) return prev;
       const idx = prev.shots.length;
       return {
         ...prev,
@@ -554,9 +563,9 @@ export function LiveCreatorFlowPage({
           {
             id: `shot-${Date.now()}`,
             visualPrompt: `${prev.topic} — visual scene ${idx + 1}, crisp storytelling framing`,
-            caption: "【行动】现在就试试，马上看到变化！",
-            cardHeading: `步骤 0${idx + 1}`,
-            durationSec: 2.2,
+            caption: "【行动】照着这一步直接落到日常实操里，你会立刻看到完全不一样的变化！",
+            cardHeading: `步骤 ${String(idx + 1).padStart(2, "0")}`,
+            durationSec: 4.5,
             motion: "in",
           },
         ],
@@ -752,19 +761,24 @@ export function LiveCreatorFlowPage({
       .filter((item): item is { shot: CreatorShotPlan; path: string } => Boolean(item.path));
   }, [plan, shotMedia]);
 
+  const readyVideoCount = useMemo(() => {
+    if (!plan) return 0;
+    return plan.shots.filter((shot) => Boolean(shotMedia[shot.id]?.videoPath)).length;
+  }, [plan, shotMedia]);
+
   /** 关键镜一键图生视频（I2V）：调用已配置的视频服务将静态分镜图转为真动态 MP4，合成时自动混剪去 PPT 感 */
   const handleAnimateShotVideo = useCallback(
-    async (shot: CreatorShotPlan, idx: number) => {
+    async (shot: CreatorShotPlan, idx: number): Promise<boolean> => {
       const current = shotMedia[shot.id];
       if (!current?.imagePath) {
         setStatusNote(`第 ${idx + 1} 镜还没有出图，请先出图再转真视频。`);
-        return;
+        return false;
       }
       if (!inTauri) {
         setStatusNote("图生视频（I2V）需要在云章桌面端运行。");
-        return;
+        return false;
       }
-      if (current.videoStatus === "running") return;
+      if (current.videoStatus === "running") return false;
 
       setShotMedia((prev) => ({
         ...prev,
@@ -805,6 +819,7 @@ export function LiveCreatorFlowPage({
           },
         }));
         setStatusNote(`第 ${idx + 1} 镜已升级为真动态视频（I2V），点击「合成 MP4」将自动混剪进成片！`);
+        return true;
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         setShotMedia((prev) => ({
@@ -812,10 +827,57 @@ export function LiveCreatorFlowPage({
           [shot.id]: { ...prev[shot.id], videoStatus: "failed", videoError: msg },
         }));
         setStatusNote(`第 ${idx + 1} 镜图生视频失败：${msg}`);
+        return false;
       }
     },
     [primaryPreset.height, primaryPreset.width, shotMedia],
   );
+
+  /** 一键批量将已出图的分镜全部转为真动态视频（I2V），彻底告别静态图运镜 */
+  const handleBatchAnimateVideos = useCallback(async () => {
+    if (!plan || animatingBatch) return;
+    if (!inTauri) {
+      setStatusNote("批量图生视频（I2V）需要在云章桌面端运行。");
+      return;
+    }
+    const candidates = plan.shots
+      .map((shot, idx) => ({ shot, idx, media: shotMedia[shot.id] }))
+      .filter((item) => Boolean(item.media?.imagePath) && !item.media?.videoPath);
+    if (candidates.length === 0) {
+      const hasAnyImage = plan.shots.some((s) => Boolean(shotMedia[s.id]?.imagePath));
+      setStatusNote(
+        hasAnyImage
+          ? `全部分镜均已转为真动态视频（${readyVideoCount}/${plan.shots.length} 镜），可直接合成 MP4！`
+          : "请先点击「一键批量锁风格出图」，出图后再批量转真视频。",
+      );
+      return;
+    }
+
+    cancelI2vRef.current = false;
+    setAnimatingBatch(true);
+    setI2vProgress({ done: 0, total: candidates.length });
+    setStatusNote(`开始批量图生视频（I2V）：共 ${candidates.length} 镜，将依次调用已配置的视频模型生成真动态 MP4…`);
+
+    let ok = 0;
+    let processed = 0;
+    for (const { shot, idx } of candidates) {
+      if (cancelI2vRef.current) break;
+      const success = await handleAnimateShotVideo(shot, idx);
+      if (success) ok += 1;
+      processed += 1;
+      setI2vProgress({ done: processed, total: candidates.length });
+    }
+
+    setAnimatingBatch(false);
+    setI2vProgress(null);
+    setStatusNote(
+      cancelI2vRef.current
+        ? `已停止批量转真视频（本轮完成 ${ok}/${candidates.length} 镜）。`
+        : ok > 0
+          ? `批量图生视频完成（成功 ${ok}/${candidates.length} 镜），现在点击「合成 MP4」将全部使用真动态视频混剪！`
+          : "批量图生视频未成功，请前往「系统设置 → 模型中心」检查视频模型（Muse/Kling/Seedance 等）配置。",
+    );
+  }, [animatingBatch, handleAnimateShotVideo, plan, readyVideoCount, shotMedia]);
 
   const handleSynthesizeVoiceover = useCallback(async () => {
     if (!plan || synthesizingVoice) return;
@@ -1289,6 +1351,35 @@ export function LiveCreatorFlowPage({
                   </label>
                 </div>
 
+                {/* 目标时长挡位（默认 30-45s 爆款标准，支持 15-20s / 30-45s / 45-60s） */}
+                <div className="mt-3 flex flex-wrap items-center gap-2">
+                  <span className="text-[12px] font-medium text-[#777B83]">目标时长</span>
+                  {VIDEO_DURATION_TIERS.map((tier) => {
+                    const activeTier = tier.id === durationTier;
+                    return (
+                      <button
+                        key={tier.id}
+                        type="button"
+                        onClick={() => {
+                          setDurationTier(tier.id);
+                          setStatusNote(
+                            `已切换目标时长「${tier.rangeLabel} ${tier.label}」（自动拆解 ${tier.shotCount} 镜），点击「AI 拆解爆款分镜」立即按新时长重拆。`,
+                          );
+                        }}
+                        className={`inline-flex h-8 items-center gap-1.5 rounded-xl border px-3 text-[12px] font-medium transition-colors ${
+                          activeTier
+                            ? "border-[#FF7545] bg-[#FFF8F4] text-[#17191D]"
+                            : "border-[#E9E6E0] bg-white text-[#525866] hover:border-[#D5D0C7]"
+                        }`}
+                      >
+                        <Clock className={`h-3.5 w-3.5 ${activeTier ? "text-[#FF7545]" : "text-[#8C93A4]"}`} />
+                        <span>{tier.rangeLabel}</span>
+                        <span className="text-[11px] text-[#8C93A4]">{tier.label} · {tier.shotCount}镜</span>
+                      </button>
+                    );
+                  })}
+                </div>
+
                 {/* 视觉风格包横向缩略图条 */}
                 <div className="mt-4">
                   <div className="mb-2 flex items-center justify-between">
@@ -1424,6 +1515,41 @@ export function LiveCreatorFlowPage({
                               : readyImagePaths.length > 0
                                 ? `继续补全剩余出图 (${readyImagePaths.length}/${plan.shots.length})`
                                 : "一键批量锁风格出图"}
+                          </span>
+                        </button>
+                      )}
+
+                      {animatingBatch ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            cancelI2vRef.current = true;
+                            setStatusNote("正在停止后续镜头的图生视频任务（当前渲染中的镜头完成后停止）…");
+                          }}
+                          className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-rose-600 px-3.5 text-[12px] font-medium text-white hover:bg-rose-700"
+                        >
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          停止转真视频 ({i2vProgress?.done ?? 0}/{i2vProgress?.total ?? plan.shots.length})
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={readyImagePaths.length === 0 || generatingBatch}
+                          onClick={() => { void handleBatchAnimateVideos(); }}
+                          title="将已出图的分镜批量调用视频模型（I2V）转为真动态 MP4，合成时彻底告别图片运镜"
+                          className={`inline-flex h-9 items-center gap-1.5 rounded-xl px-3.5 text-[12px] font-medium transition-colors disabled:opacity-45 ${
+                            readyVideoCount >= plan.shots.length && plan.shots.length > 0
+                              ? "bg-emerald-600 text-white hover:bg-emerald-700"
+                              : "bg-[#FF7545] text-white hover:bg-[#F26434]"
+                          }`}
+                        >
+                          <Film className="h-3.5 w-3.5" />
+                          <span>
+                            {readyVideoCount >= plan.shots.length && plan.shots.length > 0
+                              ? `全镜已转真视频 (${readyVideoCount}/${plan.shots.length})`
+                              : readyVideoCount > 0
+                                ? `继续转真视频 (${readyVideoCount}/${plan.shots.length})`
+                                : "一键全镜转真视频 (I2V)"}
                           </span>
                         </button>
                       )}
@@ -1686,14 +1812,14 @@ export function LiveCreatorFlowPage({
                     <div className="flex items-center justify-between pt-1">
                       <button
                         type="button"
-                        disabled={plan.shots.length >= 8}
+                        disabled={plan.shots.length >= 12}
                         onClick={addShot}
                         className="inline-flex items-center gap-1 rounded-xl border border-dashed border-[#D8D3C9] px-3 py-1.5 text-[12px] text-[#525866] hover:border-[#17191D] hover:text-[#17191D] disabled:opacity-45"
                       >
                         <Plus className="h-3.5 w-3.5" /> 新增一个分镜
                       </button>
                       <span className="text-[11.5px] text-[#8C93A4]">
-                        预计总时长 {totalPreviewDuration.toFixed(1)}s · 已出图 {readyImagePaths.length}/{plan.shots.length}
+                        预计总时长 {totalPreviewDuration.toFixed(1)}s · 已出图 {readyImagePaths.length}/{plan.shots.length} · 真视频 {readyVideoCount}/{plan.shots.length}
                       </span>
                     </div>
                   </div>

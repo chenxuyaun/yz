@@ -41,12 +41,58 @@ export interface CreatorContentPlan {
   source: "llm" | "fallback";
 }
 
+export type VideoDurationTierId = "fast15" | "standard40" | "deep55";
+
+export interface VideoDurationTier {
+  id: VideoDurationTierId;
+  label: string;
+  rangeLabel: string;
+  shotCount: number;
+  targetTotalSec: number;
+  perShotSec: number;
+  captionCharRange: string;
+}
+
+export const VIDEO_DURATION_TIERS: VideoDurationTier[] = [
+  {
+    id: "fast15",
+    label: "快节奏",
+    rangeLabel: "15-20s",
+    shotCount: 5,
+    targetTotalSec: 18,
+    perShotSec: 3.6,
+    captionCharRange: "14-24",
+  },
+  {
+    id: "standard40",
+    label: "爆款标准",
+    rangeLabel: "30-45s",
+    shotCount: 8,
+    targetTotalSec: 38,
+    perShotSec: 4.8,
+    captionCharRange: "24-42",
+  },
+  {
+    id: "deep55",
+    label: "深度口播",
+    rangeLabel: "45-60s",
+    shotCount: 10,
+    targetTotalSec: 52,
+    perShotSec: 5.2,
+    captionCharRange: "28-48",
+  },
+];
+
+export function getVideoDurationTier(id: VideoDurationTierId): VideoDurationTier {
+  return VIDEO_DURATION_TIERS.find((t) => t.id === id) ?? VIDEO_DURATION_TIERS[1];
+}
+
 const DEFAULT_MOTIONS: VideoMotion[] = ["punch", "in", "kenburns", "out", "left", "right"];
 
 function clampDuration(value: unknown, fallback: number): number {
   const n = typeof value === "number" ? value : Number(value);
   if (!Number.isFinite(n)) return fallback;
-  return Math.round(Math.min(6, Math.max(1.2, n)) * 10) / 10;
+  return Math.round(Math.min(9.0, Math.max(1.8, n)) * 10) / 10;
 }
 
 function normalizeMotion(value: unknown, index: number): VideoMotion {
@@ -129,15 +175,15 @@ export function parseCreatorPlanResponse(
 
   const rawShots = Array.isArray(obj.shots) ? obj.shots : [];
   const shots: CreatorShotPlan[] = rawShots
-    .slice(0, 8)
+    .slice(0, 12)
     .map((item, index) => {
       const row = (item && typeof item === "object" ? item : {}) as Record<string, unknown>;
       return {
         id: `shot-${index + 1}`,
         visualPrompt: String(row.visualPrompt ?? "").trim() || `${topic} 的第 ${index + 1} 个具体视觉画面，主体清晰，景别明确`,
-        caption: String(row.caption ?? "").trim().slice(0, 42) || `第${index + 1}步：抓住【核心重点】`,
+        caption: String(row.caption ?? "").trim().slice(0, 80) || `第${index + 1}步：抓住【核心重点】`,
         cardHeading: String(row.cardHeading ?? "").trim().slice(0, 18) || `要点 0${index + 1}`,
-        durationSec: clampDuration(row.durationSec, index === 0 ? 2.2 : 2.5),
+        durationSec: clampDuration(row.durationSec, index === 0 ? 4.0 : 4.6),
         motion: normalizeMotion(row.motion, index),
       };
     })
@@ -170,7 +216,7 @@ export function parseCreatorPlanResponse(
     coverBadge,
     subjectLock: resolvedSubject,
     pinnedComment,
-    shots: shots.slice(0, Math.max(3, shotCount)),
+    shots: shots.slice(0, Math.max(3, Math.min(12, shotCount))),
     platformCopy: {
       xhs: {
         title: String(copyObj.xhs?.title ?? titles[0]).trim(),
@@ -202,54 +248,92 @@ export function buildFallbackCreatorPlan(input: {
 }): CreatorContentPlan {
   const topic = input.topic.trim() || "高效内容创作方法";
   const shortTopic = topic.slice(0, 14);
-  const count = Math.min(6, Math.max(3, input.shotCount));
+  const count = Math.min(12, Math.max(3, input.shotCount));
 
   const templates: Array<{ visual: string; caption: string; heading: string; dur: number; motion: VideoMotion }> = [
     {
       visual: `Close-up dramatic opening scene illustrating the core pain point of "${topic}", strong foreground focus, clear emotional contrast`,
-      caption: `90%的人做${shortTopic}，第一步就【踩坑了】`,
+      caption: `90%的人做${shortTopic}，其实在第一步就已经【踩坑了】，今天一条讲透底层逻辑`,
       heading: "为什么一直没效果",
-      dur: 2.2,
+      dur: 4.5,
       motion: "punch",
     },
     {
       visual: `Medium shot showing a clean visual comparison of wrong chaotic workflow versus structured method for "${topic}", crisp visual hierarchy`,
-      caption: `别再凭感觉堆内容，先锁住【核心结构】`,
+      caption: `别再凭感觉瞎堆素材，高手都是先锁住【核心结构】，把信息密度拉满`,
       heading: "先定结构再动手",
-      dur: 2.4,
+      dur: 4.6,
       motion: "in",
     },
     {
       visual: `Over-the-shoulder action shot demonstrating the key practical step of "${topic}", warm focused spotlight, tactile details`,
-      caption: `抓住前3秒【视觉钩子】，停留率立刻拉高`,
+      caption: `开头前3秒必须抛一个强反差【视觉钩子】，让刷到的人手指停下来`,
       heading: "前 3 秒决定生死",
-      dur: 2.5,
+      dur: 4.8,
       motion: "kenburns",
     },
     {
       visual: `Clean stylized scene illustrating consistent visual aesthetic and organized checklist for "${topic}", balanced framing`,
-      caption: `整套画面【风格统一】，算法才认你是专业号`,
+      caption: `整套画面保持【风格统一】，算法才会把你识别成垂直专业号持续推流`,
       heading: "统一风格建辨识度",
-      dur: 2.4,
+      dur: 4.8,
+      motion: "out",
+    },
+    {
+      visual: `Close-up hands-on demonstration of real workflow execution and key detail check for "${topic}", natural rim lighting`,
+      caption: `中段一定要给一个具体可抄的【实操动作】，观众觉得马上能用才会点收藏`,
+      heading: "给可抄的实操动作",
+      dur: 4.8,
+      motion: "left",
+    },
+    {
+      visual: `Wide editorial shot showing dramatic before-and-after transformation of "${topic}", clean composition, cinematic depth`,
+      caption: `把前后对比直接摆上屏幕，用真实【数据与画面】说话，比空讲道理强十倍`,
+      heading: "用前后对比建信任",
+      dur: 4.8,
+      motion: "right",
+    },
+    {
+      visual: `Dynamic medium close-up highlighting common pitfall avoidance checklist for "${topic}", crisp contrast, modern aesthetic`,
+      caption: `最容易翻车的细节是节奏拖沓，删掉所有【废话铺垫】，每四五秒切换一个新画面`,
+      heading: "删废话保完播率",
+      dur: 5.0,
+      motion: "in",
+    },
+    {
+      visual: `Atmospheric studio shot showing refined final outcome and confident creator reviewing work on "${topic}", warm golden hour light`,
+      caption: `照着这套模板跑一遍，你会发现出片效率和【完播数据】完全不是一个量级`,
+      heading: "跑通闭环看反馈",
+      dur: 4.8,
+      motion: "kenburns",
+    },
+    {
+      visual: `Clean minimalist summary card environment with subtle motion cues for "${topic}", high-clarity typography space`,
+      caption: `建议先把这条【点赞收藏】存起来，下一次动笔前直接对照着一条条打勾`,
+      heading: "收藏对照模板",
+      dur: 4.6,
       motion: "out",
     },
     {
       visual: `Uplifting finale shot showing finished results and satisfied creator outcome for "${topic}", bright hopeful lighting`,
-      caption: `照着这几步直接改，【点赞收藏】马上用起来`,
-      heading: "今天就能照做",
-      dur: 2.2,
+      caption: `你在做${shortTopic}时最卡哪一步？打在【评论区】，我挑高频问题下期直接拆解`,
+      heading: "评论区互动钩子",
+      dur: 4.6,
       motion: "left",
     },
   ];
 
-  const shots: CreatorShotPlan[] = templates.slice(0, count).map((item, idx) => ({
-    id: `shot-${idx + 1}`,
-    visualPrompt: item.visual,
-    caption: item.caption,
-    cardHeading: item.heading,
-    durationSec: item.dur,
-    motion: item.motion,
-  }));
+  const shots: CreatorShotPlan[] = Array.from({ length: count }, (_, idx) => {
+    const item = templates[idx % templates.length];
+    return {
+      id: `shot-${idx + 1}`,
+      visualPrompt: item.visual,
+      caption: item.caption,
+      cardHeading: item.heading,
+      durationSec: item.dur,
+      motion: item.motion,
+    };
+  });
 
   const summaryBody = shots.map((s, i) => `${i + 1}. ${s.cardHeading}：${s.caption.replace(/[【】]/g, "")}`).join("\n");
 
@@ -297,17 +381,21 @@ export async function generateCreatorContentPlan(input: {
   shotCount: number;
   subjectLock?: string;
   director?: AiDirectorProfile;
+  durationTier?: VideoDurationTierId;
 }): Promise<CreatorContentPlan> {
   const preset = getPlatformPreset(input.primaryPlatform);
   const platformNames = input.platforms.map((id) => getPlatformPreset(id).shortName).join("、");
   const director = input.director;
+  const tier = getVideoDurationTier(input.durationTier ?? "standard40");
+  const effectiveShotCount = input.shotCount || tier.shotCount;
+  const perShotSec = Math.round((tier.targetTotalSec / Math.max(1, effectiveShotCount)) * 10) / 10;
   const systemPrompt = [
     director
       ? director.scriptSystemDirective
       : "你是资深抖音/小红书短视频爆款总编。",
     "只输出一个紧凑合法 JSON（不要 Markdown 代码块和多余解释）：",
-    '{"titles":["痛点标题","反常识标题","干货标题"],"hookText":"前3秒钩子含【重点】","subjectLock":"简短主角外观锁定","shots":[{"visualPrompt":"concise English concrete scene (12-20 words)","caption":"中文口播含【重点】(≤16字)","cardHeading":"小标题(≤8字)","durationSec":2.2,"motion":"punch"}]}',
-    `要求：shots 必须正好输出 ${input.shotCount} 条，紧扣用户选题写具体内容（禁止泛泛套话），单镜推荐时长约 ${director?.pacingSec ?? 2.2} 秒，首镜 motion 为 ${director?.defaultMotion ?? "punch"}，其余从 in/out/kenburns/left/right 中选。`,
+    `{"titles":["痛点标题","反常识标题","干货标题"],"hookText":"前3秒钩子含【重点】","subjectLock":"简短主角外观锁定","shots":[{"visualPrompt":"concise English concrete scene (12-22 words)","caption":"中文口播含【重点】(${tier.captionCharRange}字)","cardHeading":"小标题(≤8字)","durationSec":${perShotSec},"motion":"punch"}]}`,
+    `要求：目标成片总时长约 ${tier.targetTotalSec} 秒（${tier.rangeLabel}），shots 必须正好输出 ${effectiveShotCount} 条，每镜口播写够 ${tier.captionCharRange} 个中文汉字（像真人自然口播，有干货有推进，严禁只写七八个字的空口号），单镜推荐时长约 ${perShotSec} 秒，首镜 motion 为 ${director?.defaultMotion ?? "punch"}，其余从 in/out/kenburns/left/right 中选。`,
     director?.bannedCliches?.length
       ? `严禁出现以下 AI 套话词：${director.bannedCliches.join("、")}。`
       : "",
@@ -318,12 +406,13 @@ export async function generateCreatorContentPlan(input: {
   const userPrompt = [
     `选题/素材：${input.topic}`,
     `主要产出形态：${preset.name}（目标发布平台：${platformNames}）`,
+    `目标视频时长：${tier.rangeLabel}（约 ${tier.targetTotalSec} 秒，共 ${effectiveShotCount} 镜）`,
     director ? `当前执导 AI 导演：${director.name}（${director.tagline}）` : "",
     `锁定视觉风格：${input.stylePack.name}（${input.stylePack.summary}）`,
     director?.visualBonusPrompt ? `导演镜头语言要求：${director.visualBonusPrompt}` : "",
     input.subjectLock?.trim() ? `固定主角/主体：${input.subjectLock.trim()}` : "固定主角/主体：请根据选题提炼一个贯穿全片的统一视觉主体（如人物外形或固定视觉元素）填到 subjectLock",
-    `分镜/配图数量：${input.shotCount} 镜`,
-    `JSON 结构示例：{"titles":["","",""],"hookText":"","coverTitle":"","coverSubtitle":"","coverBadge":"","subjectLock":"","shots":[{"visualPrompt":"","caption":"","cardHeading":"","durationSec":2.2,"motion":"punch"}],"platformCopy":{"xhs":{"title":"","body":"","tags":[""]},"douyin":{"title":"","caption":"","tags":[""]},"article":{"title":"","body":"","tags":[""]}}}`,
+    `分镜/配图数量：${effectiveShotCount} 镜`,
+    `JSON 结构示例：{"titles":["","",""],"hookText":"","coverTitle":"","coverSubtitle":"","coverBadge":"","subjectLock":"","shots":[{"visualPrompt":"","caption":"","cardHeading":"","durationSec":${perShotSec},"motion":"punch"}],"platformCopy":{"xhs":{"title":"","body":"","tags":[""]},"douyin":{"title":"","caption":"","tags":[""]},"article":{"title":"","body":"","tags":[""]}}}`,
   ]
     .filter(Boolean)
     .join("\n");
@@ -331,7 +420,7 @@ export async function generateCreatorContentPlan(input: {
   try {
     const reply = await chatComplete(userPrompt, systemPrompt);
     if (reply?.text) {
-      const parsed = parseCreatorPlanResponse(reply.text, input.topic, input.shotCount, input.subjectLock);
+      const parsed = parseCreatorPlanResponse(reply.text, input.topic, effectiveShotCount, input.subjectLock);
       if (parsed) return parsed;
     }
   } catch {
@@ -340,7 +429,7 @@ export async function generateCreatorContentPlan(input: {
 
   return buildFallbackCreatorPlan({
     topic: input.topic,
-    shotCount: input.shotCount,
+    shotCount: effectiveShotCount,
     subjectLock: input.subjectLock,
   });
 }

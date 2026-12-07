@@ -24,7 +24,7 @@ export function buildNarrationScript(shots: CreatorShotPlan[]): string {
 }
 
 /**
- * 按口播总时长与各镜字数权重自动分配每镜秒数（钳制在 1.4–5.0s），
+ * 按口播总时长与各镜字数权重自动分配每镜秒数（钳制在 1.8–9.0s，支持 30-60s 长口播），
  * 消除「字念完了画面还干停着」的 PPT 感。
  */
 export function computePacedShotDurations(
@@ -44,7 +44,7 @@ export function computePacedShotDurations(
 
   return weights.map((w) => {
     const raw = (w / totalWeight) * safeTotal;
-    const clamped = Math.min(5.0, Math.max(1.4, raw));
+    const clamped = Math.min(9.0, Math.max(1.8, raw));
     return Math.round(clamped * 10) / 10;
   });
 }

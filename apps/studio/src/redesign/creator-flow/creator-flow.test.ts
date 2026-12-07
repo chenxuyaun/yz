@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { AI_DIRECTORS, getAiDirectorById } from "./ai-directors";
 import { buildStyleLockedPrompt, CREATOR_STYLE_PACKS, getStylePackById } from "./style-packs";
-import { buildFallbackCreatorPlan, parseCreatorPlanResponse } from "./script-planner";
+import { buildFallbackCreatorPlan, getVideoDurationTier, parseCreatorPlanResponse, VIDEO_DURATION_TIERS } from "./script-planner";
 import { CREATOR_PLATFORM_PRESETS, getPlatformPreset } from "./platform-presets";
 import { replaceAllComplianceIssues, scanCreatorPlanCompliance } from "./compliance-checker";
 import { buildNarrationScript, computePacedShotDurations } from "./tts-voiceover";
@@ -63,9 +63,9 @@ describe("creator-flow style packs & script planner", () => {
     expect(parsed).not.toBeNull();
     expect(parsed?.source).toBe("llm");
     expect(parsed?.shots).toHaveLength(3);
-    expect(parsed?.shots[0].durationSec).toBe(1.2); // clamped min
+    expect(parsed?.shots[0].durationSec).toBe(1.8); // clamped min
     expect(parsed?.shots[0].motion).toBe("punch"); // fallback to index 0 motion
-    expect(parsed?.shots[2].durationSec).toBe(6); // clamped max
+    expect(parsed?.shots[2].durationSec).toBe(9); // clamped max
     expect(parsed?.platformCopy.xhs.tags).toEqual(["干货", "爆款"]);
   });
 
@@ -164,5 +164,29 @@ describe("creator-flow style packs & script planner", () => {
     expect(parsed?.source).toBe("llm");
     expect(parsed?.shots.length).toBeGreaterThanOrEqual(2);
     expect(parsed?.shots[0].caption).toContain("去班味");
+  });
+
+  it("supports 30-60s duration tiers and paces 48s voiceover across 8 shots without clipping", () => {
+    expect(VIDEO_DURATION_TIERS).toHaveLength(3);
+    const std = getVideoDurationTier("standard40");
+    expect(std.shotCount).toBe(8);
+    const plan8 = buildFallbackCreatorPlan({ topic: "AI 短视频实操", shotCount: std.shotCount });
+    expect(plan8.shots).toHaveLength(8);
+    const totalSec = plan8.shots.reduce((sum, s) => sum + s.durationSec, 0);
+    expect(totalSec).toBeGreaterThanOrEqual(34);
+    expect(totalSec).toBeLessThanOrEqual(45);
+
+    const deep = getVideoDurationTier("deep55");
+    const plan10 = buildFallbackCreatorPlan({ topic: "AI 短视频实操", shotCount: deep.shotCount });
+    expect(plan10.shots).toHaveLength(10);
+    const totalDeep = plan10.shots.reduce((sum, s) => sum + s.durationSec, 0);
+    expect(totalDeep).toBeGreaterThanOrEqual(45);
+    expect(totalDeep).toBeLessThanOrEqual(60);
+
+    const paced48 = computePacedShotDurations(plan8.shots, 48.0);
+    expect(paced48).toHaveLength(8);
+    const pacedSum = paced48.reduce((a, b) => a + b, 0);
+    expect(pacedSum).toBeGreaterThanOrEqual(46.0);
+    expect(pacedSum).toBeLessThanOrEqual(50.0);
   });
 });
