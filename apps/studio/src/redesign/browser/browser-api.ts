@@ -1,0 +1,119 @@
+/**
+ * 云章内置浏览器 Tauri IPC / RPC 客户端封装。
+ */
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { isTauriEnv, saiosRpc } from "../../saios/saios-api";
+import type {
+  BrowserActionRisk,
+  BrowserBounds,
+  BrowserPageSnapshot,
+  BrowserStateSnapshot,
+} from "./browser-types";
+
+export const browserApi = {
+  isDesktopSupported: (): boolean => isTauriEnv(),
+
+  state: (): Promise<BrowserStateSnapshot> => saiosRpc("browser_state"),
+
+  openTab: (params?: {
+    url?: string;
+    bounds?: BrowserBounds;
+    show?: boolean;
+  }): Promise<BrowserStateSnapshot> => saiosRpc("browser_open_tab", params ?? {}),
+
+  navigate: (url: string, tabId?: string): Promise<BrowserStateSnapshot> =>
+    saiosRpc("browser_navigate", { url, tabId: tabId ?? null }),
+
+  selectTab: (tabId: string): Promise<BrowserStateSnapshot> =>
+    saiosRpc("browser_select_tab", { tabId }),
+
+  closeTab: (tabId: string): Promise<BrowserStateSnapshot> =>
+    saiosRpc("browser_close_tab", { tabId }),
+
+  setBounds: (bounds: BrowserBounds): Promise<BrowserStateSnapshot> =>
+    saiosRpc("browser_set_bounds", { bounds }),
+
+  setVisible: (visible: boolean): Promise<BrowserStateSnapshot> =>
+    saiosRpc("browser_set_visible", { visible }),
+
+  toggleDetach: (detach?: boolean): Promise<BrowserStateSnapshot> =>
+    saiosRpc("browser_toggle_detach", { detach: detach ?? null }),
+
+  historyAction: (
+    action: "back" | "forward" | "reload",
+    tabId?: string,
+  ): Promise<{ ok: boolean }> =>
+    saiosRpc("browser_history_action", { action, tabId: tabId ?? null }),
+
+  snapshot: (tabId?: string): Promise<BrowserPageSnapshot> =>
+    saiosRpc("browser_snapshot", { tabId: tabId ?? null }),
+
+  screenshot: (
+    tabId?: string,
+    quality = 76,
+  ): Promise<{ tabId: string; mime: string; dataUrl: string }> =>
+    saiosRpc("browser_screenshot", { tabId: tabId ?? null, quality }),
+
+  click: (params: {
+    refId?: string;
+    x?: number;
+    y?: number;
+    tabId?: string;
+  }): Promise<{ ok: boolean; x: number; y: number }> =>
+    saiosRpc("browser_click", {
+      refId: params.refId ?? null,
+      x: params.x ?? null,
+      y: params.y ?? null,
+      tabId: params.tabId ?? null,
+    }),
+
+  type: (params: {
+    refId: string;
+    text: string;
+    clear?: boolean;
+    pressEnter?: boolean;
+    tabId?: string;
+  }): Promise<{ ok: boolean; chars: number }> =>
+    saiosRpc("browser_type", {
+      refId: params.refId,
+      text: params.text,
+      clear: params.clear ?? true,
+      pressEnter: params.pressEnter ?? false,
+      tabId: params.tabId ?? null,
+    }),
+
+  scroll: (deltaY: number, tabId?: string): Promise<{ ok: boolean }> =>
+    saiosRpc("browser_scroll", { deltaY, tabId: tabId ?? null }),
+
+  uploadFiles: (params: {
+    files: string[];
+    refId?: string;
+    selector?: string;
+    tabId?: string;
+  }): Promise<{ ok: boolean; uploadedCount: number; files: string[] }> =>
+    saiosRpc("browser_upload_files", {
+      files: params.files,
+      refId: params.refId ?? null,
+      selector: params.selector ?? null,
+      tabId: params.tabId ?? null,
+    }),
+
+  evalJs: <T = unknown>(expression: string, tabId?: string): Promise<T> =>
+    saiosRpc("browser_eval", { expression, tabId: tabId ?? null }),
+
+  classifyRisk: (
+    action: string,
+    targetLabel: string,
+    text = "",
+  ): Promise<BrowserActionRisk> =>
+    saiosRpc("browser_classify_risk", { action, targetLabel, text }),
+
+  listenState: async (
+    handler: (snap: BrowserStateSnapshot) => void,
+  ): Promise<UnlistenFn> => {
+    if (!isTauriEnv()) return () => {};
+    return listen<BrowserStateSnapshot>("browser:state", (ev) => {
+      if (ev.payload) handler(ev.payload);
+    });
+  },
+};

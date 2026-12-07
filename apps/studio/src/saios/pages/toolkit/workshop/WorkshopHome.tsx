@@ -70,6 +70,7 @@ const TOOL_ICONS: Record<string, typeof Image> = {
   novel: BookOpen,
   video: Clapperboard,
   music: Music2,
+  "wechat-article": BookOpen,
   tasks: ListChecks,
 };
 
@@ -86,6 +87,7 @@ const MEDIUM_ICONS: Record<WorkMedium, typeof Image> = {
   knowledge: Database,
   dialogue: MessageSquare,
   presentation: Presentation,
+  "wechat-article": BookOpen,
 };
 
 function toolIcon(toolId: string) {

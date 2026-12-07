@@ -14,7 +14,8 @@
     "test:workspace": "node scripts/workspace-regression.mjs",
     "preview": "vite preview",
     "test:regression": "node scripts/regression.mjs",
-    "verify": "node scripts/verify.mjs"
+    "verify": "node scripts/verify.mjs",
+    "test:prompt-api": "node scripts/prompt-library-api-acceptance.mjs"
   },
   "dependencies": {
     "@dnd-kit/helpers": "^0.5.3",

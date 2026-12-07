@@ -5,25 +5,31 @@ import {
   getColorResource,
   getLayoutResource,
   getStyleResource,
+  getToneResource,
   handrawColorCategories,
   handrawImageSrc,
   handrawLayoutCategories,
   handrawStyleCategories,
+  handrawToneCategories,
   isValidColorId,
   isValidLayoutId,
   isValidStyleId,
+  isValidToneId,
   readHandrawCombos,
   readHandrawFavorites,
+  resolveStyleAlias,
   saveHandrawCombo,
   searchHandrawColors,
   searchHandrawLayouts,
   searchHandrawStyles,
+  searchHandrawTones,
   toggleHandrawFavorite,
   FREE_LAYOUT_ID,
   HANDRAW_COLORS,
   HANDRAW_LAYOUTS,
   HANDRAW_RESOURCE_VERSION,
   HANDRAW_STYLES,
+  HANDRAW_TONES,
   NATURAL_COLOR_ID,
 } from "./handraw-resources";
 
@@ -37,28 +43,34 @@ beforeEach(() => {
   };
 });
 
-describe("资源目录（固定版本快照）", () => {
-  it("全量 372 画风 / 170 图型 / 36 配色，编号唯一", () => {
-    expect(HANDRAW_STYLES).toHaveLength(372);
+describe("资源目录（handraw-client v2.0.0 固定版本快照）", () => {
+  it("全量 221 免费版权清理画风 / 170 图型 / 36 配色 / 16 影调，编号唯一", () => {
+    expect(HANDRAW_STYLES).toHaveLength(221);
     expect(HANDRAW_LAYOUTS).toHaveLength(170);
     expect(HANDRAW_COLORS).toHaveLength(36);
-    expect(new Set(HANDRAW_STYLES.map((style) => style.id)).size).toBe(372);
+    expect(HANDRAW_TONES).toHaveLength(16);
+    expect(new Set(HANDRAW_STYLES.map((style) => style.id)).size).toBe(221);
     expect(new Set(HANDRAW_LAYOUTS.map((layout) => layout.id)).size).toBe(170);
     expect(new Set(HANDRAW_COLORS.map((color) => color.id)).size).toBe(36);
+    expect(new Set(HANDRAW_TONES.map((tone) => tone.id)).size).toBe(16);
   });
 
-  it("保留原编号与署名，缺特征文本的画风用英文名兜底", () => {
-    const fb4 = getStyleResource("FB-004");
-    expect(fb4?.category).toBe("经典绘本叙事");
-    expect(fb4?.image).toContain("FB/FB-004.webp");
-    const fa3 = getStyleResource("FA-003");
-    expect(fa3?.reference.length ?? 0).toBeGreaterThan(0);
+  it("保留原编号与署名，支持旧编号别名映射与影调目录", () => {
+    const fb7 = getStyleResource("FB-007");
+    expect(fb7?.category).toBe("经典绘本叙事");
+    expect(fb7?.image).toContain("FB/FB-007.webp");
+    const fa2 = getStyleResource("FA-002");
+    expect(fa2?.reference.length ?? 0).toBeGreaterThan(0);
+    expect(resolveStyleAlias("002")).toBe("FA-002");
     for (const style of HANDRAW_STYLES) {
       expect(Boolean(style.featuresZh) || style.enName.length > 0).toBe(true);
     }
     expect(getLayoutResource("SC-001")?.zhName).toContain("社媒");
+    expect(getLayoutResource("SC-001")?.promptZh.length ?? 0).toBeGreaterThan(20);
     expect(getColorResource("C-10")?.zhName).toBe("鼠尾草绿");
-    expect(HANDRAW_RESOURCE_VERSION).toMatch(/^handraw@/);
+    expect(getToneResource("T-01")?.zhName).toBe("高调");
+    expect(isValidToneId("T-16")).toBe(true);
+    expect(HANDRAW_RESOURCE_VERSION).toMatch(/^handraw@v2\.0\.0/);
   });
 
   it("伪编号与样图 URL", () => {
@@ -69,33 +81,35 @@ describe("资源目录（固定版本快照）", () => {
   });
 
   it("分类清单非空", () => {
-    expect(handrawStyleCategories().length).toBeGreaterThanOrEqual(9);
+    expect(handrawStyleCategories().length).toBeGreaterThanOrEqual(8);
     expect(handrawLayoutCategories()).toContain("漫画分镜");
     expect(handrawColorCategories()).toContain("经典蓝系");
+    expect(handrawToneCategories().length).toBeGreaterThanOrEqual(2);
   });
 });
 
 describe("编号 / 名称 / 参考 / 分类检索", () => {
-  it("按编号检索画风与图型、配色", () => {
-    expect(searchHandrawStyles({ query: "fb-004" }).map((style) => style.id)).toContain("FB-004");
+  it("按编号检索画风与图型、配色、影调", () => {
+    expect(searchHandrawStyles({ query: "fb-007" }).map((style) => style.id)).toContain("FB-007");
     expect(searchHandrawLayouts({ query: "SC-001" }).map((layout) => layout.id)).toContain("SC-001");
     expect(searchHandrawColors({ query: "鼠尾草" }).map((color) => color.id)).toContain("C-10");
+    expect(searchHandrawTones({ query: "高调" }).map((tone) => tone.id)).toContain("T-01");
   });
 
   it("按参考作者（别名）与分类检索", () => {
-    expect(searchHandrawStyles({ query: "Sempé" }).map((style) => style.id)).toContain("FA-003");
+    expect(searchHandrawStyles({ query: "Steinberg" }).map((style) => style.id)).toContain("FA-002");
     const storyboard = searchHandrawLayouts({ category: "漫画分镜" });
     expect(storyboard.length).toBeGreaterThan(0);
     expect(storyboard.every((layout) => layout.category === "漫画分镜")).toBe(true);
   });
 
   it("收藏筛选与收藏开关", () => {
-    toggleHandrawFavorite("style", "FA-001");
-    expect(readHandrawFavorites().style).toContain("FA-001");
+    toggleHandrawFavorite("style", "FA-002");
+    expect(readHandrawFavorites().style).toContain("FA-002");
     const onlyFavorites = searchHandrawStyles({ favoritesOnly: true }, readHandrawFavorites().style);
-    expect(onlyFavorites.map((style) => style.id)).toContain("FA-001");
-    toggleHandrawFavorite("style", "FA-001");
-    expect(readHandrawFavorites().style).not.toContain("FA-001");
+    expect(onlyFavorites.map((style) => style.id)).toContain("FA-002");
+    toggleHandrawFavorite("style", "FA-002");
+    expect(readHandrawFavorites().style).not.toContain("FA-002");
     // 目录外编号不进收藏
     toggleHandrawFavorite("style", "XX-999");
     expect(readHandrawFavorites().style).not.toContain("XX-999");
@@ -105,7 +119,7 @@ describe("编号 / 名称 / 参考 / 分类检索", () => {
 describe("中英文提示词组合", () => {
   const base = {
     themeZh: "旧书交换日，两个人在窗边交换书本",
-    styleId: "FB-004",
+    styleId: "FB-007",
     layoutId: "SC-001",
     colorId: "C-10",
     usage: "titled-cover" as const,
@@ -114,7 +128,7 @@ describe("中英文提示词组合", () => {
   it("带标题封面：上部留标题区，文字由画布排版", () => {
     const result = composeHanddrawPrompts(base);
     expect(result.promptZh).toContain("画面主题：旧书交换日");
-    expect(result.promptZh).toContain("FB-004".length ? "手绘画风：" : "");
+    expect(result.promptZh).toContain("手绘画风：");
     expect(result.promptZh).toContain("文字将由画布另行排版");
     expect(result.warnings).toEqual([]);
   });

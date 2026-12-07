@@ -3,6 +3,8 @@ import { useCallback, useState } from "react";
 import { ToolkitBusinessTool } from "./toolkit/ToolkitBusinessTool";
 import { ToolkitHanddrawTool } from "./toolkit/ToolkitHanddrawTool";
 import { ToolkitPresentationTool } from "./toolkit/ToolkitPresentationTool";
+import { ToolkitWechatTool } from "./toolkit/ToolkitWechatTool";
+import type { WechatCoCreateSeed } from "../../lib/api-creator";
 import { WorkshopHome } from "./toolkit/workshop/WorkshopHome";
 import {
   consumePageContext,
@@ -19,9 +21,10 @@ const VIEW_TITLES: Record<WorkshopToolViewId, string> = {
   ppt: "客户提案与报价",
   handdraw: "手绘宣传封面",
   quote: "接单报价",
+  wechat: "公众号爆文共创",
 };
 
-const CONTEXT_VIEW_IDS: WorkshopToolViewId[] = ["ppt", "handdraw", "quote"];
+const CONTEXT_VIEW_IDS: WorkshopToolViewId[] = ["ppt", "handdraw", "quote", "wechat"];
 
 interface WorkshopToolViewState {
   viewId: WorkshopToolViewId;
@@ -30,18 +33,29 @@ interface WorkshopToolViewState {
   draftId?: string;
   /** PPT 工程 ID：从统一作品列表重开演示文稿工程。 */
   pptProjectId?: string;
+  wechatArticleId?: string;
+  wechatSeed?: WechatCoCreateSeed;
   seq: number;
 }
 
 function readInitialView(): WorkshopToolViewState | null {
   // 深链：navigateWithContext("toolkit", { tool: "ppt", pptProjectId: "…" })
-  const ctx = consumePageContext<{ tool?: string; prefill?: string; draftId?: string; pptProjectId?: string }>("toolkit");
+  const ctx = consumePageContext<{
+    tool?: string;
+    prefill?: string;
+    draftId?: string;
+    pptProjectId?: string;
+    wechatArticleId?: string;
+    wechatSeed?: WechatCoCreateSeed;
+  }>("toolkit");
   if (ctx?.tool && CONTEXT_VIEW_IDS.includes(ctx.tool as WorkshopToolViewId)) {
     return {
       viewId: ctx.tool as WorkshopToolViewId,
       prefill: ctx.prefill,
       draftId: ctx.draftId,
       pptProjectId: ctx.pptProjectId,
+      wechatArticleId: ctx.wechatArticleId,
+      wechatSeed: ctx.wechatSeed,
       seq: 0,
     };
   }
@@ -94,6 +108,15 @@ export function SaiosToolkitPage() {
         )}
         {view.viewId === "quote" && (
           <ToolkitBusinessTool key={view.seq} initialProject={view.prefill} />
+        )}
+        {view.viewId === "wechat" && (
+          <ToolkitWechatTool
+            key={view.seq}
+            initialBrief={view.prefill}
+            recipeDraftId={view.draftId}
+            wechatArticleId={view.wechatArticleId}
+            wechatSeed={view.wechatSeed}
+          />
         )}
       </div>
     );

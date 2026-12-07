@@ -1,14 +1,15 @@
 /** 本地视频合成：调用 Rust `render_video`（ffmpeg 本地跑，不联网、不调用付费服务）。 */
 import { inTauri, invoke, openDialog, saveDialog } from "./api-base";
 
-export type VideoMotion = "none" | "in" | "out" | "left" | "right";
-export type VideoTransition = "fade" | "none" | "slide" | "up" | "zoom";
+export type VideoMotion = "none" | "in" | "out" | "left" | "right" | "punch" | "kenburns";
+export type VideoTransition = "fade" | "none" | "slide" | "up" | "zoom" | "flash" | "wipe" | "dissolve";
+export type VideoSubtitlePreset = "classic" | "douyin" | "xhs" | "cinema";
 
 export interface VideoClipInput {
   path: string;
   duration: number;
   motion: VideoMotion;
-  /** 烧进画面的字幕（可空） */
+  /** 烧进画面的字幕（可空；支持用【关键词】触发高亮） */
   caption?: string;
 }
 
@@ -18,13 +19,19 @@ export interface VideoPlan {
   height: number;
   fps: number;
   transition: VideoTransition;
-  /** xfade 转场（slide/up/zoom）的重叠时长（0.1–3.0 秒）；缺省 0.6，后端与总时长/SRT 同源 */
+  /** xfade 转场（slide/up/zoom/flash/wipe/dissolve）的重叠时长（0.1–3.0 秒）；缺省 0.6，后端与总时长/字幕同源 */
   transitionDuration?: number | null;
   music?: string | null;
   /** 配乐音量（0–1.5，1 = 原声）；合成时结尾自动淡出 1.2 秒 */
   musicVolume?: number | null;
   /** cover = 铺满裁切；contain = 完整显示留黑边 */
   fit?: "cover" | "contain";
+  /** 字幕网感预设：classic（默认 SRT）| douyin | xhs | cinema */
+  subtitlePreset?: VideoSubtitlePreset | null;
+  /** 前 3 秒钩子标题条（非空时自动启用 ASS 顶栏动效） */
+  hookText?: string | null;
+  /** 口播配音文件路径（可空）；与配乐同时存在时自动压低 BGM */
+  voiceover?: string | null;
 }
 
 export interface VideoResult {

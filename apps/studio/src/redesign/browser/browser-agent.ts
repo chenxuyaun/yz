@@ -1,0 +1,743 @@
+/**
+ * 云章 AI 浏览器执行规划器、创作平台书签库、对话直执意图识别与安全门禁。
+ * 借鉴 vercel-labs/agent-browser 与 browser-use/jev-ultrafast 的动态索引动作空间（@e1..@eN）。
+ */
+import { saiosRpc } from "../../saios/saios-api";
+import { browserApi } from "./browser-api";
+import type {
+  BrowserActionRisk,
+  BrowserAgentAction,
+  BrowserAgentActionType,
+  BrowserAgentStepRecord,
+  BrowserBookmark,
+  BrowserPageSnapshot,
+  BrowserPauseReason,
+} from "./browser-types";
+
+const BOOKMARKS_KEY = "yuncai.browser.bookmarks.v1";
+
+export const BUILTIN_BROWSER_BOOKMARKS: BrowserBookmark[] = [
+  {
+    id: "bm-xhs",
+    name: "小红书创作平台",
+    url: "https://creator.xiaohongshu.com/publish/publish",
+    category: "图文与短视频发版",
+    builtin: true,
+  },
+  {
+    id: "bm-wechat",
+    name: "微信公众号后台",
+    url: "https://mp.weixin.qq.com/",
+    category: "长文与封面发版",
+    builtin: true,
+  },
+  {
+    id: "bm-douyin",
+    name: "抖音创作者中心",
+    url: "https://creator.douyin.com/creator-micro/content/upload",
+    category: "图文与短视频发版",
+    builtin: true,
+  },
+  {
+    id: "bm-bili",
+    name: "B站创作中心",
+    url: "https://member.bilibili.com/platform/upload/video/frame",
+    category: "图文与短视频发版",
+    builtin: true,
+  },
+  {
+    id: "bm-zhihu",
+    name: "知乎创作中心",
+    url: "https://www.zhihu.com/creator",
+    category: "长文与封面发版",
+    builtin: true,
+  },
+  {
+    id: "bm-qidian",
+    name: "起点作家专区",
+    url: "https://write.qq.com/",
+    category: "网文连载发版",
+    builtin: true,
+  },
+  {
+    id: "bm-fanqie",
+    name: "番茄作家专区",
+    url: "https://fanqienovel.com/main/writer/",
+    category: "网文连载发版",
+    builtin: true,
+  },
+  {
+    id: "bm-bing",
+    name: "必应搜索",
+    url: "https://www.bing.com/",
+    category: "资料与灵感检索",
+    builtin: true,
+  },
+];
+
+export function readBrowserBookmarks(): BrowserBookmark[] {
+  if (typeof localStorage === "undefined") return BUILTIN_BROWSER_BOOKMARKS;
+  try {
+    const raw = localStorage.getItem(BOOKMARKS_KEY);
+    if (!raw) return BUILTIN_BROWSER_BOOKMARKS;
+    const custom = JSON.parse(raw) as unknown;
+    if (!Array.isArray(custom)) return BUILTIN_BROWSER_BOOKMARKS;
+    const validCustom = custom.filter(
+      (b): b is BrowserBookmark =>
+        Boolean(b && typeof b === "object" && typeof (b as BrowserBookmark).url === "string" && typeof (b as BrowserBookmark).name === "string"),
+    );
+    return [...validCustom, ...BUILTIN_BROWSER_BOOKMARKS];
+  } catch {
+    return BUILTIN_BROWSER_BOOKMARKS;
+  }
+}
+
+export function addCustomBookmark(name: string, url: string, category = "我的收藏"): BrowserBookmark[] {
+  const cleanName = name.trim();
+  const cleanUrl = url.trim();
+  if (!cleanName || !cleanUrl) return readBrowserBookmarks();
+  const existingCustom = readBrowserBookmarks().filter((b) => !b.builtin);
+  const next: BrowserBookmark = {
+    id: `bm-u-${Date.now().toString(36)}`,
+    name: cleanName,
+    url: cleanUrl,
+    category,
+    builtin: false,
+  };
+  const updated = [next, ...existingCustom.filter((b) => b.url !== cleanUrl)].slice(0, 40);
+  if (typeof localStorage !== "undefined") {
+    try {
+      localStorage.setItem(BOOKMARKS_KEY, JSON.stringify(updated));
+    } catch {
+      // ignore
+    }
+  }
+  return [...updated, ...BUILTIN_BROWSER_BOOKMARKS];
+}
+
+export function deleteCustomBookmark(id: string): BrowserBookmark[] {
+  const updated = readBrowserBookmarks().filter((b) => !b.builtin && b.id !== id);
+  if (typeof localStorage !== "undefined") {
+    try {
+      localStorage.setItem(BOOKMARKS_KEY, JSON.stringify(updated));
+    } catch {
+      // ignore
+    }
+  }
+  return [...updated, ...BUILTIN_BROWSER_BOOKMARKS];
+}
+
+// ── 高危动作分类（与 Rust browser_engine::classify_action_risk 对齐） ──────
+
+const HIGH_RISK_ZH = [
+  "发布", "发表", "群发", "立即发布", "确认发布", "提交发布", "正式发布",
+  "投稿", "立即投稿", "发布笔记", "发布作品", "发布视频", "发布文章",
+  "删除", "永久删除", "清空", "注销", "解绑",
+  "支付", "立即支付", "付款", "结算", "下单", "充值", "提现",
+];
+const HIGH_RISK_EN = [
+  "publish", "post now", "submit order", "pay now", "checkout", "delete permanently",
+];
+
+export function classifyBrowserActionRiskLocal(
+  action: BrowserAgentActionType,
+  targetLabel: string,
+  text = "",
+): BrowserActionRisk {
+  const combined = `${targetLabel} ${text}`.toLowerCase();
+  if (action === "click") {
+    for (const kw of HIGH_RISK_ZH) {
+      if (combined.includes(kw)) {
+        return {
+          requiresApproval: true,
+          riskLevel: "high",
+          reason: `命中外发/不可逆关键词「${kw}」，需由你在确认卡点击批准后再执行。`,
+        };
+      }
+    }
+    for (const kw of HIGH_RISK_EN) {
+      if (combined.includes(kw)) {
+        return {
+          requiresApproval: true,
+          riskLevel: "high",
+          reason: `命中外发/不可逆关键词「${kw}」，需由你批准后再执行。`,
+        };
+      }
+    }
+  }
+  return {
+    requiresApproval: false,
+    riskLevel: "low",
+    reason: "常规浏览/填表/素材准备动作",
+  };
+}
+
+// ── 对话中枢自然语言浏览器指令路由 ────────────────────────────────────────
+
+export interface DialogueBrowserIntent {
+  url: string;
+  goal: string;
+  platformName: string;
+  autoRun: boolean;
+}
+
+const PLATFORM_HINTS: { re: RegExp; name: string; url: string }[] = [
+  { re: /小红书/, name: "小红书创作平台", url: "https://creator.xiaohongshu.com/publish/publish" },
+  { re: /公众号|微信后台/, name: "微信公众号后台", url: "https://mp.weixin.qq.com/" },
+  { re: /抖音/, name: "抖音创作者中心", url: "https://creator.douyin.com/creator-micro/content/upload" },
+  { re: /b站|哔哩哔哩|bilibili/i, name: "B站创作中心", url: "https://member.bilibili.com/platform/upload/video/frame" },
+  { re: /知乎/, name: "知乎创作中心", url: "https://www.zhihu.com/creator" },
+  { re: /起点/, name: "起点作家专区", url: "https://write.qq.com/" },
+  { re: /番茄/, name: "番茄作家专区", url: "https://fanqienovel.com/main/writer/" },
+];
+
+/**
+ * 识别用户在「对话」输入框中发出的内置浏览器指令（如「用内置浏览器打开小红书帮我填草稿」「打开浏览器去 https://...」）。
+ * 只有明确提及浏览器或明确要求去某平台打开/上传/发版时才命中，避免误截普通聊天。
+ */
+export function detectDialogueBrowserIntent(raw: string): DialogueBrowserIntent | null {
+  const text = raw.trim();
+  if (!text) return null;
+  const mentionsBrowser = /(内置浏览器|浏览器打开|用浏览器|打开网页|去网页|网页执行)/.test(text);
+  const explicitUrl = text.match(/https?:\/\/[^\s"'<>）)]+/i)?.[0] ?? "";
+  const platform = PLATFORM_HINTS.find((p) => p.re.test(text));
+  const publishAction = /(发布到|发到|上传到|去.*(发布|上传|填草稿|打开后台))/.test(text);
+
+  if (!mentionsBrowser && !(platform && publishAction)) {
+    return null;
+  }
+
+  const url = explicitUrl || platform?.url || "https://www.bing.com/";
+  const platformName = platform?.name || (explicitUrl ? new URL(explicitUrl).hostname : "内置浏览器");
+  // 若仅是「打开某网页」则只打开页面；若包含具体操作意图（填、搜、上传、发布、提取）则自动挂起目标
+  const hasActionGoal = /(帮我|搜索|搜一下|提取|抓取|填写|上传|发布|草稿|点击|登录|分析)/.test(text);
+  return {
+    url,
+    goal: hasActionGoal ? text : "",
+    platformName,
+    autoRun: false, // 安全默认：带入任务目标到右侧执行台，由用户确认或点「开始执行」
+  };
+}
+
+// ── 动态索引快照压缩（@e1..@eN）与 LLM 动作规划 ──────────────────────────
+
+export function formatSnapshotForLlm(snapshot: BrowserPageSnapshot, maxElements = 60): string {
+  const elems = snapshot.elements.slice(0, maxElements).map((el) => {
+    const bits: string[] = [`[${el.refId}] <${el.tag}${el.inputType ? ` type=${el.inputType}` : ""}>`];
+    if (el.label) bits.push(`"${el.label}"`);
+    if (el.placeholder) bits.push(`placeholder="${el.placeholder}"`);
+    if (el.value) bits.push(`val="${el.value}"`);
+    if (el.isFileInput) bits.push("(FILE_INPUT)");
+    if (el.disabled) bits.push("(DISABLED)");
+    return bits.join(" ");
+  });
+  return [
+    `当前网址: ${snapshot.url}`,
+    `页面标题: ${snapshot.title}`,
+    `登录提示: ${snapshot.hasLoginPrompt ? "是" : "否"} | 验证码/人机验证: ${snapshot.hasCaptchaOrVerify ? "是" : "否"}`,
+    `可交互元素索引（共 ${snapshot.elements.length} 个，展示前 ${elems.length} 个）:`,
+    elems.join("\n") || "（无可见交互元素）",
+    `页面正文摘录:`,
+    snapshot.textSummary.slice(0, 1400) || "（空白）",
+  ].join("\n");
+}
+
+function extractJsonObject(raw: string): string {
+  const cleaned = raw
+    .trim()
+    // 兼容模型只输出开头 ```json 未输出结尾 ``` 或混入思考标签的情况
+    .replace(/<think>[\s\S]*?<\/think>/gi, "")
+    .replace(/^```(?:json)?\s*/i, "")
+    .replace(/\s*```$/i, "")
+    .trim();
+  const fenced = raw.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  const candidate = fenced ? fenced[1].trim() : cleaned;
+  const s = candidate.indexOf("{");
+  const e = candidate.lastIndexOf("}");
+  if (s !== -1 && e > s) {
+    return candidate.slice(s, e + 1).replace(/,\s*([}\]])/g, "$1");
+  }
+  return candidate;
+}
+
+/** 修复模型在 JSON 字符串中误输出的非法 Windows 反斜杠（如 C:\Users\...）或原始控制换行。 */
+function repairLooseJson(jsonStr: string): string {
+  let out = "";
+  let inStr = false;
+  let i = 0;
+  while (i < jsonStr.length) {
+    const ch = jsonStr[i];
+    if (!inStr) {
+      if (ch === '"') inStr = true;
+      out += ch;
+      i += 1;
+      continue;
+    }
+    if (ch === "\\") {
+      const next = jsonStr[i + 1] ?? "";
+      if ('"\\/bfnrtu'.includes(next)) {
+        out += ch + next;
+        i += 2;
+      } else {
+        // 非法转义（如 \U、\a、\云）补成双反斜杠
+        out += "\\\\";
+        i += 1;
+      }
+      continue;
+    }
+    if (ch === "\n") {
+      out += "\\n";
+      i += 1;
+      continue;
+    }
+    if (ch === "\r") {
+      i += 1;
+      continue;
+    }
+    if (ch === '"') {
+      inStr = false;
+    }
+    out += ch;
+    i += 1;
+  }
+  return out;
+}
+
+export function resolveDraftPlaceholders(
+  action: BrowserAgentAction,
+  ctx: { draftTitle?: string; draftBody?: string; attachedFiles?: string[] },
+): BrowserAgentAction {
+  let text = action.text;
+  if (typeof text === "string") {
+    if (ctx.draftTitle) {
+      text = text.replace(/\{\{\s*DRAFT_TITLE\s*\}\}/g, ctx.draftTitle);
+    }
+    if (ctx.draftBody) {
+      text = text.replace(/\{\{\s*DRAFT_BODY\s*\}\}/g, ctx.draftBody);
+    }
+  }
+  const files =
+    action.action === "upload_files" && (!action.files || action.files.length === 0) && ctx.attachedFiles?.length
+      ? [...ctx.attachedFiles]
+      : action.files;
+  return { ...action, text, files };
+}
+
+export function parsePlannedBrowserAction(rawContent: string): BrowserAgentAction {
+  const extracted = extractJsonObject(rawContent);
+  let parsed: Partial<BrowserAgentAction>;
+  try {
+    parsed = JSON.parse(extracted) as Partial<BrowserAgentAction>;
+  } catch {
+    parsed = JSON.parse(repairLooseJson(extracted)) as Partial<BrowserAgentAction>;
+  }
+  const allowed: BrowserAgentActionType[] = [
+    "navigate",
+    "click",
+    "type",
+    "upload_files",
+    "scroll",
+    "wait",
+    "done",
+    "ask_human",
+  ];
+  const action = allowed.includes(parsed.action as BrowserAgentActionType)
+    ? (parsed.action as BrowserAgentActionType)
+    : "ask_human";
+  const rawX = typeof parsed.x === "number" && Number.isFinite(parsed.x) ? parsed.x : undefined;
+  const rawY = typeof parsed.y === "number" && Number.isFinite(parsed.y) ? parsed.y : undefined;
+  const coordSpace = parsed.coordSpace === "viewport" ? "viewport" : "norm1000";
+  return {
+    action,
+    refId: typeof parsed.refId === "string" ? parsed.refId.replace(/^@/, "").trim() : undefined,
+    x: rawX,
+    y: rawY,
+    coordSpace: rawX !== undefined && rawY !== undefined ? coordSpace : undefined,
+    url: typeof parsed.url === "string" ? parsed.url.trim() : undefined,
+    text: typeof parsed.text === "string" ? parsed.text : undefined,
+    clear: typeof parsed.clear === "boolean" ? parsed.clear : true,
+    pressEnter: typeof parsed.pressEnter === "boolean" ? parsed.pressEnter : false,
+    files: Array.isArray(parsed.files) ? parsed.files.map(String) : undefined,
+    deltaY: typeof parsed.deltaY === "number" ? parsed.deltaY : undefined,
+    thought: typeof parsed.thought === "string" ? parsed.thought.trim() : "",
+    summary: typeof parsed.summary === "string" && parsed.summary.trim()
+      ? parsed.summary.trim()
+      : `执行 ${action}`,
+  };
+}
+
+/**
+ * 将视觉模型输出的归一化坐标（0-1000）或视口像素坐标安全换算为 CDP 视口物理点击坐标。
+ */
+export function resolveClickCoordinates(
+  action: Pick<BrowserAgentAction, "x" | "y" | "coordSpace">,
+  viewport: { width: number; height: number },
+): { x: number; y: number } | null {
+  if (typeof action.x !== "number" || typeof action.y !== "number") return null;
+  if (!Number.isFinite(action.x) || !Number.isFinite(action.y)) return null;
+  const vw = Math.max(100, viewport.width || 1280);
+  const vh = Math.max(100, viewport.height || 720);
+  const px = action.coordSpace === "viewport" ? action.x : (action.x / 1000) * vw;
+  const py = action.coordSpace === "viewport" ? action.y : (action.y / 1000) * vh;
+  return {
+    x: Math.round(Math.min(vw - 2, Math.max(2, px))),
+    y: Math.round(Math.min(vh - 2, Math.max(2, py))),
+  };
+}
+
+/**
+ * 幂等 Set-of-Mark (SoM) 标注截屏：
+ * 1) 在当前视口内所有 @e1..@eN 可交互元素上临时绘制高对比编号框；
+ * 2) 通过 WebView2 原生 CDP 截屏并读取逻辑视口宽高；
+ * 3) finally 中立即移除全部标注层，确保后续点击与原页面 DOM 零污染。
+ */
+export async function captureSetOfMarkScreenshot(
+  snapshot: BrowserPageSnapshot,
+  tabId?: string,
+): Promise<{ dataUrl: string; viewport: { width: number; height: number } }> {
+  const boxes = snapshot.elements
+    .filter((el) => el.width > 2 && el.height > 2)
+    .slice(0, 60)
+    .map((el) => ({
+      id: el.refId,
+      x: Math.round(el.x),
+      y: Math.round(el.y),
+      w: Math.round(el.width),
+      h: Math.round(el.height),
+    }));
+
+  const injectScript = `(() => {
+    const old = document.getElementById("__yuncai_som_layer");
+    if (old) old.remove();
+    const layer = document.createElement("div");
+    layer.id = "__yuncai_som_layer";
+    layer.style.cssText = "position:fixed;inset:0;pointer-events:none;z-index:2147483647;overflow:hidden;";
+    const vw = window.innerWidth || 1280;
+    const vh = window.innerHeight || 720;
+    const items = ${JSON.stringify(boxes)};
+    for (const b of items) {
+      const left = Math.round(b.x - b.w / 2);
+      const top = Math.round(b.y - b.h / 2);
+      if (left + b.w < 0 || top + b.h < 0 || left > vw || top > vh) continue;
+      const box = document.createElement("div");
+      box.style.cssText = "position:fixed;box-sizing:border-box;border:1.5px solid #FF5533;background:rgba(255,85,51,0.06);border-radius:3px;";
+      box.style.left = Math.max(0, left) + "px";
+      box.style.top = Math.max(0, top) + "px";
+      box.style.width = Math.max(4, Math.min(b.w, vw - Math.max(0, left))) + "px";
+      box.style.height = Math.max(4, Math.min(b.h, vh - Math.max(0, top))) + "px";
+      const tag = document.createElement("span");
+      tag.textContent = b.id;
+      tag.style.cssText = "position:absolute;left:-1px;top:-14px;background:#FF5533;color:#fff;font:700 10px/12px ui-monospace,monospace;padding:1px 3px;border-radius:2px;white-space:nowrap;";
+      if (top < 16) tag.style.top = "0px";
+      box.appendChild(tag);
+      layer.appendChild(box);
+    }
+    document.documentElement.appendChild(layer);
+    return { width: vw, height: vh };
+  })()`;
+
+  const cleanupScript = `(() => { const el = document.getElementById("__yuncai_som_layer"); if (el) el.remove(); return true; })()`;
+
+  let viewport = { width: 1280, height: 720 };
+  try {
+    const res = await browserApi.evalJs(injectScript, tabId);
+    const val = (res as { value?: { width?: number; height?: number } } | null | undefined)?.value;
+    if (val?.width && val?.height) {
+      viewport = { width: val.width, height: val.height };
+    }
+    const shot = await browserApi.screenshot(tabId, 72);
+    return { dataUrl: shot.dataUrl, viewport };
+  } finally {
+    await browserApi.evalJs(cleanupScript, tabId).catch(() => {});
+  }
+}
+
+export async function planNextBrowserAction(params: {
+  goal: string;
+  snapshot: BrowserPageSnapshot;
+  attachedFiles: string[];
+  draftTitle?: string;
+  draftBody?: string;
+  history: BrowserAgentStepRecord[];
+  visionMode?: boolean;
+  screenshotDataUrl?: string;
+  onVisionFallback?: (reason: string) => void;
+}): Promise<BrowserAgentAction> {
+  const historyLines = params.history
+    .slice(-8)
+    .map((h) => `第${h.stepNo}步 [${h.action}/${h.status}] ${h.summary} -> ${h.detail}`)
+    .join("\n");
+
+  const assetHints: string[] = [];
+  if (params.draftTitle) {
+    assetHints.push(`待填标题（在 type 的 text 中可直接写 "{{DRAFT_TITLE}}" 自动代入）：${params.draftTitle}`);
+  }
+  if (params.draftBody) {
+    assetHints.push(`待填正文（在 type 的 text 中可直接写 "{{DRAFT_BODY}}" 自动代入）：${params.draftBody.slice(0, 300)}`);
+  }
+  if (params.attachedFiles.length > 0) {
+    const names = params.attachedFiles.map((f) => f.split(/[\\/]/).pop() || f).join("、");
+    assetHints.push(`已挂载 ${params.attachedFiles.length} 个本地素材（${names}）：调用 action="upload_files" 时无需填写 files 字段，系统自动传入全部已挂载文件。`);
+  }
+
+  const useVision = Boolean(params.visionMode && params.screenshotDataUrl);
+  const visionRule = useVision
+    ? `\n8. 【视觉 Set-of-Mark 模式已开启】附带截图上已用红框标出 e1..eN 编号。优先使用 refId；若画面中存在未标号的图标按钮、自定义弹窗关闭按钮或 Canvas 控件，可直接返回坐标点击："action":"click","x":500,"y":320（x/y 为 0-1000 归一化画面坐标，左上角 0,0，右下角 1000,1000）。`
+    : "";
+
+  const baseMessages: { role: string; content: string }[] = [
+    {
+      role: "system",
+      content: `你是云章内置浏览器的执行智能体。每次只规划【下一步】原子动作，必须直接输出一个简短合法的单行纯 JSON 对象（不要 \`\`\`json 代码块，不要额外解释，thought 不超过 20 字）：
+{"thought":"简短推理","summary":"一句话说明","action":"navigate|click|type|upload_files|scroll|wait|done|ask_human","refId":"e1","text":"{{DRAFT_TITLE}}","clear":true}
+硬性规则：
+1. 若页面出现扫码登录、短信登录或任何验证码/滑块/人机验证，必须立即返回 action="ask_human" 请用户在可见浏览器中亲自处理，严禁尝试绕过。
+2. 【严禁点击「上传图片」「上传视频」「选择文件」按钮！】上传本地素材时，绝对不要 click 这些按钮（会弹出系统文件框），直接对标记为 (FILE_INPUT) 的 <input type=file> 调用 action="upload_files"（无需填 files 字段，系统自动注入）！若要上传图片但当前页停在「上传视频」（FILE_INPUT 只含 mp4/mov），先 click 「上传图文」Tab，下一步直接调用 action="upload_files"。
+3. 填写带入的标题或正文时，直接返回 "text":"{{DRAFT_TITLE}}" 或 "text":"{{DRAFT_BODY}}"，系统会自动原样填入完整文案（零转义错误）。
+4. 若页面出现新手引导气泡（如「我知道了」），先 click 关闭后再继续。
+5. 向富文本正文框（TipTap/ProseMirror/Quill）追加内容时设置 "clear":false，系统自动把光标移至文末。
+6. 如用户目标含“发布/投稿/发表”，填完标题正文后直接规划 click 底部发布按钮（含 <xhs-publish-btn>），系统会在点击前自动弹出人工确认卡拦截。
+7. 已完成目标则返回 action="done"。${visionRule}`,
+    },
+    {
+      role: "user",
+      content: [
+        `用户目标：${params.goal}`,
+        assetHints.length ? `\n云章带入的创作素材：\n${assetHints.join("\n")}` : "",
+        historyLines ? `\n已执行步骤：\n${historyLines}` : "",
+        `\n当前浏览器页面状态：\n${formatSnapshotForLlm(params.snapshot)}`,
+      ]
+        .filter(Boolean)
+        .join("\n"),
+    },
+  ];
+
+  // 优先读取「模型中心」当前默认对话服务，避免被旧的 model-router.json 路由到失效的本地代理或错误模型名
+  let defaultProviderId: string | undefined;
+  let defaultProviderModel: string | undefined;
+  try {
+    const mp = await saiosRpc<{
+      defaultId?: string;
+      providers?: { id: string; model: string; kind?: string }[];
+    }>("model_providers");
+    const list = mp?.providers ?? [];
+    const chosen =
+      (mp?.defaultId ? list.find((p) => p.id === mp.defaultId) : undefined) ??
+      list.find((p) => (p.kind || "chat") === "chat");
+    if (chosen?.id && chosen?.model) {
+      defaultProviderId = chosen.id;
+      defaultProviderModel = chosen.model;
+    }
+  } catch {
+    // 浏览器预览或无模型中心时回落后端默认路由
+  }
+
+  let lastRaw = "";
+  let sendVisionImage = useVision;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const messages =
+      attempt === 0
+        ? baseMessages
+        : [
+            ...baseMessages,
+            { role: "assistant", content: lastRaw.slice(0, 400) },
+            {
+              role: "user",
+              content:
+                "上一次返回不是合法完整 JSON。请只输出一个极简合法单行 JSON（以 { 开头以 } 结尾，不要代码块，text 可用 {{DRAFT_TITLE}} 或 {{DRAFT_BODY}}，upload_files 不要写文件路径）。",
+            },
+          ];
+    let resp: { content?: string } | undefined;
+    try {
+      resp = await saiosRpc<{ content?: string }>("chat_complete_v2", {
+        messages,
+        providerId: defaultProviderId ?? null,
+        model: defaultProviderModel ?? null,
+        maxTokens: null,
+        temperature: 0.1,
+        imageDataUrls: sendVisionImage && params.screenshotDataUrl ? [params.screenshotDataUrl] : null,
+      });
+    } catch (err) {
+      if (sendVisionImage) {
+        sendVisionImage = false;
+        const msg = err instanceof Error ? err.message : String(err);
+        params.onVisionFallback?.(`当前默认对话模型暂不支持视觉看图，已自动回落 DOM 索引模式（${msg.slice(0, 60)}）`);
+        resp = await saiosRpc<{ content?: string }>("chat_complete_v2", {
+          messages,
+          providerId: defaultProviderId ?? null,
+          model: defaultProviderModel ?? null,
+          maxTokens: null,
+          temperature: 0.1,
+        });
+      } else {
+        throw err;
+      }
+    }
+    lastRaw = resp?.content || "";
+    try {
+      const planned = parsePlannedBrowserAction(lastRaw);
+      return resolveDraftPlaceholders(planned, {
+        draftTitle: params.draftTitle,
+        draftBody: params.draftBody,
+        attachedFiles: params.attachedFiles,
+      });
+    } catch (err) {
+      if (attempt === 1) throw err;
+    }
+  }
+  return resolveDraftPlaceholders(parsePlannedBrowserAction(lastRaw), {
+    draftTitle: params.draftTitle,
+    draftBody: params.draftBody,
+    attachedFiles: params.attachedFiles,
+  });
+}
+
+export interface BrowserStepOutcome {
+  status: "executed" | "done" | "paused" | "failed";
+  pauseReason?: BrowserPauseReason;
+  pauseMessage?: string;
+  pendingAction?: BrowserAgentAction;
+  detail: string;
+}
+
+/** 执行单个已规划的浏览器动作（默认在进入高危动作前强制拦截，approved=true 才放行）。 */
+export async function executePlannedBrowserAction(params: {
+  action: BrowserAgentAction;
+  snapshot: BrowserPageSnapshot;
+  approved?: boolean;
+  tabId?: string;
+  viewport?: { width: number; height: number };
+}): Promise<BrowserStepOutcome> {
+  const { action, snapshot, approved = false, tabId, viewport } = params;
+
+  if (action.action === "done") {
+    return { status: "done", detail: action.summary };
+  }
+  if (action.action === "ask_human") {
+    const reason: BrowserPauseReason = snapshot.hasCaptchaOrVerify ? "captcha_or_verify" : "login";
+    return {
+      status: "paused",
+      pauseReason: reason,
+      pauseMessage: action.summary || "当前步骤需要你在可见内置浏览器中亲自处理，完成后点击「继续执行」。",
+      pendingAction: action,
+      detail: action.summary,
+    };
+  }
+
+  // 安全门禁：在任何非导航动作前检查验证码 / 登录拦截
+  if (action.action !== "navigate" && snapshot.hasCaptchaOrVerify) {
+    return {
+      status: "paused",
+      pauseReason: "captcha_or_verify",
+      pauseMessage: "检测到人机验证 / 验证码，已自动暂停。请在左侧内置浏览器中亲自完成验证后点击「继续执行」。",
+      pendingAction: action,
+      detail: "命中人机验证门禁，等待人工完成",
+    };
+  }
+  if (action.action !== "navigate" && snapshot.hasLoginPrompt && !approved) {
+    return {
+      status: "paused",
+      pauseReason: "login",
+      pauseMessage: "当前页面需要登录账号。请直接在左侧内置浏览器中扫码或登录（登录态会自动持久化），完成后点击「继续执行」。",
+      pendingAction: action,
+      detail: "命中登录门禁，等待人工登录",
+    };
+  }
+
+  // 高危外发动作门禁（点击发布/提交/删除/支付前强制人工确认）
+  const targetElem = action.refId
+    ? snapshot.elements.find((e) => e.refId === action.refId)
+    : undefined;
+  const risk = classifyBrowserActionRiskLocal(
+    action.action,
+    targetElem?.label || action.summary,
+    action.text || "",
+  );
+  if (risk.requiresApproval && !approved) {
+    return {
+      status: "paused",
+      pauseReason: "approval",
+      pauseMessage: `${risk.reason}（目标：${targetElem?.label || action.summary}）`,
+      pendingAction: action,
+      detail: risk.reason,
+    };
+  }
+
+  // 执行真实 WebView2 CDP 动作
+  try {
+    switch (action.action) {
+      case "navigate": {
+        if (!action.url) return { status: "failed", detail: "缺少导航网址" };
+        await browserApi.navigate(action.url, tabId);
+        return { status: "executed", detail: `已导航至 ${action.url}` };
+      }
+      case "click": {
+        if (action.refId) {
+          await browserApi.click({ refId: action.refId, tabId });
+          return {
+            status: "executed",
+            detail: `已点击 [${action.refId}] ${targetElem?.label || ""}`.trim(),
+          };
+        }
+        const coords = resolveClickCoordinates(action, viewport ?? { width: 1280, height: 720 });
+        if (coords) {
+          await browserApi.click({ x: coords.x, y: coords.y, tabId });
+          return {
+            status: "executed",
+            detail: `已坐标点击 (${coords.x}, ${coords.y}) ${action.summary || ""}`.trim(),
+          };
+        }
+        return { status: "failed", detail: "缺少点击元素编号 refId 或坐标 (x, y)" };
+      }
+      case "type": {
+        if (!action.refId) return { status: "failed", detail: "缺少输入框编号 refId" };
+        const res = await browserApi.type({
+          refId: action.refId,
+          text: action.text || "",
+          clear: action.clear ?? true,
+          pressEnter: action.pressEnter ?? false,
+          tabId,
+        });
+        return {
+          status: "executed",
+          detail: `已在 [${action.refId}] 输入 ${res.chars} 字`,
+        };
+      }
+      case "upload_files": {
+        let files = action.files ?? [];
+        if (files.length === 0) return { status: "failed", detail: "没有待上传的本地文件，请先在右侧挂载作品" };
+        // 抖音/小红书视频上传框只接受视频文件，若同时挂了 .mp4 和 .webp/.jpg 封面图会导致页面一直卡在「加载中」
+        const videoFiles = files.filter((f) => /\.(mp4|mov|webm|mkv)$/i.test(f));
+        const labelLower = `${targetElem?.label ?? ""} ${action.summary ?? ""}`.toLowerCase();
+        if (videoFiles.length > 0 && videoFiles.length < files.length && !/图文|图片|封面|image/.test(labelLower)) {
+          files = videoFiles;
+        }
+        const res = await browserApi.uploadFiles({
+          files,
+          refId: action.refId,
+          tabId,
+        });
+        return {
+          status: "executed",
+          detail: `已直传 ${res.uploadedCount} 个本地文件到上传控件`,
+        };
+      }
+      case "scroll": {
+        const dy = action.deltaY ?? 600;
+        await browserApi.scroll(dy, tabId);
+        return { status: "executed", detail: `已滚动页面 ${dy}px` };
+      }
+      case "wait": {
+        await new Promise((r) => setTimeout(r, 1500));
+        return { status: "executed", detail: "已等待页面加载完成" };
+      }
+      default:
+        return { status: "failed", detail: `未知动作：${String(action.action)}` };
+    }
+  } catch (err) {
+    return {
+      status: "failed",
+      detail: err instanceof Error ? err.message : String(err),
+    };
+  }
+}

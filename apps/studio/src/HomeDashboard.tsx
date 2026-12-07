@@ -36,27 +36,38 @@ import { createProject } from "./lib/workspace/project.model";
 import "./home.css";
 import "./home-chrome.css";
 import "./saios/saios.css";
+import "./saios/dialogue-redesign.css";
+import "./saios/dialogue-source-theme.css";
+import "./saios/settings-redesign.css";
 import { PageErrorBoundary } from "./saios/PageErrorBoundary";
-import { useCloseRequested } from "./saios/use-close-requested";
 import { normalizeSaiosPageId, type SaiosPageId } from "./saios/saios-types";
 import {
   type AgentOsOverview,
   type DshSkillEntry,
   type JobRecord,
   type KnowledgeDoc,
+  type DialogueThread,
   type ModelRouterOverview,
   type NovelBook,
   type SystemMetrics,
-  applySaiosTheme,
+  formatUnixTime,
   navigateWithContext,
   normalizeHarnessOutcomeBucket,
   saiosRpc,
+  saiosAssetUrl,
   useSaiosInit,
 } from "./saios/saios-api";
+import { ReferenceSidebar } from "./saios/pages/dialogue/ReferenceSidebar";
 
 const SaiosDialoguePage = lazy(() => import("./saios/pages/SaiosDialoguePage").then((m) => ({ default: m.SaiosDialoguePage })));
 const WorksBrowserDialog = lazy(() => import("./components/works/works-browser-dialog.component"));
 const SaiosSettingsPage = lazy(() => import("./saios/pages/SaiosSettingsPage").then((m) => ({ default: m.SaiosSettingsPage })));
+const SaiosAgentPlazaPage = lazy(() => import("./saios/pages/SaiosAgentPlazaPage").then((m) => ({ default: m.SaiosAgentPlazaPage })));
+const SaiosToolMarketPage = lazy(() => import("./saios/pages/SaiosToolMarketPage").then((m) => ({ default: m.SaiosToolMarketPage })));
+const SaiosToolkitPage = lazy(() => import("./saios/pages/SaiosToolkitPage").then((m) => ({ default: m.SaiosToolkitPage })));
+const SaiosKnowledgePage = lazy(() => import("./saios/pages/SaiosKnowledgePage").then((m) => ({ default: m.SaiosKnowledgePage })));
+const SaiosTaskCenterPage = lazy(() => import("./saios/pages/SaiosTaskCenterPage").then((m) => ({ default: m.SaiosTaskCenterPage })));
+const SaiosResourcePage = lazy(() => import("./saios/pages/SaiosResourcePage").then((m) => ({ default: m.SaiosResourcePage })));
 
 // 产品收口开关：只留「对话 + 系统设置」。其余顶栏与导航保留实现但不再展示，
 // 需要时可以一行改回 false 恢复（后续按需物理删除）。
@@ -106,6 +117,10 @@ type DashboardTask = {
 
 
 const CREATIVE_PAGE_SET = new Set<SaiosPageId>(["image", "video", "drawing", "music", "comic", "novel", "character"]);
+const ROUTABLE_PAGE_SET = new Set<SaiosPageId>([
+  "home", "dialogue", "image", "video", "drawing", "music", "comic", "novel", "character",
+  "agents", "tools", "toolkit", "knowledge", "tasks", "resources", "settings",
+]);
 const ENGINE_PAGE_SET = new Set<SaiosPageId>([
   "runtime",
   "agent-os",
@@ -126,6 +141,18 @@ const navSearchItems = [
 
 const imageUrl = (name: string) => (name.startsWith("/") ? name : "/home/" + name);
 
+function threadPreviewPath(thread: DialogueThread): string | null {
+  for (const message of [...thread.messages].reverse()) {
+    const imagePath = message.media?.find(
+      (item) => item.kind === "image" && item.status === "done" && item.filePath && !item.fileMissing,
+    )?.filePath;
+    if (imagePath) return imagePath;
+    const attachmentPath = message.attachedImages?.at(-1);
+    if (attachmentPath) return attachmentPath;
+  }
+  return null;
+}
+
 type LiveSearchItem = { label: string; kind: string; page: SaiosPageId; ctx?: Record<string, unknown> };
 
 const QUICK_CARDS: {
@@ -144,19 +171,19 @@ const QUICK_CARDS: {
 ];
 
 function HomeDashboard() {
-  // P0-1 关窗未保存保护：真实桌面入口（本组件）常驻监听，切页也不丢拦截。
-  useCloseRequested();
   const params = useParams({ strict: false }) as { pageId?: string };
   const navigate = useNavigate();
   // 默认首页直达对话（Chat-First）；显式访问 /home 等路由仍原样可达。
   const requestedPage: SaiosPageId = params.pageId ? normalizeSaiosPageId(params.pageId) : "dialogue";
-  // 产品收口：只保留「对话 + 系统设置」。其余页面深链一律回落到对话。
-  // 断言放宽为 SaiosPageId：保留原有「home」等分支的类型可达性（那些分支在收口态下不会命中）
-  const activePage = (requestedPage === "settings" ? "settings" : "dialogue") as SaiosPageId;
+  // 对话是默认入口；真实存在的工作室路由必须可达，尤其是作品列表的“继续编辑”。
+  const activePage = ROUTABLE_PAGE_SET.has(requestedPage) ? requestedPage : "dialogue";
   const [collapsed, setCollapsed] = useState(false);
   const [creativeOpen, setCreativeOpen] = useState(false);
   const [engineOpen, setEngineOpen] = useState(false);
   const [tasks, setTasks] = useState<DashboardTask[]>([]);
+  const [settingsThreads, setSettingsThreads] = useState<DialogueThread[]>([]);
+  const [settingsThreadsLoading, setSettingsThreadsLoading] = useState(false);
+  const [settingsRouter, setSettingsRouter] = useState<ModelRouterOverview | null>(null);
   const [taskTab, setTaskTab] = useState<TaskState>("running");
   const [heroPrompt, setHeroPrompt] = useState("");
   const [workspaceSnap, setWorkspaceSnap] = useState<CrossMediaWorkspaceSnapshot | null>(null);
@@ -213,14 +240,27 @@ function HomeDashboard() {
   const setActivePage = selectPage;
 
   useEffect(() => {
+    if (activePage !== "settings") return;
+    let cancelled = false;
+    setSettingsThreadsLoading(true);
+    void Promise.allSettled([
+      saiosRpc<{ threads: DialogueThread[] }>("saios_dialogue_list"),
+      saiosRpc<ModelRouterOverview>("model_router_overview"),
+    ]).then(([threadsResult, routerResult]) => {
+      if (cancelled) return;
+      if (threadsResult.status === "fulfilled") setSettingsThreads(threadsResult.value.threads ?? []);
+      if (routerResult.status === "fulfilled") setSettingsRouter(routerResult.value);
+    }).finally(() => {
+      if (!cancelled) setSettingsThreadsLoading(false);
+    });
+    return () => { cancelled = true; };
+  }, [activePage]);
+
+  useEffect(() => {
     sidebarNavRef.current?.querySelector(".is-active")?.scrollIntoView({ block: "nearest" });
   }, [activePage, creativeOpen, engineOpen]);
 
   useEffect(() => {
-    applySaiosTheme(
-      localStorage.getItem("saios:mode") || undefined,
-      localStorage.getItem("saios:accent") || undefined,
-    );
     const onNav = (ev: Event) => {
       const target = (ev as CustomEvent<SaiosPageId>).detail;
       if (target) selectPage(target);
@@ -527,7 +567,45 @@ function HomeDashboard() {
   const sidebarActive: SaiosPageId = activePage;
 
   return (
-    <div className={collapsed ? "studio-shell is-collapsed" : "studio-shell"}>
+    <div className={`studio-shell ${collapsed ? "is-collapsed" : ""} ${activePage === "dialogue" ? "is-dialogue-redesign" : ""} ${activePage === "settings" ? "is-settings-redesign" : ""}`}>
+      {activePage === "settings" && (
+        <ReferenceSidebar
+          threads={settingsThreads}
+          loading={settingsThreadsLoading}
+          selectedModel={settingsRouter?.router.primaryModel || settingsThreads[0]?.model || "自动选择模型"}
+          online={settingsRouter?.magpieOnline ?? false}
+          busy={false}
+          isThreadBusy={() => false}
+          getPreviewPath={threadPreviewPath}
+          formatTime={formatUnixTime}
+          assetUrl={saiosAssetUrl}
+          onSelectThread={(threadId) => {
+            void selectPage("dialogue").then(() => window.setTimeout(() => {
+              window.dispatchEvent(new CustomEvent("saios:dialogue-select-thread", { detail: threadId }));
+            }, 60));
+          }}
+          onNewThread={() => {
+            void selectPage("dialogue").then(() => window.setTimeout(() => {
+              window.dispatchEvent(new CustomEvent("saios:dialogue-new"));
+            }, 60));
+          }}
+          onDeleteThread={(threadId) => {
+            void saiosRpc("saios_dialogue_delete", { id: threadId }).then((result) => {
+              const response = result as { threads?: DialogueThread[] };
+              if (response.threads) setSettingsThreads(response.threads);
+            }).catch(() => {});
+          }}
+          onOpenWorks={() => setWorksViewOpen(true)}
+          onOpenInspiration={() => {
+            void selectPage("dialogue").then(() => window.setTimeout(() => {
+              window.dispatchEvent(new CustomEvent("saios:dialogue-inspiration-open"));
+            }, 60));
+          }}
+          onOpenSettings={() => void selectPage("settings")}
+          onOpenDialogue={() => void selectPage("dialogue")}
+          settingsActive
+        />
+      )}
       <aside className="studio-sidebar">
         <button className="brand-lockup" type="button" onClick={() => { setActivePage("dialogue"); setSearch(""); }} aria-label="云章对话首页">
           <img className="home-brand-star" src={imageUrl("brand-star.webp")} alt="" />
@@ -837,7 +915,42 @@ function HomeDashboard() {
             <div className="saios-subpage">
               <PageErrorBoundary pageId={activePage} onBackHome={() => selectPage("home")}>
                 <Suspense fallback={<div className="p-8 text-center text-[13px] text-[#93a3c8]">正在加载页面…</div>}>
-                  {activePage === "settings" ? <SaiosSettingsPage /> : <SaiosDialoguePage />}
+                  {activePage === "dialogue" ? (
+                    <SaiosDialoguePage
+                      onOpenWorks={() => setWorksViewOpen(true)}
+                      onNavigate={selectPage}
+                      updateStatus={updateStatus}
+                      checkingUpdate={checkingUpdate}
+                      applyingUpdate={applyingUpdate}
+                      updateError={updateError}
+                      onCheckUpdate={() => void refreshLocalUpdate(true)}
+                      onApplyUpdate={() => void handleApplyLocalUpdate()}
+                      onOpenInstaller={() => {
+                        const dir = updateStatus?.installerPath?.replace(/[\\/][^\\/]+$/, "") || "";
+                        if (dir) void saiosRpc("open_path", { path: dir }).catch(() => {});
+                      }}
+                    />
+                  ) : activePage === "settings" ? <SaiosSettingsPage />
+                    : activePage === "agents" ? <SaiosAgentPlazaPage />
+                                    : activePage === "tools" ? <SaiosToolMarketPage />
+                                      : activePage === "toolkit" ? <SaiosToolkitPage />
+                                        : activePage === "knowledge" ? <SaiosKnowledgePage />
+                                          : activePage === "tasks" ? <SaiosTaskCenterPage />
+                                            : activePage === "resources" ? <SaiosResourcePage />
+                                              : <SaiosDialoguePage
+                                                onOpenWorks={() => setWorksViewOpen(true)}
+                                                onNavigate={selectPage}
+                                                updateStatus={updateStatus}
+                                                checkingUpdate={checkingUpdate}
+                                                applyingUpdate={applyingUpdate}
+                                                updateError={updateError}
+                                                onCheckUpdate={() => void refreshLocalUpdate(true)}
+                                                onApplyUpdate={() => void handleApplyLocalUpdate()}
+                                                onOpenInstaller={() => {
+                                                  const dir = updateStatus?.installerPath?.replace(/[\\/][^\\/]+$/, "") || "";
+                                                  if (dir) void saiosRpc("open_path", { path: dir }).catch(() => {});
+                                                }}
+                                              />}
                 </Suspense>
               </PageErrorBoundary>
             </div>

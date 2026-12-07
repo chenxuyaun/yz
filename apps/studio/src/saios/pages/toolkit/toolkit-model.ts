@@ -1,4 +1,4 @@
-export const HANDRAW_SOURCE = "https://github.com/yang0/handraw-style";
+export const HANDRAW_SOURCE = "https://github.com/yang0/handraw-client";
 
 export const HANDRAW_STYLES = [
   { id: "FB-004", label: "暖调旧书水彩", hint: "柔和透明水彩、细墨线和旧书纸纹，安静暖调，保留自然的水痕。" },

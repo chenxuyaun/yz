@@ -34,7 +34,7 @@ export const WORKSHOP_CATEGORY_META: Record<
 };
 
 /** 工坊内部工具视图：与 SaiosToolkitPage 的同页切换对应，不新增路由。 */
-export type WorkshopToolViewId = "ppt" | "handdraw" | "quote";
+export type WorkshopToolViewId = "ppt" | "handdraw" | "quote" | "wechat";
 
 /** 预填字段：与三个工具的输入框一一对应，只预填草稿、不自动提交。 */
 export type PrefillField = "theme" | "brief" | "project";
@@ -65,6 +65,7 @@ export const WORKSHOP_ARTIFACT_TYPES = [
   "music",
   "comic",
   "novel",
+  "wechat-article",
   "task-view",
 ] as const;
 export type WorkshopArtifactType = (typeof WORKSHOP_ARTIFACT_TYPES)[number];
@@ -116,7 +117,7 @@ export const workshopToolSchema = z.object({
   route: z.union([
     z.object({
       kind: z.literal("toolkit-view"),
-      tool: z.enum(["ppt", "handdraw", "quote"]),
+      tool: z.enum(["ppt", "handdraw", "quote", "wechat"]),
       prefillField: z.enum(["theme", "brief", "project"]),
     }),
     z.object({
@@ -313,6 +314,19 @@ export const WORKSHOP_TOOLS: WorkshopTool[] = [
     route: { kind: "page", page: "music" },
   },
   {
+    id: "wechat-article",
+    title: "公众号爆文共创",
+    category: "document",
+    description: "选题定调 → 3阶段大纲 → 长文写作与高仁去AI味 → 配图/Markdown导出",
+    keywords: "公众号 微信 推文 爆文 长文 共创 去ai味 排版 标题 大纲",
+    intentKeywords: ["公众号", "推文", "爆文", "去ai味", "共创"],
+    inputType: "brief-text",
+    artifactType: "wechat-article",
+    availability: { kind: "ready" },
+    cost: { kind: "model-calls", note: "选题/大纲/正文走已配置模型网关，高仁规则净化可纯本地执行" },
+    route: { kind: "toolkit-view", tool: "wechat", prefillField: "brief" },
+  },
+  {
     id: "tasks",
     title: "任务中心",
     category: "efficiency",
@@ -327,7 +341,6 @@ export const WORKSHOP_TOOLS: WorkshopTool[] = [
 ];
 
 export const WORKSHOP_PLANNED_TOOLS: WorkshopPlannedTool[] = [
-  { id: "wechat-article", title: "公众号图文", category: "document", note: "文档与封面能力就绪后接入" },
   { id: "xiaohongshu-note", title: "小红书笔记", category: "document", note: "规划中，复用封面与图文能力" },
   { id: "tts-dubbing", title: "配音 / TTS", category: "audio", note: "语音合成接入评估中" },
 ];
@@ -410,6 +423,34 @@ export const WORKSHOP_RECIPES: WorkshopRecipe[] = [
     audience: "适用于自由接单与外包议价。",
     authorization: "报价单由你确认后再发送给客户；案例中的收入与平台数据仅作研究材料。",
     chain: [],
+  },
+  {
+    id: "recipe-wechat-cocreate",
+    title: "公众号三节点爆文共创",
+    summary: "从 10.4w 选题/低粉爆文或热点切入，经 4 选 1 标题、可编辑 3 阶段大纲、正文生成与高仁去 AI 味净化后导出配图推草稿。",
+    steps: [
+      "确定主题与 4 选 1 候选标题",
+      "审校并调整 3 阶段结构大纲",
+      "生成长文并执行高仁去 AI 味与风险核查",
+      "送入文章配图排版或导出 Markdown 对接 baoyu 草稿箱",
+    ],
+    deliverable: "去 AI 味公众号长文 + 版本快照 + 可导出 Markdown",
+    tags: ["公众号", "文档"],
+    toolId: "wechat-article",
+    templateInput: "AI 一天能写 100 篇，为什么爆款还是少数人的？聊聊普通创作者如何挑选题与保住真实感。",
+    source: FEISHU_SOURCE,
+    requirements: {
+      materials: ["创作主题、灵感选题或对标爆文线索（可选）"],
+      inputs: ["目标字数（1200–2500 字）", "标题与 3 阶段大纲"],
+    },
+    checks: [
+      "大纲经过人工确认后再展开正文",
+      "高仁 20 词黑话表与机械破折号已清除",
+      "GR04/GR06 经历与承诺语句已由作者核查",
+    ],
+    audience: "适用于公众号长文日更、热点解读与对标洗稿重构。",
+    authorization: "本流程只落盘草稿与本地 Markdown；写入公众号草稿箱或正式群发需由你二次确认。",
+    chain: [{ toolId: "handdraw-cover", hint: "为成稿生成封面图与文章插图" }],
   },
 ];
 

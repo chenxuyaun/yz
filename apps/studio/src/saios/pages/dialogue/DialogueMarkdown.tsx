@@ -29,9 +29,11 @@ export function normalizeStreamingMarkdown(raw: string, isStreaming?: boolean): 
 function CodeBlock({
   language,
   code,
+  paper = false,
 }: {
   language: string;
   code: string;
+  paper?: boolean;
 }) {
   const [copied, setCopied] = useState(false);
 
@@ -51,7 +53,7 @@ function CodeBlock({
         margin: "8px 0",
         borderRadius: 8,
         border: "1px solid var(--saios-line)",
-        background: "rgb(5 11 24 / 90%)",
+        background: paper ? "#eee5d8" : "rgb(5 11 24 / 90%)",
         overflow: "hidden",
       }}
     >
@@ -61,7 +63,7 @@ function CodeBlock({
           alignItems: "center",
           justifyContent: "space-between",
           padding: "5px 10px",
-          background: "rgb(14 28 56 / 85%)",
+          background: paper ? "#e7ddcf" : "rgb(14 28 56 / 85%)",
           borderBottom: "1px solid var(--saios-line)",
           fontSize: 11,
           color: "var(--saios-muted)",
@@ -93,7 +95,7 @@ function CodeBlock({
           overflowX: "auto",
           fontSize: 12.5,
           lineHeight: 1.55,
-          color: "#e2eeff",
+          color: paper ? "#30251e" : "#e2eeff",
           fontFamily: "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
         }}
       >
@@ -106,15 +108,18 @@ function CodeBlock({
 export function DialogueMarkdown({
   content,
   isStreaming = false,
+  variant = "dark",
 }: {
   content: string;
   isStreaming?: boolean;
+  variant?: "dark" | "paper";
 }) {
   if (!content.trim()) {
     return null;
   }
 
   const normalized = normalizeStreamingMarkdown(content, isStreaming);
+  const paper = variant === "paper";
 
   return (
     <div
@@ -122,7 +127,7 @@ export function DialogueMarkdown({
       style={{
         lineHeight: 1.68,
         fontSize: 13.5,
-        color: "#e6f0ff",
+        color: paper ? "#30251e" : "#e6f0ff",
         overflowWrap: "anywhere",
         wordBreak: "break-word",
       }}
@@ -132,17 +137,17 @@ export function DialogueMarkdown({
         urlTransform={safeDialogueUrlTransform}
         components={{
           h1: ({ children }) => (
-            <h1 style={{ fontSize: 17, fontWeight: 700, margin: "12px 0 6px", color: "#fff" }}>
+            <h1 style={{ fontSize: 17, fontWeight: 700, margin: "12px 0 6px", color: paper ? "#26201b" : "#fff" }}>
               {children}
             </h1>
           ),
           h2: ({ children }) => (
-            <h2 style={{ fontSize: 15.5, fontWeight: 700, margin: "11px 0 5px", color: "#f0f6ff" }}>
+            <h2 style={{ fontSize: 15.5, fontWeight: 700, margin: "11px 0 5px", color: paper ? "#30251e" : "#f0f6ff" }}>
               {children}
             </h2>
           ),
           h3: ({ children }) => (
-            <h3 style={{ fontSize: 14, fontWeight: 700, margin: "9px 0 4px", color: "#dbeafe" }}>
+            <h3 style={{ fontSize: 14, fontWeight: 700, margin: "9px 0 4px", color: paper ? "#514236" : "#dbeafe" }}>
               {children}
             </h3>
           ),
@@ -161,10 +166,10 @@ export function DialogueMarkdown({
               style={{
                 margin: "8px 0",
                 padding: "4px 12px",
-                borderLeft: "3px solid #60a5fa",
-                background: "rgb(14 31 64 / 50%)",
+                borderLeft: `3px solid ${paper ? "#b2352b" : "#60a5fa"}`,
+                background: paper ? "#f1e9dd" : "rgb(14 31 64 / 50%)",
                 borderRadius: "0 6px 6px 0",
-                color: "#bfdbfe",
+                color: paper ? "#62564b" : "#bfdbfe",
               }}
             >
               {children}
@@ -182,7 +187,7 @@ export function DialogueMarkdown({
                 href={href}
                 target="_blank"
                 rel="noopener noreferrer"
-                style={{ color: "#7dd3fc", textDecoration: "underline", overflowWrap: "anywhere" }}
+                style={{ color: paper ? "#315693" : "#7dd3fc", textDecoration: "underline", overflowWrap: "anywhere" }}
               >
                 {children}
               </a>
@@ -215,7 +220,7 @@ export function DialogueMarkdown({
               style={{
                 padding: "6px 10px",
                 border: "1px solid var(--saios-line)",
-                background: "rgb(15 32 66 / 85%)",
+                background: paper ? "#e9e0d3" : "rgb(15 32 66 / 85%)",
                 textAlign: "left",
                 fontWeight: 600,
               }}
@@ -234,17 +239,17 @@ export function DialogueMarkdown({
             const match = /language-([^\s]+)/.exec(className || "");
             const isBlock = Boolean(match) || raw.includes("\n");
             if (isBlock) {
-              return <CodeBlock language={match?.[1] ?? ""} code={raw} />;
+              return <CodeBlock language={match?.[1] ?? ""} code={raw} paper={paper} />;
             }
             return (
               <code
                 style={{
                   padding: "1px 5px",
                   borderRadius: 4,
-                  background: "rgb(15 32 66 / 85%)",
-                  border: "1px solid rgb(92 135 209 / 25%)",
+                  background: paper ? "#eee5d8" : "rgb(15 32 66 / 85%)",
+                  border: paper ? "1px solid rgb(70 48 24 / 16%)" : "1px solid rgb(92 135 209 / 25%)",
                   fontSize: "0.9em",
-                  color: "#93c5fd",
+                  color: paper ? "#4c6080" : "#93c5fd",
                   fontFamily: "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
                 }}
               >

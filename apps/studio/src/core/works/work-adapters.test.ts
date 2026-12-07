@@ -167,6 +167,7 @@ function createMockDeps(overrides: Partial<WorkspaceAdapterDeps> = {}): Workspac
         updatedAt: 1_700_000_800_000,
       },
     ],
+    listWechatArticles: async () => [],
     listEngineRuns: async () => ({
       running: "run-active",
       runs: [
@@ -204,7 +205,7 @@ describe("work-adapters", () => {
     const snap = await loadCrossMediaWorkspace(createMockDeps());
 
     expect(snap.projects).toHaveLength(1);
-    expect(snap.domains).toHaveLength(12);
+    expect(snap.domains).toHaveLength(13);
     expect(snap.domains.every((d) => !d.error)).toBe(true);
     expect(snap.works).toHaveLength(12);
 
@@ -433,5 +434,45 @@ describe("work-adapters", () => {
     } finally {
       delete (globalThis as { localStorage?: unknown }).localStorage;
     }
+  });
+
+  it("maps wechat articles into unified works list with reopen context", async () => {
+    const snap = await loadCrossMediaWorkspace(
+      createMockDeps({
+        listWechatArticles: async () => [
+          {
+            id: "wxart-1",
+            title: "公众号测试标题",
+            subtitle: "",
+            category: "科技",
+            track: "AI",
+            sourceKind: "topic",
+            sourceRef: "1",
+            sourceTitle: "AI选题",
+            step: 3,
+            candidateTitles: ["公众号测试标题"],
+            outline: [],
+            draft: "正文内容",
+            wordCount: 1200,
+            deaiApplied: true,
+            deaiSummary: "已净化",
+            projectId: "proj-1",
+            revisions: [],
+            createdAt: 1_700_000_000,
+            updatedAt: 1_700_000_950,
+          },
+        ],
+      }),
+    );
+    const items = snap.works.filter((w) => w.medium === "wechat-article");
+    expect(items).toHaveLength(1);
+    expect(items[0].projectId).toBe("proj-1");
+    expect(items[0].targetPage).toBe("toolkit");
+    expect(items[0].resumeContext).toMatchObject({
+      tool: "wechat",
+      wechatArticleId: "wxart-1",
+      projectId: "proj-1",
+      sourceVersion: "deai",
+    });
   });
 });

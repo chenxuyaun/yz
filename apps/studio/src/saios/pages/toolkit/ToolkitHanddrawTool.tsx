@@ -19,6 +19,7 @@ import { readHanddrawRun, saveHanddrawRun } from "./toolkit-storage";
 import { resolveRecipeDraft, updateRecipeDraft, RECIPE_DRAFT_STATUS_LABELS, type RecipeDraft } from "./workshop/workshop-drafts";
 import { resolveWorkshopRecipe } from "./workshop/workshop-catalog";
 import { HANDRAW_SOURCE } from "./toolkit-model";
+import { consumeHandrawArticleHandoff } from "./wechat-co-create";
 import {
   composeHanddrawPrompts,
   FREE_LAYOUT_ID,
@@ -62,11 +63,26 @@ interface JobView {
 export function ToolkitHanddrawTool({ initialTheme, draftId }: { initialTheme?: string; draftId?: string }) {
   const [recipeDraft, setRecipeDraft] = useState<RecipeDraft | undefined>(() =>
     draftId ? resolveRecipeDraft(draftId) : undefined);
+  const [articleHandoff] = useState(() => consumeHandrawArticleHandoff());
   const recipeTitle = recipeDraft ? resolveWorkshopRecipe(recipeDraft.recipeId)?.title : undefined;
-  const [theme, setTheme] = useState(initialTheme ?? recipeDraft?.prefill.theme ?? "");
+  const [theme, setTheme] = useState(
+    articleHandoff?.title ?? initialTheme ?? recipeDraft?.prefill.theme ?? "",
+  );
   const [themeEn, setThemeEn] = useState("");
   const [translating, setTranslating] = useState(false);
   const [draft, setDraft] = useState<CoverPlan>(() => {
+    if (articleHandoff) {
+      const excerpt = articleHandoff.article
+        .replace(/^#+.*$/gm, "")
+        .replace(/\s+/g, " ")
+        .trim()
+        .slice(0, 220);
+      return {
+        ...DEFAULT_DRAFT,
+        headline: articleHandoff.title.slice(0, 28),
+        scene: excerpt ? `${articleHandoff.title} —— ${excerpt}` : articleHandoff.title,
+      };
+    }
     const run = readHanddrawRun();
     if (run?.plan) return { ...DEFAULT_DRAFT, ...run.plan };
     return { ...DEFAULT_DRAFT, scene: initialTheme ?? "" };

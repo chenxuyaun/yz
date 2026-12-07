@@ -2,7 +2,7 @@
  * 提示词库（独立页面）。
  *
  * 三个来源：
- * - 库：云章账号的远程提示词库（`search_prompts`，令牌就是登录令牌）
+ * - 库：云章账号的远程提示词库（`search_prompts`，令牌由凭据管理器解析）
  * - 收藏：本地快照，远程那条被删了也能用
  * - 我的：本地自建条目
  *
@@ -14,7 +14,6 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import {
   deleteLocalPrompt,
-  inTauri,
   localPrompts,
   saveLocalPrompt,
   searchPrompts,
@@ -106,12 +105,6 @@ export function PromptLibraryPage({ onUsePrompt }: Props) {
           limit: PAGE_SIZE,
         });
         if (token !== generation.current) return; // 已有更新的请求，丢弃这一页
-        if (!result) {
-          setError("浏览器预览里没有提示词库，请用桌面版并登录。");
-          setItems([]);
-          setHasMore(false);
-          return;
-        }
         setTotal(result.total);
         setCategories(result.categories);
         setItems((prev) => {
@@ -135,7 +128,7 @@ export function PromptLibraryPage({ onUsePrompt }: Props) {
   const loadLocal = async () => {
     try {
       const next = await localPrompts();
-      if (next) setLocal(next);
+      setLocal(next);
     } catch (cause) {
       setError(String(cause));
     }
@@ -209,10 +202,6 @@ export function PromptLibraryPage({ onUsePrompt }: Props) {
   };
 
   const addMine = async () => {
-    if (!inTauri) {
-      setError("浏览器预览不能保存，请用桌面版。");
-      return;
-    }
     setSaving(true);
     try {
       const next = await saveLocalPrompt({
@@ -275,7 +264,6 @@ export function PromptLibraryPage({ onUsePrompt }: Props) {
           <p className="mt-1 text-[12px] leading-relaxed text-fg-muted">
             账号里的库（{total} 条，已加载 {items.length} 条）+ 本地收藏（{local.favorites.length}）+ 自建（{local.custom.length}）。
             收藏是本地快照，远程删了也还在。
-            {!inTauri && <span className="ml-1 text-amber-700 dark:text-amber-300">浏览器预览读不到账号库。</span>}
           </p>
         </header>
 

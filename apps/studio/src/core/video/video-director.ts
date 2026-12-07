@@ -72,7 +72,7 @@ function normalizeMotion(raw: unknown): ShotMotion {
   if (typeof raw === "string" && VALID_MOTIONS.includes(raw as ShotMotion)) {
     return raw as ShotMotion;
   }
-  return "in";
+  return "none";
 }
 
 /** 规范化任意外部/旧版镜头列表（前后端与对话写入统一口径）。 */
@@ -139,8 +139,8 @@ export function createEmptyShot(index: number, dialogue = "", keyframePath: stri
     id: `shot-${index}-${Date.now().toString(36)}`,
     index,
     title: `镜头 ${index}`,
-    shotType: index === 1 ? "远景建立" : "中景推进",
-    cameraMotion: "in",
+    shotType: index === 1 ? "远景建立" : "中景",
+    cameraMotion: "none",
     duration: 3,
     dialogue,
     visualPrompt: dialogue || `镜头 ${index} 画面描述`,
@@ -158,7 +158,7 @@ export function createEmptyVideoWorkspaceState(): VideoWorkspaceState {
     ideaInput: "",
     scriptText: "",
     ratio: "16:9",
-    motion: "in",
+    motion: "none",
     transition: "fade",
     transitionDuration: 0.6,
     clipDuration: 3,
@@ -306,11 +306,12 @@ export interface StoryboardSceneHandoff {
 
 function motionFromVideoPrompt(raw?: string): ShotMotion {
   const s = (raw ?? "").toLowerCase();
+  if (/推近|推进|靠近|zoom.?in|push.?in/.test(s)) return "in";
   if (/拉|退|远|zoom.?out|out/.test(s)) return "out";
   if (/左|left|pan.?left/.test(s)) return "left";
   if (/右|right|pan.?right/.test(s)) return "right";
   if (/静止|固定|none|still/.test(s)) return "none";
-  return "in";
+  return "none";
 }
 
 export function storyboardScenesToVideoShots(scenes: StoryboardSceneHandoff[]): VideoShot[] {
@@ -331,9 +332,12 @@ export function storyboardScenesToVideoShots(scenes: StoryboardSceneHandoff[]): 
       duration: Math.max(1, Math.min(15, Math.round(sc.durationSecs ?? 3))),
       dialogue: lines.join("\n"),
       visualPrompt:
-        sc.imagePrompt?.trim() ||
-        [sc.action, sc.characters && sc.characters.join("、"), sc.narration].filter(Boolean).join("，") ||
-        title,
+        [
+          sc.imagePrompt?.trim(),
+          sc.action?.trim() ? `动作：${sc.action.trim()}` : "",
+          !sc.imagePrompt?.trim() && sc.characters?.length ? `角色：${sc.characters.join("、")}` : "",
+          !sc.imagePrompt?.trim() && sc.narration?.trim() ? `旁白：${sc.narration.trim()}` : "",
+        ].filter(Boolean).join("；") || title,
       keyframePath: null,
       videoPath: null,
       characterId: null,
@@ -369,8 +373,8 @@ export function hydrateVideoWorkspaceFromHandoff(ctx: {
             id: `handoff-shot-${idx + 1}-${Date.now().toString(36)}`,
             index: idx + 1,
             title: ctx.title ? `${ctx.title} #${idx + 1}` : `交接镜头 ${idx + 1}`,
-            shotType: idx === 0 ? "远景建立" : "中景推进",
-            cameraMotion: "in",
+            shotType: idx === 0 ? "远景建立" : "中景固定",
+            cameraMotion: "none",
             duration: 3,
             dialogue: "",
             visualPrompt: ctx.title || `交接素材 ${idx + 1}`,
@@ -455,8 +459,8 @@ export function parseStoryboardToShots(raw: string, existingShots: VideoShot[] =
       id: prev?.id ?? `shot-${idx + 1}`,
       index: idx + 1,
       title: prev?.title ?? `镜头 ${idx + 1}`,
-      shotType: prev?.shotType ?? (idx === 0 ? "远景建立" : "中景推进"),
-      cameraMotion: prev?.cameraMotion ?? "in",
+      shotType: prev?.shotType ?? (idx === 0 ? "远景建立" : "中景"),
+      cameraMotion: prev?.cameraMotion ?? "none",
       duration: prev?.duration ?? 3,
       dialogue: clean,
       visualPrompt: prev?.visualPrompt && prev.visualPrompt !== prev.dialogue ? prev.visualPrompt : clean,
@@ -487,6 +491,32 @@ export function buildShotImagePrompt(shot: VideoShot, character?: CharacterCard 
   }
   return parts.join("，");
 }
+
+/** 为 Wan2.2 编写动作型提示词，明确动画主体、镜头运动与首帧连续性。 */
+export function buildShotVideoPrompt(shot: VideoShot, character?: CharacterCard | null): string {
+  const motion: Record<ShotMotion, string> = {
+    in: "相机缓慢向主体推进，使用真实的空间视差，不要把整张图片放大",
+    out: "相机缓慢后退，呈现真实的空间视差，不要把整张图片缩小",
+    left: "相机平稳向左横移，主体保持在合理构图位置",
+    right: "相机平稳向右横移，主体保持在合理构图位置",
+    none: "机位完全固定；画幅、构图和主体尺度全程不变，禁止缩放、平移、摇镜和裁切；运动只发生在主体或场景内部",
+  };
+  const visual = shot.visualPrompt.trim() || shot.dialogue.trim() || shot.title.trim();
+  const parts = [
+    `从参考首帧自然延续动画，画面内容：${visual}`,
+    `只按画面描述中的具体动作生成清晰、连贯、符合物理规律的运动；保持主体身份、数量、外形、服装、物体和空间关系与首帧一致，不用整幅画面缩放来代替主体动作。`,
+    `镜头运动：${motion[shot.cameraMotion]}。保持原有画风、色彩与构图，不添加文字、角色或新物体。`,
+  ];
+  if (character) {
+    parts.push(`角色一致性：${character.name} 的脸、发型、服装和身形在所有帧中保持一致。`);
+    if (character.outfitNotes?.trim()) parts.push(`外貌服装约束：${character.outfitNotes.trim()}`);
+    if (character.stylePrompt?.trim()) parts.push(`画风锚点：${character.stylePrompt.trim()}`);
+  }
+  return parts.join(" ");
+}
+
+export const WAN22_VIDEO_NEGATIVE_PROMPT =
+  "static image, still frame, Ken Burns effect, zooming the whole image, camera shake, flicker, jitter, frame warping, morphing, melting outlines, duplicate subjects, extra limbs, extra objects, new text, subtitles, logo, scene cut, abrupt transition, photorealistic if the reference is illustrated";
 
 /**
  * 导演渲染前质检 Critic：检查缺失素材（动态段或关键帧均缺）、角色参考图缺失、空台词与时长越界。
@@ -636,6 +666,8 @@ export function routeShotGenerationEngine(shot: VideoShot, hasAudioTrack = false
 /** 外部 I2V 任务挂起记录：记录工程 ID、镜头 ID、任务 ID 与提交时源关键帧版本。 */
 export interface PendingI2vBinding {
   jobId: string;
+  /** Existing records without this field are Muse jobs. */
+  provider?: "muse" | "scnet" | "wan22" | "cosmos3";
   projectId: string;
   projectTitle: string;
   shotId: string;

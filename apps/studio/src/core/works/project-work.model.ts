@@ -13,7 +13,8 @@ export type WorkMedium =
   | "character"
   | "knowledge"
   | "dialogue"
-  | "presentation";
+  | "presentation"
+  | "wechat-article";
 
 export const ALL_WORK_MEDIA: WorkMedium[] = [
   "novel",
@@ -28,6 +29,7 @@ export const ALL_WORK_MEDIA: WorkMedium[] = [
   "knowledge",
   "dialogue",
   "presentation",
+  "wechat-article",
 ];
 
 export const WORK_MEDIUM_LABELS: Record<WorkMedium, string> = {
@@ -43,6 +45,7 @@ export const WORK_MEDIUM_LABELS: Record<WorkMedium, string> = {
   knowledge: "知识与素材",
   dialogue: "对话",
   presentation: "演示文稿",
+  "wechat-article": "公众号文章",
 };
 
 export interface ProjectWorkLinkRecord {

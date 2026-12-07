@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import {
   ArrowDown,
+  ArrowRight,
   BookOpen,
   Check,
   Copy,
@@ -9,15 +10,14 @@ import {
   Download,
   FileText,
   ImagePlus,
+  Leaf,
+  MoreHorizontal,
   PanelRight,
   Pencil,
-  Plus,
   RefreshCw,
   Send,
   Sparkles,
   Square,
-  Trash2,
-  Wand2,
   Wrench,
   X,
 } from "lucide-react";
@@ -45,11 +45,14 @@ import {
 } from "../saios-api";
 import { clearDraft, readDraft, writeDraft } from "../draft-store";
 import { bindWorkToPendingProject } from "../../core/works/project-work.model";
+import { PromptDrawer } from "../../components/PromptDrawer";
 import { createProject, migrateLocalProjectsIfNeeded } from "../../lib/workspace/project.model";
+import type { SaiosPageId } from "../saios-types";
 import { type ContextLoadStatus, DialogueContextBar } from "./dialogue/DialogueContextBar";
 import { DialogueMarkdown } from "./dialogue/DialogueMarkdown";
 import { buildTaskNavigation, DialogueMessageExtras } from "./dialogue/DialogueMessageCards";
 import { DialogueMemoryTab, DialogueRunTraceTab } from "./dialogue/DialogueSidebarPanel";
+import { ReferenceSidebar } from "./dialogue/ReferenceSidebar";
 import {
   type SendFailure,
   type SendPhase,
@@ -61,45 +64,39 @@ import {
   stableRequestId,
   stopUiText,
 } from "./dialogue/dialogue-input";
+import {
+  type ActiveStreamView,
+  DIALOGUE_DRAFT_PREFIX,
+  type DialogueStreamEventPayload,
+  type LocalUpdateStatus,
+  threadPreviewPath,
+} from "./dialogue/dialogue-page-types";
+import { DialogueLightboxModal } from "./dialogue/DialogueLightboxModal";
 
-interface DialogueStreamEventPayload {
-  seq: number;
-  streamId: string;
-  runId: string;
-  threadId: string;
-  messageId: string;
-  eventType: "started" | "stage" | "delta" | "completed" | "stopped" | "error";
-  delta?: string;
-  reasoningDelta?: string;
-  stage?: string;
-  usedStreaming?: boolean;
-  error?: string;
-  payload?: {
-    threads?: DialogueThread[];
-    effectiveSkill?: string | null;
-    usedStreaming?: boolean;
-  };
-}
+// Keep the validated creation, project, media, task, and trace capabilities visible in the dialogue surface.
+const MINIMAL_CHAT = false;
 
-interface ActiveStreamView {
-  streamId: string;
-  runId: string;
-  threadId: string;
-  messageId: string;
-  content: string;
-  reasoning: string;
-  stage: string;
-  usedStreaming: boolean;
-}
-
-/** 对话输入草稿按会话持久化（问题 6）：切页/重启不丢正在输入的内容。 */
-const DIALOGUE_DRAFT_PREFIX = "yuncai:dialogue:draft:";
-
-// 产品收口：对话页只保留「会话列表 + 消息流 + 输入发送」。
-// 其余能力（运行面板 / 项目关联 / 传图拆书 / 消息操作 / 记忆追踪）保留实现但不再展示。
-const MINIMAL_CHAT = true;
-
-export function SaiosDialoguePage() {
+export function SaiosDialoguePage({
+  onOpenWorks,
+  onNavigate,
+  updateStatus,
+  checkingUpdate = false,
+  applyingUpdate = false,
+  updateError = "",
+  onCheckUpdate,
+  onApplyUpdate,
+  onOpenInstaller,
+}: {
+  onOpenWorks?: () => void;
+  onNavigate?: (page: SaiosPageId) => void;
+  updateStatus?: LocalUpdateStatus | null;
+  checkingUpdate?: boolean;
+  applyingUpdate?: boolean;
+  updateError?: string;
+  onCheckUpdate?: () => void;
+  onApplyUpdate?: () => void;
+  onOpenInstaller?: () => void;
+}) {
   const [threads, setThreads] = useState<DialogueThread[]>([]);
   const [selectedThreadId, setSelectedThreadId] = useState<string>("");
   const [models, setModels] = useState<ModelRouterOverview["models"]>([]);
@@ -127,12 +124,19 @@ export function SaiosDialoguePage() {
   const [selectedWorkKey, setSelectedWorkKey] = useState<string>("");
   const [runs, setRuns] = useState<DialogueRunRecord[]>([]);
   const [memories, setMemories] = useState<DialogueMemoryItem[]>([]);
-  const [sidebarTab, setSidebarTab] = useState<"status" | "runs" | "memory">("status");
+  const [sidebarTab, setSidebarTab] = useState<"context" | "status" | "runs" | "memory">("context");
   const [busyTicketId, setBusyTicketId] = useState("");
   const [busyRunId, setBusyRunId] = useState("");
   const [streamView, setStreamView] = useState<ActiveStreamView | null>(null);
   const [stoppingStream, setStoppingStream] = useState(false);
-  const [showRightPanel, setShowRightPanel] = useState(false);
+  // The supplied reference keeps the creative inspector visible on desktop.
+  const [showRightPanel, setShowRightPanel] = useState(
+    () => typeof window !== "undefined" && window.innerWidth >= 1280,
+  );
+  const [inspirationOpen, setInspirationOpen] = useState(false);
+  const [updatePanelOpen, setUpdatePanelOpen] = useState(false);
+  const contextDetailsRef = useRef<HTMLDetailsElement>(null);
+  const [contextExpanded, setContextExpanded] = useState(false);
   const [attachedRefs, setAttachedRefs] = useState<
     Array<{ path: string; label: string; messageId?: string; mediaId?: string }>
   >([]);
@@ -835,8 +839,19 @@ export function SaiosDialoguePage() {
     const onNew = () => {
       void handleNewThread();
     };
+    const onSelectThread = (event: Event) => {
+      const threadId = (event as CustomEvent<string>).detail;
+      if (threadId) setSelectedThreadId(threadId);
+    };
+    const onOpenInspiration = () => setInspirationOpen(true);
     window.addEventListener("saios:dialogue-new", onNew);
-    return () => window.removeEventListener("saios:dialogue-new", onNew);
+    window.addEventListener("saios:dialogue-select-thread", onSelectThread);
+    window.addEventListener("saios:dialogue-inspiration-open", onOpenInspiration);
+    return () => {
+      window.removeEventListener("saios:dialogue-new", onNew);
+      window.removeEventListener("saios:dialogue-select-thread", onSelectThread);
+      window.removeEventListener("saios:dialogue-inspiration-open", onOpenInspiration);
+    };
   }, [handleNewThread]);
 
   const handleDeleteThread = async (id: string) => {
@@ -1620,6 +1635,7 @@ export function SaiosDialoguePage() {
   };
 
   const dshOnline = Boolean(metrics?.dsh.magpieOnline);
+  const selectedProjectName = ctxOverview?.projects.find((project) => project.projectId === selectedProjectId)?.name;
   const stopUi = stopUiText(stopCapability, sendPhase);
   // 最后一条只有用户消息、且当前没有在发送：说明上一条提问没留下回复（进程退出/连接中断）。
   const lastMessage = activeThread?.messages[activeThread.messages.length - 1];
@@ -1647,58 +1663,38 @@ export function SaiosDialoguePage() {
 
   return (
     <div className="saios-dialogue-page">
-      <div className="saios-page-head">
-        <div>
-          <h1 className="saios-page-title">云章对话</h1>
-          <p className="saios-page-subtitle">
-            把想法直接说出来，云章接着往下做
-          </p>
-        </div>
-        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-          <span className="saios-tag" title="模型、技能与知识范围在下方「回答设置」里改">
-            当前模型：{selectedModel.split("/").pop()}
-          </span>
-          {!MINIMAL_CHAT && (
-            <span
-              className="saios-tag"
-              style={{ color: selectedProjectId ? "#86efac" : "var(--saios-muted)" }}
-            >
-              {selectedProjectId ? "已关联项目" : "自由对话"}
-            </span>
-          )}
-          {!MINIMAL_CHAT && (
-            <button
-              type="button"
-              aria-pressed={showRightPanel}
-              onClick={() => setShowRightPanel((v) => !v)}
-              className={showRightPanel ? "saios-btn-primary is-sm" : "saios-btn-ghost is-sm"}
-              style={{ height: 28, fontSize: 11.5 }}
-            >
-              <PanelRight size={13} /> {showRightPanel ? "收起运行面板" : "运行面板"}
-            </button>
-          )}
-        </div>
-      </div>
+      <ReferenceSidebar
+        threads={threads}
+        activeThreadId={activeThread?.id}
+        loading={loading}
+        selectedModel={selectedModel}
+        online={dshOnline}
+        busy={sending}
+        isThreadBusy={(threadId) =>
+          (sending && activeThread?.id === threadId) ||
+          runs.some((run) => run.threadId === threadId && run.task?.status === "running")
+        }
+        getPreviewPath={threadPreviewPath}
+        formatTime={formatUnixTime}
+        assetUrl={saiosAssetUrl}
+        onSelectThread={(threadId) => {
+          setSelectedThreadId(threadId);
+          const selectedThread = threads.find((thread) => thread.id === threadId);
+          if (selectedThread?.model) setSelectedModel(selectedThread.model);
+        }}
+        onNewThread={handleNewThread}
+        onDeleteThread={(threadId) => void handleDeleteThread(threadId)}
+        onOpenWorks={onOpenWorks}
+        onOpenInspiration={() => setInspirationOpen(true)}
+        onOpenSettings={() => onNavigate?.("settings")}
+      />
+
+      <div className="yuncai-dialogue-main">
 
       {error && (
-        <div
-          role="alert"
-          className="saios-subcard"
-          style={{
-            borderColor: "rgb(255 91 121 / 55%)",
-            background: "rgb(110 22 44 / 45%)",
-            color: "#ffd1dc",
-            padding: "8px 12px",
-            fontSize: 12,
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            gap: 10,
-            flexWrap: "wrap",
-          }}
-        >
+        <div role="alert" className="yuncai-page-alert">
           <span>⚠ {error}</span>
-          <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+          <div className="yuncai-page-alert-actions">
             {errorCode === "SKILL_UNAVAILABLE" && (
               <button
                 type="button"
@@ -1756,68 +1752,9 @@ export function SaiosDialoguePage() {
       <div
         className={`saios-cols-3 saios-dialogue-shell ${showRightPanel ? "has-right-panel" : ""}`}
       >
-        {/* 左栏：对话列表 */}
-        <section className="saios-panel">
-          <div className="saios-panel-head">
-            <h2 className="saios-panel-title">对话列表 ({loading && threads.length === 0 ? "…" : threads.length})</h2>
-            <button type="button" onClick={handleNewThread} className="saios-btn-primary is-sm">
-              <Plus size={12} /> 新建对话
-            </button>
-          </div>
-          <div style={{ display: "flex", flexDirection: "column", gap: 8, overflowY: "auto" }}>
-            {loading && <div style={{ fontSize: 12, color: "var(--saios-muted)" }}>加载会话中…</div>}
-            {threads.map((t) => (
-              <div
-                key={t.id}
-                className={`saios-subcard is-clickable ${activeThread?.id === t.id ? "is-active" : ""}`}
-                onClick={() => {
-                  setSelectedThreadId(t.id);
-                  if (t.model) setSelectedModel(t.model);
-                }}
-                style={{ cursor: "pointer" }}
-              >
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6 }}>
-                  <div
-                    style={{
-                      fontSize: 12.5,
-                      fontWeight: 600,
-                      color: "#f3f7ff",
-                      whiteSpace: "nowrap",
-                      overflow: "hidden",
-                      textOverflow: "ellipsis",
-                    }}
-                  >
-                    {t.title}
-                  </div>
-                  {threads.length > 1 && (
-                    <button
-                      type="button"
-                      aria-label={`删除 ${t.title}`}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        void handleDeleteThread(t.id);
-                      }}
-                      className="saios-btn-ghost is-icon"
-                      style={{ width: 22, height: 22, border: 0 }}
-                    >
-                      <Trash2 size={12} />
-                    </button>
-                  )}
-                </div>
-                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6 }}>
-                  <span className="saios-tag">{t.model.split("/").pop()}</span>
-                  <span style={{ fontSize: 10.5, color: "var(--saios-muted)" }}>
-                    {formatUnixTime(t.updatedAt)}
-                  </span>
-                </div>
-              </div>
-            ))}
-          </div>
-        </section>
-
         {/* 中栏：主对话窗口 */}
         <section
-          className="saios-panel"
+          className="saios-panel yuncai-chat-surface"
           style={{
             justifyContent: "space-between",
             minWidth: 0,
@@ -1828,76 +1765,130 @@ export function SaiosDialoguePage() {
             className="saios-panel-head"
             style={{ paddingBottom: 10, borderBottom: "1px solid var(--saios-line)" }}
           >
-            <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-              <img
-                src="/home/assistant-avatar.webp"
-                alt=""
-                className="saios-chat-avatar"
-                style={{ width: 34, height: 34 }}
-              />
-              <div>
-                {renaming && activeThread ? (
-                  <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
-                    <input
-                      value={renameText}
-                      onChange={(e) => setRenameText(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter" && renameText.trim()) {
+            <div className="yuncai-dialogue-heading">
+              <div className="yuncai-dialogue-title-row">
+                <div className="yuncai-dialogue-title-block">
+                  {renaming && activeThread ? (
+                    <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+                      <input
+                        value={renameText}
+                        onChange={(e) => setRenameText(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" && renameText.trim()) {
+                            void saiosRpc<{ threads: DialogueThread[] }>("saios_dialogue_rename", { id: activeThread.id, title: renameText.trim() })
+                              .then((res) => { setThreads(res.threads); setRenaming(false); });
+                          } else if (e.key === "Escape") {
+                            setRenaming(false);
+                          }
+                        }}
+                        className="saios-input"
+                        style={{ height: 30, fontSize: 18, width: 260 }}
+                      />
+                      <button
+                        type="button"
+                        onClick={() =>
+                          renameText.trim() &&
                           void saiosRpc<{ threads: DialogueThread[] }>("saios_dialogue_rename", { id: activeThread.id, title: renameText.trim() })
-                            .then((res) => { setThreads(res.threads); setRenaming(false); });
-                        } else if (e.key === "Escape") {
-                          setRenaming(false);
+                            .then((res) => { setThreads(res.threads); setRenaming(false); })
                         }
-                      }}
-                      className="saios-input"
-                      style={{ height: 26, fontSize: 12, width: 200 }}
-                    />
-                    <button
-                      type="button"
-                      onClick={() =>
-                        renameText.trim() &&
-                        void saiosRpc<{ threads: DialogueThread[] }>("saios_dialogue_rename", { id: activeThread.id, title: renameText.trim() })
-                          .then((res) => { setThreads(res.threads); setRenaming(false); })
-                      }
-                      className="saios-btn-primary is-sm"
-                      style={{ height: 26 }}
-                    >
-                      确定
-                    </button>
+                        className="saios-btn-primary is-sm"
+                        style={{ height: 30 }}
+                      >
+                        确定
+                      </button>
+                    </div>
+                  ) : (
+                    <h1 className="yuncai-dialogue-title">
+                      {activeThread?.title ?? "新对话"}
+                    </h1>
+                  )}
+                  <div className="yuncai-chat-subtitle">
+                    <span>{selectedProjectName || "通用创作"}</span>
+                    {selectedWorkKey && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span>{ctxOverview?.scopedWorks.find((work) => work.workKey === selectedWorkKey)?.title || "当前作品"}</span>
+                      </>
+                    )}
+                    {!selectedProjectId && <span className="yuncai-unbound-context">未绑定项目</span>}
                   </div>
-                ) : (
-                  <div style={{ fontSize: 13.5, fontWeight: 700, color: "#fff" }}>
-                    {activeThread?.title ?? "大肥鱼 · AI 助手"}
-                  </div>
-                )}
-                <div style={{ fontSize: 11, color: dshOnline ? "var(--saios-emerald)" : "var(--saios-amber)" }}>
-                  ● {dshOnline ? "Magpie 网关在线" : "本地配置待检"} · {selectedModel}
                 </div>
               </div>
             </div>
-            <div style={{ display: "flex", gap: 6 }}>
+            <div className="yuncai-dialogue-head-actions">
+              <span className={`yuncai-ready-indicator ${sending ? "is-busy" : dshOnline ? "is-ready" : "is-offline"}`}>
+                <span aria-hidden="true" />
+                {sending ? "处理中" : dshOnline ? "READY" : "未连接"}
+              </span>
+              <div className="yuncai-update-anchor">
+                <button
+                  type="button"
+                  className={`yuncai-update-trigger ${updateStatus?.hasUpdate ? "is-available" : ""}`}
+                  aria-expanded={updatePanelOpen}
+                  aria-label={updateStatus?.hasUpdate ? "发现本机新版本" : "检查更新"}
+                  title={updateStatus?.hasUpdate ? "发现本机新版本" : "检查云章更新"}
+                  onClick={() => {
+                    setUpdatePanelOpen((open) => !open);
+                    if (!updatePanelOpen) onCheckUpdate?.();
+                  }}
+                >
+                  {updateStatus?.hasUpdate ? <Download size={14} /> : <RefreshCw size={14} className={checkingUpdate ? "is-spinning" : ""} />}
+                </button>
+                {updatePanelOpen && (
+                  <div className="yuncai-update-popover" role="dialog" aria-label="版本更新">
+                    <div className="yuncai-update-popover-head">
+                      <strong>{updateStatus?.hasUpdate ? "发现本机新版本" : "版本更新检查"}</strong>
+                      <button type="button" aria-label="关闭更新详情" onClick={() => setUpdatePanelOpen(false)}><X size={14} /></button>
+                    </div>
+                    <p>{updateStatus?.reason || (checkingUpdate ? "正在检查本机安装包…" : "尚未获取更新状态。")}</p>
+                    {updateStatus?.installerName && (
+                      <div className="yuncai-update-meta">
+                        <span>{updateStatus.installerName}</span>
+                        {updateStatus.installerSizeBytes ? <span>{(updateStatus.installerSizeBytes / (1024 * 1024)).toFixed(1)} MB</span> : null}
+                        {updateStatus.installerSha256Short ? <code>SHA {updateStatus.installerSha256Short}</code> : null}
+                      </div>
+                    )}
+                    {updateError && <div className="yuncai-update-error">{updateError}</div>}
+                    <div className="yuncai-update-actions">
+                      <button type="button" className="yuncai-update-check" onClick={() => onCheckUpdate?.()} disabled={checkingUpdate}>
+                        <RefreshCw size={12} className={checkingUpdate ? "is-spinning" : ""} />
+                        {checkingUpdate ? "检查中…" : "重新检查"}
+                      </button>
+                      {updateStatus?.hasUpdate && updateStatus.canAutoApply && (
+                        <button type="button" className="yuncai-update-apply" onClick={() => onApplyUpdate?.()} disabled={applyingUpdate}>
+                          <Download size={13} /> {applyingUpdate ? "正在准备更新…" : "立即更新并重启"}
+                        </button>
+                      )}
+                      {updateStatus?.installerPath && !updateStatus.canAutoApply && onOpenInstaller && (
+                        <button type="button" className="yuncai-update-check" onClick={onOpenInstaller}>打开安装包位置 <ArrowRight size={12} /></button>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
               {activeThread && (
-                <>
-                  <button
-                    type="button"
-                    aria-label="重命名会话"
-                    onClick={() => { setRenameText(activeThread.title); setRenaming((v) => !v); }}
-                    className="saios-btn-ghost is-icon"
-                  >
-                    <Pencil size={13} />
-                  </button>
-                  <button
-                    type="button"
-                    aria-label="导出会话 Markdown"
-                    onClick={() => {
-                      const md = `# ${activeThread.title}\n\n${activeThread.messages.map((m) => `### ${m.role === "user" ? "用户" : "助手"} (${m.model})\n\n${m.content}`).join("\n\n---\n\n")}`;
-                      downloadTextFile(`${activeThread.title}.md`, md, "text/markdown;charset=utf-8");
-                    }}
-                    className="saios-btn-ghost is-icon"
-                  >
-                    <Download size={13} />
-                  </button>
-                </>
+                <details className="yuncai-header-menu">
+                  <summary aria-label="会话更多操作" title="会话更多操作">
+                    <MoreHorizontal size={17} />
+                  </summary>
+                  <div className="yuncai-header-menu-items">
+                    <button
+                      type="button"
+                      onClick={() => { setRenameText(activeThread.title); setRenaming((v) => !v); }}
+                    >
+                      <Pencil size={14} /> 重命名对话
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const md = `# ${activeThread.title}\n\n${activeThread.messages.map((m) => `### ${m.role === "user" ? "用户" : "助手"} (${m.model})\n\n${m.content}`).join("\n\n---\n\n")}`;
+                        downloadTextFile(`${activeThread.title}.md`, md, "text/markdown;charset=utf-8");
+                      }}
+                    >
+                      <Download size={14} /> 导出对话
+                    </button>
+                  </div>
+                </details>
               )}
               <button
                 type="button"
@@ -1907,43 +1898,22 @@ export function SaiosDialoguePage() {
               >
                 <RefreshCw size={14} />
               </button>
+              <button
+                type="button"
+                aria-label={showRightPanel ? "收起创作信息" : "打开创作信息"}
+                aria-pressed={showRightPanel}
+                title={showRightPanel ? "收起创作信息" : "创作信息"}
+                onClick={() => setShowRightPanel((value) => !value)}
+                className={`saios-btn-ghost is-icon ${showRightPanel ? "is-active" : ""}`}
+              >
+                <PanelRight size={14} />
+              </button>
             </div>
           </div>
 
-          {!MINIMAL_CHAT && (<details
-            open={Boolean(selectedProjectId || ctxError)}
-            style={{ fontSize: 11.5 }}
-          >
-            <summary
-              style={{
-                cursor: "pointer",
-                color: "var(--saios-muted)",
-                fontSize: 11,
-                userSelect: "none",
-                marginBottom: 4,
-              }}
-            >
-              {selectedProjectId
-                ? "当前已关联项目与作品（点此展开切换）"
-                : "高级：关联项目或已有作品（普通对话画图无需绑定）"}
-            </summary>
-            <DialogueContextBar
-              status={ctxStatus}
-              error={ctxError}
-              switching={switchingCtx}
-              ctxOverview={ctxOverview}
-              selectedProjectId={selectedProjectId}
-              selectedWorkKey={selectedWorkKey}
-              useKnowledge={useKnowledge}
-              disabled={sending}
-              onRetry={() => void loadContextAndSidebar(activeThread?.id, selectedProjectId)}
-              onBindContext={handleBindContext}
-              onCreateProject={handleCreateProject}
-            />
-          </details>)}
-
           <div
             ref={messagesBoxRef}
+            className="yuncai-message-stream"
             onScroll={(e) => {
               const el = e.currentTarget;
               const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
@@ -1960,16 +1930,29 @@ export function SaiosDialoguePage() {
               paddingRight: 6,
             }}
           >
+            {!loading && (activeThread?.messages.length ?? 0) === 0 && !sending && (
+              <div className="yuncai-empty-state">
+                <span className="yuncai-empty-kicker">云章 · 创作对话</span>
+                <h2>把脑海里的想法，慢慢变成作品。</h2>
+                <p>直接描述你想写、想画或想修改的内容，也可以先加一张参考图。</p>
+                <div className="yuncai-empty-actions">
+                  <button type="button" onClick={() => setInspirationOpen(true)}>
+                    <Leaf size={17} /> 从灵感开始
+                  </button>
+                  <button type="button" onClick={() => composerFileRef.current?.click()} disabled={uploadingRef}>
+                    <ImagePlus size={17} /> {uploadingRef ? "正在添加…" : "添加参考图"}
+                  </button>
+                </div>
+              </div>
+            )}
             {(activeThread?.messages ?? []).map((msg) => (
               <div key={msg.id} className={`saios-chat-msg ${msg.role === "user" ? "is-user" : ""}`}>
-                {msg.role !== "user" && (
-                  <img src="/home/assistant-avatar.webp" alt="" className="saios-chat-avatar" />
-                )}
+                {msg.role !== "user" && <span className="yuncai-assistant-seal" aria-hidden="true">章</span>}
                 <div className="saios-chat-bubble" style={{ maxWidth: "min(760px, 90%)", minWidth: 0 }}>
                   {msg.reasoning && (
-                    <details style={{ marginBottom: 8, fontSize: 11.5, color: "#9eb6e6" }}>
+                    <details className="yuncai-reasoning" style={{ marginBottom: 8, fontSize: 11.5, color: "#9eb6e6" }}>
                       <summary style={{ cursor: "pointer" }}>查看思考过程 ({msg.reasoning.length} 字)</summary>
-                      <div style={{ whiteSpace: "pre-wrap", marginTop: 6, padding: 8, background: "rgb(4 10 24 / 65%)", borderRadius: 7 }}>
+                      <div className="yuncai-reasoning-content" style={{ whiteSpace: "pre-wrap", marginTop: 6, padding: 8, background: "rgb(4 10 24 / 65%)", borderRadius: 7 }}>
                         {msg.reasoning}
                       </div>
                     </details>
@@ -2045,17 +2028,23 @@ export function SaiosDialoguePage() {
                       onResolveApproval={(ticket, approved) => void handleResolveApproval(ticket, approved)}
                       onAdoptArtifact={(messageId, adopted) => void handleAdoptArtifact(messageId, adopted)}
                       onPickProject={() => {
-                        const el = document.querySelector<HTMLSelectElement>(
-                          'select[aria-label="选择本会话的创作项目"]',
-                        );
-                        el?.scrollIntoView({ block: "center", behavior: "smooth" });
-                        el?.focus();
-                        setResumeNote("先在上面选一个项目（或新建项目），再用同一句话提问。");
+                        setShowRightPanel(true);
+                        setSidebarTab("context");
+                        setContextExpanded(true);
+                        window.setTimeout(() => {
+                          const selector = contextDetailsRef.current?.querySelector<HTMLSelectElement>(
+                            'select[aria-label="选择本会话的创作项目"]',
+                          );
+                          selector?.scrollIntoView({ block: "center", behavior: "smooth" });
+                          selector?.focus();
+                        }, 0);
+                        setResumeNote("先在创作控制台绑定项目，再发送同一句话。");
                       }}
                     />
                   )}
                   {!MINIMAL_CHAT && msg.role !== "user" && (
                     <div
+                      className="yuncai-message-actions"
                       style={{
                         display: "flex",
                         alignItems: "center",
@@ -2164,7 +2153,7 @@ export function SaiosDialoguePage() {
             )}
             {sending && (
               <div className="saios-chat-msg" aria-live="polite">
-                <img src="/home/assistant-avatar.webp" alt="" className="saios-chat-avatar" />
+                <span className="yuncai-assistant-seal" aria-hidden="true">章</span>
                 <div className="saios-chat-bubble" style={{ maxWidth: "min(760px, 90%)", minWidth: 0 }}>
                   <div
                     style={{
@@ -2276,56 +2265,7 @@ export function SaiosDialoguePage() {
             </button>
           )}
 
-          <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-            {!MINIMAL_CHAT && (<details style={{ fontSize: 11.5 }}>
-              <summary
-                aria-label="展开回答设置与高级选项"
-                style={{ cursor: "pointer", color: "var(--saios-muted)", display: "inline-flex", alignItems: "center", gap: 6 }}
-              >
-                <Wrench size={12} /> 回答设置（{selectedSkill ? `技能: ${skills.find((s) => s.id === selectedSkill)?.name ?? selectedSkill}` : "常规助手"} · 知识库{useKnowledge ? "开启" : "关闭"}）
-              </summary>
-              <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginTop: 6 }}>
-                {models.length > 0 && (
-                  <select
-                    aria-label="选择回答使用的模型"
-                    value={selectedModel}
-                    onChange={(e) => setSelectedModel(e.target.value)}
-                    className="saios-select"
-                    style={{ width: 230, height: 27, fontSize: 11 }}
-                    title="模型只影响这一轮回答；与「项目/作品」不是一回事"
-                  >
-                    {models.map((m) => (
-                      <option key={m.id} value={m.id}>
-                        模型: {m.id} ({m.providerName})
-                      </option>
-                    ))}
-                  </select>
-                )}
-                <select
-                  aria-label="挂载 DSH 技能"
-                  value={selectedSkill}
-                  onChange={(e) => setSelectedSkill(e.target.value)}
-                  className="saios-select"
-                  style={{ width: 210, height: 27, fontSize: 11 }}
-                >
-                  <option value="">不挂载特定 Skill</option>
-                  {skills.map((sk) => (
-                    <option key={sk.id} value={sk.id}>
-                      Skill: {sk.name} ({sk.source})
-                    </option>
-                  ))}
-                </select>
-                <button
-                  type="button"
-                  onClick={() => setUseKnowledge((v) => !v)}
-                  className={`saios-pill ${useKnowledge ? "is-active" : ""}`}
-                  style={{ height: 26, fontSize: 11 }}
-                >
-                  <Database size={11} /> 知识库检索 {useKnowledge ? "开" : "关"}
-                </button>
-              </div>
-            </details>)}
-
+          <div className="yuncai-composer-area" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
             {!MINIMAL_CHAT && (activeThread?.messages?.length ?? 0) <= 1 && !sending && (
               <div style={{ display: "flex", gap: 6, flexWrap: "wrap", padding: "2px 0" }}>
                 {[
@@ -2351,6 +2291,7 @@ export function SaiosDialoguePage() {
 
             {mediaPromptCard && (
               <div
+                className="yuncai-media-prompt"
                 role="region"
                 aria-label="需要选择或确认"
                 style={{
@@ -2527,6 +2468,7 @@ export function SaiosDialoguePage() {
             {activeThread?.activeNovelTarget && (
               <div
                 aria-label="当前正在创作的小说"
+                className="yuncai-active-target"
                 style={{
                   display: "flex",
                   alignItems: "center",
@@ -2579,6 +2521,7 @@ export function SaiosDialoguePage() {
             {attachedRefs.length === 0 && activeThread?.activeEditTarget && (
               <div
                 aria-label="当前正在修改的目标"
+                className="yuncai-active-target"
                 style={{
                   display: "flex",
                   alignItems: "center",
@@ -2623,6 +2566,7 @@ export function SaiosDialoguePage() {
             {attachedRefs.length > 0 && (
               <div
                 aria-label="已引用的图片"
+                className="yuncai-active-target"
                 style={{
                   display: "flex",
                   alignItems: "center",
@@ -2692,6 +2636,7 @@ export function SaiosDialoguePage() {
                   }
                 }
               }}
+              className="yuncai-composer"
               style={{
                 display: "flex",
                 flexDirection: "column",
@@ -2773,10 +2718,10 @@ export function SaiosDialoguePage() {
                     aria-label="发送消息"
                     disabled={sending || (!draft.trim() && attachedRefs.length === 0)}
                     onClick={() => void handleSend()}
-                    className="saios-btn-primary is-sm"
-                    style={{ height: 32 }}
+                    className="saios-btn-primary yuncai-send-button"
+                    title={sending ? "正在发送" : "发送消息"}
                   >
-                    <Send size={12} /> {sending ? "发送中" : "发送"}
+                    <Send size={18} />
                   </button>
                 )}
               </div>
@@ -2857,6 +2802,7 @@ export function SaiosDialoguePage() {
             {inputFailure && (
               <div
                 role="alert"
+                className="yuncai-input-failure"
                 aria-label="发送失败提示"
                 style={{
                   display: "flex",
@@ -2919,15 +2865,37 @@ export function SaiosDialoguePage() {
           </div>
         </section>
 
-        {/* 右栏：运行状态 / 运行追踪 / 项目记忆（收口后隐藏，保留实现） */}
+        {/* 右栏：真实的运行状态、执行记录与项目记忆 */}
         {!MINIMAL_CHAT && showRightPanel && (
-        <aside className="saios-panel">
-          <div className="saios-panel-head" style={{ gap: 6, flexWrap: "wrap" }}>
-            <div style={{ display: "flex", gap: 5 }}>
+        <aside className="saios-panel yuncai-inspector">
+          <div className="yuncai-inspector-heading">
+            <div>
+              <span>AGENT CONSOLE</span>
+              <h2>创作控制台</h2>
+            </div>
+            <button
+              type="button"
+              aria-label="收起创作控制台"
+              title="收起创作控制台"
+              onClick={() => setShowRightPanel(false)}
+            >
+              <X size={16} />
+            </button>
+          </div>
+          <div className="yuncai-agent-card">
+            <span className={`yuncai-runtime-dot ${dshOnline ? "is-online" : ""}`} />
+            <div>
+              <strong>云章 · {selectedModel.split("/").pop() || "自动选择模型"}</strong>
+              <span>{dshOnline ? "模型服务可用" : "模型服务未连接"} · {skills.length} 项技能可选</span>
+            </div>
+          </div>
+          <div className="saios-panel-head yuncai-inspector-tabs">
+            <div>
               {[
-                { id: "status" as const, label: "运行状态" },
-                { id: "runs" as const, label: `追踪 (${runs.length})` },
-                { id: "memory" as const, label: `记忆 (${memories.length})` },
+                { id: "context" as const, label: "沿用" },
+                { id: "status" as const, label: "参数" },
+                { id: "runs" as const, label: "执行" },
+                { id: "memory" as const, label: "记忆" },
               ].map((tab) => (
                 <button
                   key={tab.id}
@@ -2945,6 +2913,72 @@ export function SaiosDialoguePage() {
           {sidebarError && (
             <div className="saios-subcard" style={{ fontSize: 11, color: "#fda4af", borderColor: "rgb(255 91 121 / 40%)" }}>
               {sidebarError}
+            </div>
+          )}
+
+          {sidebarTab === "context" && (
+            <div className="yuncai-inspector-context">
+              <div>
+                <span className="yuncai-inspector-label">当前项目</span>
+                <strong>{selectedProjectName || "通用对话"}</strong>
+                <p>{selectedProjectId ? "本次回答可结合此项目中的资料。" : "未绑定项目；普通问答与创作照常可用。"}</p>
+              </div>
+              <div>
+                <span className="yuncai-inspector-label">目标作品</span>
+                <strong>
+                  {selectedWorkKey
+                    ? ctxOverview?.scopedWorks.find((work) => work.workKey === selectedWorkKey)?.title || "已选择作品"
+                    : "未指定"}
+                </strong>
+                <p>{selectedWorkKey ? "后续修改会围绕这个作品继续。" : "需要修改已有作品时再选择即可。"}</p>
+              </div>
+              <button
+                type="button"
+                className="yuncai-context-edit"
+                onClick={() => {
+                  if (!contextDetailsRef.current) return;
+                  setContextExpanded(true);
+                  contextDetailsRef.current.scrollIntoView({ block: "nearest", behavior: "smooth" });
+                  contextDetailsRef.current.open = true;
+                  contextDetailsRef.current.querySelector("summary")?.focus();
+                }}
+              >
+                更改项目或作品
+              </button>
+              <details
+                ref={contextDetailsRef}
+                className="yuncai-context-disclosure yuncai-inspector-context-disclosure"
+                open={Boolean(ctxError) || contextExpanded}
+                onToggle={(event) => setContextExpanded(event.currentTarget.open)}
+              >
+                <summary>{selectedProjectId ? "项目与作品范围" : "绑定项目或作品"}</summary>
+                <DialogueContextBar
+                  status={ctxStatus}
+                  error={ctxError}
+                  switching={switchingCtx}
+                  ctxOverview={ctxOverview}
+                  selectedProjectId={selectedProjectId}
+                  selectedWorkKey={selectedWorkKey}
+                  useKnowledge={useKnowledge}
+                  disabled={sending}
+                  onRetry={() => void loadContextAndSidebar(activeThread?.id, selectedProjectId)}
+                  onBindContext={handleBindContext}
+                  onCreateProject={handleCreateProject}
+                />
+              </details>
+              <button
+                type="button"
+                className={`yuncai-knowledge-toggle ${useKnowledge ? "is-enabled" : ""}`}
+                aria-pressed={useKnowledge}
+                onClick={() => setUseKnowledge((enabled) => !enabled)}
+              >
+                <Database size={14} />
+                <span>知识库检索</span>
+                <strong>{useKnowledge ? "开启" : "关闭"}</strong>
+              </button>
+              <button type="button" className="yuncai-works-shortcut" onClick={onOpenWorks} disabled={!onOpenWorks}>
+                查看我的作品 <ArrowRight size={14} />
+              </button>
             </div>
           )}
 
@@ -2980,6 +3014,41 @@ export function SaiosDialoguePage() {
 
           {sidebarTab === "status" && (
             <>
+              <div className="yuncai-agent-settings">
+                <label>
+                  <span>回答模型</span>
+                  <select
+                    aria-label="选择回答使用的模型"
+                    value={selectedModel}
+                    onChange={(e) => setSelectedModel(e.target.value)}
+                    className="saios-select"
+                    title="模型只影响这一轮回答；与项目或作品绑定无关"
+                  >
+                    {models.map((model) => (
+                      <option key={model.id} value={model.id}>
+                        {model.id} · {model.providerName}
+                      </option>
+                    ))}
+                    {models.length === 0 && <option value={selectedModel}>{selectedModel}</option>}
+                  </select>
+                </label>
+                <label>
+                  <span>辅助技能</span>
+                  <select
+                    aria-label="挂载 DSH 技能"
+                    value={selectedSkill}
+                    onChange={(e) => setSelectedSkill(e.target.value)}
+                    className="saios-select"
+                  >
+                    <option value="">不挂载特定 Skill</option>
+                    {skills.map((skill) => (
+                      <option key={skill.id} value={skill.id}>
+                        {skill.name} · {skill.source}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
               <div style={{ fontSize: 11, color: dshOnline ? "var(--saios-emerald)" : "var(--saios-amber)" }}>
                 ● {metrics?.dsh.dshModelsCount ?? 0} 个模型已加载
               </div>
@@ -3085,62 +3154,21 @@ export function SaiosDialoguePage() {
         </aside>
         )}
       </div>
+      </div>
 
-      {lightboxMedia && (
-        <div
-          onClick={() => setLightboxMedia(null)}
-          style={{
-            position: "fixed",
-            inset: 0,
-            zIndex: 90,
-            background: "rgba(2, 6, 18, 0.88)",
-            display: "flex",
-            flexDirection: "column",
-            alignItems: "center",
-            justifyContent: "center",
-            gap: 12,
-            padding: 24,
-          }}
-        >
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-label={lightboxMedia.label}
-            onClick={(e) => e.stopPropagation()}
-            style={{ position: "relative", maxWidth: "90vw", maxHeight: "82vh", display: "flex", flexDirection: "column", alignItems: "center", gap: 10 }}
-          >
-            <img
-              src={lightboxMedia.url}
-              alt={lightboxMedia.label}
-              style={{ maxWidth: "88vw", maxHeight: "74vh", borderRadius: 12, display: "block" }}
-            />
-            <div style={{ display: "flex", gap: 8, flexWrap: "wrap", justifyContent: "center" }}>
-              <button
-                type="button"
-                className="saios-btn-primary is-sm"
-                onClick={() => handleQuoteMedia(lightboxMedia.item)}
-              >
-                <Wand2 size={12} /> 引用第 {lightboxMedia.item.index} 张继续改图
-              </button>
-              <a
-                href={lightboxMedia.url}
-                download={`yuncai-${lightboxMedia.item.id}.png`}
-                className="saios-btn-ghost is-sm"
-                style={{ textDecoration: "none" }}
-              >
-                <Download size={12} /> 下载原图
-              </a>
-              <button
-                type="button"
-                className="saios-btn-ghost is-sm"
-                onClick={() => setLightboxMedia(null)}
-              >
-                <X size={12} /> 关闭 (Esc)
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <DialogueLightboxModal
+        lightboxMedia={lightboxMedia}
+        onClose={() => setLightboxMedia(null)}
+        onQuoteMedia={handleQuoteMedia}
+      />
+      <PromptDrawer
+        open={inspirationOpen}
+        onOpenChange={setInspirationOpen}
+        onPick={(prompt) => {
+          setDraft((current) => current.trim() ? `${current.trimEnd()}\n${prompt}` : prompt);
+          window.requestAnimationFrame(() => composerInputRef.current?.focus());
+        }}
+      />
     </div>
   );
 }

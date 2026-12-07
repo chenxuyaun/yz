@@ -102,7 +102,7 @@ describe("目录完整性", () => {
     const views = WORKSHOP_TOOLS.flatMap((tool) =>
       tool.route.kind === "toolkit-view" ? [tool.route.tool] : [],
     ).sort();
-    expect(views).toEqual(["handdraw", "ppt", "quote"]);
+    expect(views).toEqual(["handdraw", "ppt", "quote", "wechat"]);
   });
 
   it("分类计数与目录一致，准备中的工具用合法分类", () => {
@@ -120,9 +120,11 @@ describe("目录完整性", () => {
     expect(result.choices.map((choice) => choice.toolId)).not.toContain("tasks");
   });
 
-  it("准备中的工具不出现在搜索结果里", () => {
-    expect(searchWorkshopCatalog("公众号").tools).toHaveLength(0);
+  it("已上线公众号工具可搜到，准备中工具不出现在搜索结果里", () => {
+    expect(searchWorkshopCatalog("公众号").tools.some((tool) => tool.id === "wechat-article")).toBe(true);
+    expect(searchWorkshopCatalog("小红书笔记").tools).toHaveLength(0);
     expect(resolveWorkshopRecipe("recipe-client-proposal")).toBeDefined();
+    expect(resolveWorkshopRecipe("recipe-wechat-cocreate")).toBeDefined();
   });
 });
 

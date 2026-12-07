@@ -305,7 +305,7 @@ export function DialogueMessageExtras({
   }
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 10 }}>
+    <div className="yuncai-message-extras" style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 10 }}>
       {novelCard && (
         <DialogueNovelCardView
           card={novelCard}
@@ -325,9 +325,10 @@ export function DialogueMessageExtras({
             display: "grid",
             gridTemplateColumns:
               media.length === 1
-                ? "minmax(0, 420px)"
+                ? "minmax(0, 1fr)"
                 : "repeat(auto-fit, minmax(220px, 1fr))",
             gap: 10,
+            width: "100%",
           }}
         >
           {media.map((item) => {
@@ -801,6 +802,7 @@ export function DialogueMessageExtras({
 
       {plan && (
         <details
+          className="yuncai-plan-card"
           style={{
             background: "rgb(7 17 38 / 72%)",
             border: "1px solid var(--saios-line)",
@@ -865,6 +867,7 @@ export function DialogueMessageExtras({
 
       {citations.length > 0 && (
         <div
+          className="yuncai-citation-card"
           style={{
             background: "rgb(8 20 44 / 68%)",
             border: "1px solid rgb(92 135 209 / 25%)",
@@ -917,6 +920,7 @@ export function DialogueMessageExtras({
 
       {ticket && (
         <div
+          className="yuncai-approval-card"
           role="region"
           aria-label="操作确认审批卡"
           style={{
@@ -975,6 +979,7 @@ export function DialogueMessageExtras({
         <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
           {artifacts.map((art) => (
             <div
+              className="yuncai-artifact-card"
               key={art.workKey + art.versionToken}
               style={{
                 background: "rgb(11 46 33 / 45%)",

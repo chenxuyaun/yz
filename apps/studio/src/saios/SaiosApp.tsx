@@ -3,12 +3,6 @@ import { SaiosShell } from "./SaiosShell";
 import type { SaiosPageId } from "./saios-types";
 import { SaiosHomePage } from "./pages/SaiosHomePage";
 import { SaiosDialoguePage } from "./pages/SaiosDialoguePage";
-import { SaiosImagePage } from "./pages/SaiosImagePage";
-import { SaiosVideoPage } from "./pages/SaiosVideoPage";
-import { SaiosMusicPage } from "./pages/SaiosMusicPage";
-import { SaiosComicPage } from "./pages/SaiosComicPage";
-import { SaiosNovelPage } from "./pages/SaiosNovelPage";
-import { SaiosCharacterPage } from "./pages/SaiosCharacterPage";
 import { SaiosAgentPlazaPage } from "./pages/SaiosAgentPlazaPage";
 import { SaiosToolMarketPage } from "./pages/SaiosToolMarketPage";
 import { SaiosKnowledgePage } from "./pages/SaiosKnowledgePage";
@@ -43,12 +37,6 @@ export function SaiosApp({
     >
       {activePage === "home" && <SaiosHomePage onNavigate={navigate} />}
       {activePage === "dialogue" && <SaiosDialoguePage />}
-      {activePage === "image" && <SaiosImagePage />}
-      {activePage === "video" && <SaiosVideoPage />}
-      {activePage === "music" && <SaiosMusicPage />}
-      {activePage === "comic" && <SaiosComicPage />}
-      {activePage === "novel" && <SaiosNovelPage />}
-      {activePage === "character" && <SaiosCharacterPage />}
       {activePage === "agents" && <SaiosAgentPlazaPage />}
       {activePage === "tools" && <SaiosToolMarketPage />}
       {activePage === "knowledge" && <SaiosKnowledgePage />}

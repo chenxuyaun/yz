@@ -1,5 +1,5 @@
-/** 提示词：账号远程库搜索 + 本地收藏/自建。 */
-import { invoke, inTauri } from "./api-base";
+/** 提示词：账号远程库搜索 + 本地收藏/自建。Tauri 与浏览器共用 SaiOS RPC。 */
+import { saiosRpc } from "../saios/saios-api";
 
 export interface PromptView {
   id: string;
@@ -22,9 +22,8 @@ export async function searchPrompts(params: {
   category?: string | null;
   offset: number;
   limit: number;
-}): Promise<PromptPageView | null> {
-  if (!inTauri) return null;
-  return invoke<PromptPageView>("search_prompts", {
+}): Promise<PromptPageView> {
+  return saiosRpc<PromptPageView>("search_prompts", {
     text: params.text,
     category: params.category ?? null,
     offset: params.offset,
@@ -48,20 +47,19 @@ export type LocalPromptState = {
   custom: LocalPrompt[];
 };
 
-export async function localPrompts(): Promise<LocalPromptState | null> {
-  if (!inTauri) return null;
-  return invoke<LocalPromptState>("local_prompts");
+export async function localPrompts(): Promise<LocalPromptState> {
+  return saiosRpc<LocalPromptState>("local_prompts");
 }
 
 /** 收藏/取消收藏一条（同 id 再点就是取消）。 */
 export async function togglePromptFavorite(entry: LocalPrompt): Promise<LocalPromptState> {
-  return invoke<LocalPromptState>("toggle_prompt_favorite", { entry });
+  return saiosRpc<LocalPromptState>("toggle_prompt_favorite", { entry });
 }
 
 export async function saveLocalPrompt(entry: LocalPrompt): Promise<LocalPromptState> {
-  return invoke<LocalPromptState>("save_local_prompt", { entry });
+  return saiosRpc<LocalPromptState>("save_local_prompt", { entry });
 }
 
 export async function deleteLocalPrompt(id: string): Promise<LocalPromptState> {
-  return invoke<LocalPromptState>("delete_local_prompt", { id });
+  return saiosRpc<LocalPromptState>("delete_local_prompt", { id });
 }

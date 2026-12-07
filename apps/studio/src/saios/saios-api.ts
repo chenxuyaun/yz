@@ -62,6 +62,24 @@ export function parseRpcErrorString(raw: string): { code: string; message: strin
   return { code: "RPC_ERROR", message: raw };
 }
 
+export function rpcResponseParseError(status: number): SaiosRpcError {
+  if (status === 502 || status === 503) {
+    return new SaiosRpcError(
+      "云章本地后端暂不可用，请检查后端服务是否已启动，然后重试。",
+      "BACKEND_UNAVAILABLE",
+      status,
+    );
+  }
+  if (status === 504) {
+    return new SaiosRpcError(
+      "云章本地后端响应超时，请稍后重试。",
+      "BACKEND_TIMEOUT",
+      status,
+    );
+  }
+  return new SaiosRpcError(`后端响应解析失败 (HTTP ${status})`, "RESPONSE_PARSE_ERROR", status);
+}
+
 /** DEV-only 首屏 RPC 记录：真实窗口验收时读取 window.__YC_RPC.calls。生产为空数组，零开销。 */
 export interface SaiosRpcCall {
   method: string;
@@ -109,7 +127,7 @@ export async function saiosRpc<T>(
   try {
     json = (await resp.json()) as { ok?: boolean; data?: T; error?: string; code?: string };
   } catch {
-    throw new SaiosRpcError(`后端响应解析失败 (HTTP ${resp.status})`, "RESPONSE_PARSE_ERROR", resp.status);
+    throw rpcResponseParseError(resp.status);
   }
   if (!resp.ok || !json.ok) {
     const parsed = parseRpcErrorString(json.error || `请求失败 (HTTP ${resp.status})`);
@@ -485,6 +503,7 @@ export interface DialogueMessage {
   content: string;
   reasoning?: string;
   model: string;
+  botId?: string | null;
   latencyMs: number;
   totalTokens: number;
   createdAt: number;
@@ -674,6 +693,9 @@ export interface DialogueRunRecord {
   projectId?: string | null;
   workKey?: string | null;
   externalJobId?: string | null;
+  botId?: string | null;
+  handoffParentRunId?: string | null;
+  handoffDepth?: number;
   intent: string;
   status: string;
   checkpoints: string[];
@@ -708,6 +730,11 @@ export interface DialogueThread {
   title: string;
   model: string;
   skillId?: string | null;
+  agentId?: string | null;
+  routedBotId?: string | null;
+  handoffParentRunId?: string | null;
+  handoffFromBotId?: string | null;
+  handoffDepth?: number;
   projectId?: string | null;
   workKey?: string | null;
   externalJobId?: string | null;
@@ -716,6 +743,72 @@ export interface DialogueThread {
   targetRevision?: number;
   updatedAt: number;
   messages: DialogueMessage[];
+}
+
+export interface AgentBotProfile {
+  id: string;
+  name: string;
+  description: string;
+  instructions: string;
+  routingKeywords: string[];
+  model?: string | null;
+  skillId?: string | null;
+  allowedWorkflows?: string[];
+  allowedDialogueTools?: string[] | null;
+  allowedDshTools?: string[];
+  enabled: boolean;
+  updatedAt: number;
+}
+
+export interface DshToolEntry {
+  name: string;
+  title: string;
+  workspaceOnly: true;
+}
+
+export interface AgentBotHandoffResponse {
+  alreadyDispatched: boolean;
+  parentRunId: string;
+  parentThreadId: string;
+  targetBotId: string;
+  targetThreadId: string;
+  childRunId?: string | null;
+  streamId?: string | null;
+}
+
+export interface AgentBotHandoffStatus {
+  status: "missing" | "not_started" | "running" | "completed" | "failed" | "cancelled" | "awaiting_approval" | "pending" | "interrupted";
+  targetThreadId?: string;
+  targetBotId?: string | null;
+  childRunId?: string | null;
+}
+
+export interface DialoguePendingImageJob {
+  jobId: string;
+  threadId: string;
+  runId?: string | null;
+  projectId: string;
+  workKey?: string | null;
+  kind?: string | null;
+  targetId?: string | null;
+  outputType?: string | null;
+  createdAt?: number | null;
+  status: string;
+  readyToApply: boolean;
+  message?: string | null;
+}
+
+export interface DialoguePendingImageJobsResponse {
+  threadId: string;
+  projectId: string;
+  workKey?: string | null;
+  total: number;
+  returned: number;
+  truncated: boolean;
+  readyCount: number;
+  failedCount: number;
+  jobs: DialoguePendingImageJob[];
+  writeRequiresApproval: boolean;
 }
 
 export interface NovelRevision {
@@ -1160,7 +1253,7 @@ export function navigateSaios(page: string) {
   }
 }
 
-export function navigateWithContext(page: string, context: Record<string, unknown>) {
+export function storePageContext(page: string, context: Record<string, unknown>) {
   if (typeof sessionStorage !== "undefined") {
     try {
       sessionStorage.setItem(`saios:ctx:${page}`, JSON.stringify(context));
@@ -1168,6 +1261,10 @@ export function navigateWithContext(page: string, context: Record<string, unknow
       /* ignore quota */
     }
   }
+}
+
+export function navigateWithContext(page: string, context: Record<string, unknown>) {
+  storePageContext(page, context);
   navigateSaios(page);
 }
 

@@ -66,7 +66,7 @@ describe("handdrawRunSchema", () => {
     headline: "旧书交换日",
     subtitle: "",
     scene: "两个人在窗边交换书本",
-    styleId: "FB-004",
+    styleId: "FB-007",
     layoutId: "SC-001",
     colorId: "natural",
     ratio: "3:4",

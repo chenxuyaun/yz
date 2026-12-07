@@ -156,10 +156,21 @@ export async function pickCsvPath(defaultName: string): Promise<string | null> {
   return path ?? null;
 }
 
-/** 读用户当场选的文档（拉片导入：json / srt / txt）。Rust 侧有扩展名白名单与 5MB 上限。 */
-export async function readDocument(path: string): Promise<string> {
+/** 请求 Rust 端一次性文件打开授权句柄（只返回句柄，不暴露系统文件选择器外的任意路径）。 */
+export async function requestOpenGrant(extensions?: string[]): Promise<number | null> {
+  if (!inTauri) return null;
+  return invoke<number | null>("request_open_grant", {
+    extensions: extensions?.length ? extensions : null,
+  });
+}
+
+/** 读用户当场选的文档（拉片导入：json / srt / txt）。优先使用一次性授权句柄；无句柄仅放行受控数据目录。 */
+export async function readDocument(path: string, grant?: number): Promise<string> {
   if (!inTauri) throw new Error("导入需要桌面版");
-  return invoke<string>("read_document", { path });
+  return invoke<string>("read_document", {
+    path: grant === undefined ? path : null,
+    grant: grant ?? null,
+  });
 }
 
 /** 把文本写到路径（父目录不存在时由 Rust 侧创建）。浏览器预览里落到 localStorage。 */

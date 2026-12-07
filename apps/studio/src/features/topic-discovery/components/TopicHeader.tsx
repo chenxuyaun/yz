@@ -1,0 +1,46 @@
+import { Link2, Plus } from "lucide-react";
+
+interface Props {
+  onOpenPasteLink: () => void;
+  onOpenCreateTopic: () => void;
+}
+
+export function TopicHeader({ onOpenPasteLink, onOpenCreateTopic }: Props) {
+  return (
+    <header className="flex flex-wrap items-center justify-between gap-4">
+      <div>
+        <div className="flex items-center gap-2.5">
+          <span
+            aria-hidden="true"
+            className="inline-block h-6 w-[4px] -skew-x-12 rounded-full bg-[#FF7545]"
+          />
+          <h1 className="text-[26px] font-bold leading-tight tracking-tight text-[#17191D]">
+            选题发现
+          </h1>
+        </div>
+        <p className="mt-1 pl-[14px] text-[13px] text-[#777B83]">
+          发现高藏赞、低粉高爆的短视频好选题
+        </p>
+      </div>
+
+      <div className="flex items-center gap-2.5">
+        <button
+          type="button"
+          onClick={onOpenPasteLink}
+          className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-[#E5E2DB] bg-white px-4 text-[13px] font-medium text-[#17191D] shadow-[0_1px_2px_rgba(23,25,29,0.03)] transition-colors hover:border-[#D5D0C7] hover:bg-[#FAF9F7]"
+        >
+          <Link2 className="h-4 w-4 text-[#525866]" />
+          粘贴链接拆解
+        </button>
+        <button
+          type="button"
+          onClick={onOpenCreateTopic}
+          className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-[#17191D] px-4 text-[13px] font-medium text-white shadow-[0_2px_8px_rgba(23,25,29,0.14)] transition-opacity hover:opacity-90"
+        >
+          <Plus className="h-4 w-4" />
+          新建我的选题
+        </button>
+      </div>
+    </header>
+  );
+}

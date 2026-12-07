@@ -181,6 +181,42 @@ async function startDeterministicVideoUpstream(mp4Bytes) {
   };
 }
 
+/** 本地 OpenAI-compatible 确定性聊天上游，用于验证图片确实进入流式请求体。 */
+async function startDeterministicChatUpstream() {
+  const port = await pickFreePort();
+  const state = { requests: [] };
+  const server = http.createServer((req, res) => {
+    const chunks = [];
+    req.on("data", (chunk) => chunks.push(chunk));
+    req.on("end", () => {
+      const rawBody = Buffer.concat(chunks).toString("utf8");
+      state.requests.push({
+        method: req.method,
+        url: req.url,
+        authorization: req.headers.authorization || "",
+        body: rawBody ? JSON.parse(rawBody) : {},
+      });
+      res.writeHead(200, {
+        "Content-Type": "text/event-stream",
+        "Cache-Control": "no-cache",
+        Connection: "keep-alive",
+      });
+      res.write(`data: ${JSON.stringify({
+        model: "deterministic-vision-model",
+        choices: [{ delta: { content: "图片中是一座被云雾环绕的城市。" } }],
+      })}\n\n`);
+      res.write("data: [DONE]\n\n");
+      res.end();
+    });
+  });
+  await new Promise((resolve) => server.listen(port, "127.0.0.1", resolve));
+  return {
+    baseUrl: `http://127.0.0.1:${port}/v1`,
+    state,
+    close: () => new Promise((resolve) => server.close(resolve)),
+  };
+}
+
 async function waitForHealth(baseUrl, timeoutMs = 15000) {
   const start = Date.now();
   while (Date.now() - start < timeoutMs) {
@@ -268,12 +304,29 @@ async function waitForSyncDone(rpc, threadId, timeoutMs = 20000) {
   throw new Error(`media sync timeout on thread ${threadId}`);
 }
 
+async function waitForStreamDone(rpc, streamId, timeoutMs = 15000) {
+  const startedAt = Date.now();
+  let sinceSeq = 0;
+  const events = [];
+  while (Date.now() - startedAt < timeoutMs) {
+    const batch = await rpc("saios_dialogue_stream_poll", { streamId, sinceSeq });
+    for (const event of batch.events ?? []) {
+      events.push(event);
+      sinceSeq = Math.max(sinceSeq, event.seq ?? sinceSeq);
+    }
+    if (batch.done) return events;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  throw new Error(`dialogue stream timeout: ${streamId}`);
+}
+
 async function main() {
   assert.ok(fs.existsSync(SERVER_BIN), `missing binary: ${SERVER_BIN}`);
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "yuncai-chat-goal-"));
   const fixtureMp4Path = path.join(tempDir, "fixture.mp4");
   const mp4Bytes = generateRealShortMp4(fixtureMp4Path);
   const videoUpstream = await startDeterministicVideoUpstream(mp4Bytes);
+  const chatUpstream = await startDeterministicChatUpstream();
 
   const videoEnv = {
     YC_MUSE_VIDEO_URL: videoUpstream.baseUrl,
@@ -282,6 +335,7 @@ async function main() {
   };
 
   let srv = null;
+  let visionProviderId = null;
   try {
     srv = await startServer(tempDir, videoEnv);
 
@@ -295,6 +349,106 @@ async function main() {
     const createdA = await srv.rpc("saios_dialogue_create", { title: "新对话" });
     const threadA = createdA.createdId;
     assert.ok(threadA);
+
+    // Mirror the redesigned chat's validated upload -> durable asset -> image task payload.
+    const uploadThread = (await srv.rpc("saios_dialogue_create", { title: "参考图上传验收" })).createdId;
+    const referenceBytes = fs.readFileSync(path.join(WORKSPACE_ROOT, "apps", "studio", "src", "redesign", "assets", "city-v1.jpg"));
+    const uploadedReference = await srv.rpc("upload_image_base64", {
+      dataBase64: `data:image/jpeg;base64,${referenceBytes.toString("base64")}`,
+      prefix: "chat-ref",
+    });
+    assert.ok(fs.existsSync(uploadedReference), "uploaded reference must be durably stored under isolated assets");
+    const referenceGeneration = await srv.rpc("saios_dialogue_try_image", {
+      args: {
+        threadId: uploadThread,
+        content: "根据这张参考图重新绘制一张傍晚城市插画",
+        attachedImages: [uploadedReference],
+        attachedLabel: "city-v1.jpg",
+        attachedMessageId: null,
+        attachedMediaId: null,
+        ratio: null,
+        count: null,
+        longEdge: 1024,
+        idempotencyKey: "acceptance-uploaded-reference-image",
+      },
+    });
+    assert.equal(referenceGeneration.handled, true);
+    assert.equal(referenceGeneration.isEdit, true, "a newly uploaded reference should enter image-to-image flow");
+    const uploadedImageSync = await waitForSyncDone(srv.rpc, uploadThread);
+    const uploadedThread = uploadedImageSync.threads.find((thread) => thread.id === uploadThread);
+    assert.ok(uploadedThread.messages.some((message) => message.role === "user" && message.attachedImages?.includes(uploadedReference)));
+    assert.ok(uploadedThread.messages.some((message) => message.intent === "chat_image_edit" && message.media?.some((item) => item.status === "done" && item.filePath && fs.existsSync(item.filePath))));
+
+    visionProviderId = `acceptance-vision-${process.pid}-${Date.now()}`;
+    await srv.rpc("save_model_provider", {
+      id: visionProviderId,
+      name: "确定性视觉对话服务",
+      baseUrl: chatUpstream.baseUrl,
+      model: "deterministic-vision-model",
+      provider: "acceptance",
+      kind: "chat",
+      key: "sk-deterministic-vision-test",
+      makeDefault: false,
+    });
+    const visionThread = (await srv.rpc("saios_dialogue_create", { title: "图片理解验收" })).createdId;
+    const visionStart = await srv.rpc("saios_dialogue_stream_start", {
+      threadId: visionThread,
+      content: "这张图里有什么？",
+      attachedImages: [uploadedReference],
+      model: "deterministic-vision-model",
+      useKnowledge: false,
+      idempotencyKey: "acceptance-vision-first-turn",
+    });
+    assert.ok(visionStart.streamId && visionStart.runId);
+    const firstVisionEvents = await waitForStreamDone(srv.rpc, visionStart.streamId);
+    assert.ok(firstVisionEvents.some((event) => event.eventType === "delta" && event.delta?.includes("云雾环绕的城市")));
+    const firstVisionRequest = chatUpstream.state.requests.at(-1);
+    assert.equal(firstVisionRequest.url, "/v1/chat/completions");
+    assert.equal(firstVisionRequest.body.model, "deterministic-vision-model");
+    assert.equal(firstVisionRequest.authorization, "Bearer sk-deterministic-vision-test");
+    const firstVisionUser = firstVisionRequest.body.messages.at(-1);
+    assert.equal(firstVisionUser.role, "user");
+    assert.equal(firstVisionUser.content[0].text, "这张图里有什么？");
+    assert.ok(firstVisionUser.content[1].image_url.url.startsWith("data:image/jpeg;base64,"));
+    assert.equal(firstVisionUser.content[1].image_url.url.split(",", 2)[1], referenceBytes.toString("base64"));
+    const visionStore = await srv.rpc("saios_dialogue_list");
+    const persistedVisionThread = visionStore.threads.find((thread) => thread.id === visionThread);
+    assert.ok(
+      persistedVisionThread.messages.some((message) => message.role === "user" && message.attachedImages?.includes(uploadedReference)),
+      `the uploaded image path must persist on its user message; stored=${JSON.stringify(persistedVisionThread.messages.map((message) => ({ role: message.role, attachedImages: message.attachedImages })))}`,
+    );
+
+    // 普通追问沿用最近一张已附图，避免用户每轮重新上传；图片仍进新一轮的用户消息块。
+    const followupStart = await srv.rpc("saios_dialogue_stream_start", {
+      threadId: visionThread,
+      content: "再具体说说画面的氛围。",
+      model: "deterministic-vision-model",
+      useKnowledge: false,
+      idempotencyKey: "acceptance-vision-followup",
+    });
+    await waitForStreamDone(srv.rpc, followupStart.streamId);
+    const followupRequest = chatUpstream.state.requests.at(-1);
+    const followupUser = followupRequest.body.messages.at(-1);
+    assert.equal(followupUser.content[0].text, "再具体说说画面的氛围。");
+    assert.equal(followupUser.content[1].image_url.url.split(",", 2)[1], referenceBytes.toString("base64"));
+    const persistedFollowup = followupStart.threads.find((thread) => thread.id === visionThread);
+    const userTurns = persistedFollowup.messages.filter((message) => message.role === "user");
+    assert.equal(userTurns.length, 2);
+    assert.ok(!userTurns[1].attachedImages?.length, "inherited image context must not duplicate attachment metadata on follow-up turn");
+
+    const invalidImage = await srv.rpcRaw("saios_dialogue_stream_start", {
+      threadId: visionThread,
+      content: "不要读取数据目录以外的文件",
+      attachedImages: [path.join(WORKSPACE_ROOT, "apps", "studio", "src", "redesign", "assets", "city-v1.jpg")],
+      model: "deterministic-vision-model",
+      idempotencyKey: "acceptance-vision-invalid-path",
+    });
+    assert.equal(invalidImage.status, 400, "out-of-root attachment must fail before the message is persisted");
+    assert.match(JSON.stringify(invalidImage.body), /只能读取云章数据目录内的图片/);
+    const afterInvalid = await srv.rpc("saios_dialogue_list");
+    const afterInvalidThread = afterInvalid.threads.find((thread) => thread.id === visionThread);
+    assert.equal(afterInvalidThread.messages.filter((message) => message.role === "user").length, 2);
+    console.log("PASS 图片内容问答：隔离 HTTP API + 确定性 SSE 上游验证图像数据块、后续轮次沿用、附件路径拒绝与消息持久化");
 
     const [draw1, draw2] = await Promise.all([
       srv.rpc("saios_dialogue_try_image", {
@@ -327,7 +481,7 @@ async function main() {
     assert.equal(img1.status, "done");
     assert.equal(img2.status, "done");
     assert.ok(fs.existsSync(img1.filePath) && fs.existsSync(img2.filePath));
-    console.log("PASS [1/10] 无项目直出 2 张海报 + 并发同 Key 严格幂等防双发");
+    console.log("PASS [1/10] 参考图上传→图片任务落入同一消息流；无项目直出 2 张海报 + 并发同 Key 严格幂等防双发");
 
     // ── [2] 首次生成多张且未选定目标时，短句「再暖一点」必须让用户选图，绝不瞎猜 ──
     const clarifyUnselected = await srv.rpc("saios_dialogue_try_image", {
@@ -567,6 +721,32 @@ async function main() {
     assert.ok(rangeBuf.subarray(0, 16).includes(Buffer.from("ftyp")));
     console.log("PASS [7/10] 5 秒图生视频提交、切会话隔离、重启续查、MP4 落盘与 206 Range 播放全部通过");
 
+    // 新聊天壳的“上传参考图 → 按自然语言生成短视频”仍走同一视频路由与媒体账本。
+    videoUpstream.state.autoCompleteAfterPolls = 1;
+    const uploadedVideo = await srv.rpc("saios_dialogue_try_video", {
+      args: {
+        threadId: uploadThread,
+        content: "把这张做成 5 秒视频，镜头慢慢推进",
+        attachedImages: [uploadedReference],
+        attachedLabel: "city-v1.jpg",
+        attachedMessageId: null,
+        attachedMediaId: null,
+        durationSecs: null,
+        ratio: null,
+        forceVideo: false,
+        idempotencyKey: "acceptance-uploaded-reference-video",
+      },
+    });
+    assert.equal(uploadedVideo.handled, true);
+    assert.equal(uploadedVideo.sourceImagePath, uploadedReference);
+    assert.equal(videoUpstream.state.submitCount, 2, "the uploaded-reference request must submit exactly one video job");
+    const uploadedVideoSync = await waitForSyncDone(srv.rpc, uploadThread);
+    const uploadedVideoThread = uploadedVideoSync.threads.find((thread) => thread.id === uploadThread);
+    const uploadedVideoItem = uploadedVideoThread.messages.flatMap((message) => message.media || []).find((item) => item.kind === "video");
+    assert.ok(uploadedVideoItem?.filePath && fs.existsSync(uploadedVideoItem.filePath), "uploaded reference video must return a durable MP4");
+    assert.equal(uploadedVideoItem.sourceImagePath, uploadedReference);
+    console.log("PASS [7b/10] 新对话上传图 → 视频任务 → 原会话持久成片沿用现有服务与账本");
+
     // ── [8] 对视频继续说「镜头再慢一点」→ 产出可区分新版本且原视频保留 ───────────
     videoUpstream.state.autoCompleteAfterPolls = 1;
     const vidFollow = await srv.rpc("saios_dialogue_try_video", {
@@ -745,8 +925,12 @@ async function main() {
 
     console.log("ALL 10 UNIFIED CHAT-FIRST (IMAGE + VIDEO + RECOVERY) ACCEPTANCE CHECKS PASSED!");
   } finally {
+    if (srv && visionProviderId) {
+      await srv.rpc("delete_model_provider", { id: visionProviderId }).catch(() => {});
+    }
     if (srv) await srv.stop();
     await videoUpstream.close();
+    await chatUpstream.close();
     try {
       fs.rmSync(tempDir, { recursive: true, force: true });
     } catch {

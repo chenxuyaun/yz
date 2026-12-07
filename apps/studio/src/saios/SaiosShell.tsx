@@ -2,31 +2,24 @@ import { useState, type ReactNode } from "react";
 import {
   ArrowLeft,
   Bell,
-  BookOpen,
   Bot,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
-  Clapperboard,
   Database,
   FileText,
   FolderOpen,
   Home,
-  Image as ImageIcon,
   LayoutGrid,
   ListChecks,
   MessageSquare,
-  Music,
-  Palette,
   Search,
   Settings,
   Sparkles,
   Store,
-  UserSquare2,
 } from "lucide-react";
 import type { SaiosPageId } from "./saios-types";
 import { SAIOS_SEARCH_PLACEHOLDERS } from "./saios-types";
-import { useCloseRequested } from "./use-close-requested";
 import "./saios.css";
 
 interface SaiosShellProps {
@@ -37,15 +30,6 @@ interface SaiosShellProps {
   children: ReactNode;
 }
 
-const CREATIVE_ITEMS: { id: SaiosPageId; label: string; icon: typeof ImageIcon }[] = [
-  { id: "image", label: "AI 生图", icon: ImageIcon },
-  { id: "video", label: "AI 视频", icon: Clapperboard },
-  { id: "music", label: "AI 音乐", icon: Music },
-  { id: "comic", label: "AI 漫画", icon: Palette },
-  { id: "novel", label: "小说创作", icon: BookOpen },
-  { id: "character", label: "角色卡", icon: UserSquare2 },
-];
-
 export function SaiosShell({
   activePage,
   onNavigate,
@@ -53,14 +37,11 @@ export function SaiosShell({
   onExitSaios,
   children,
 }: SaiosShellProps) {
-  const [creativeOpen, setCreativeOpen] = useState(true);
   const [engineOpen, setEngineOpen] = useState(false);
   const [search, setSearch] = useState("");
-  // P0-1：关窗时先把小说未保存修改落盘（监听器在 Shell 挂载期间常驻）
-  useCloseRequested();
 
   return (
-    <div className="saios-root">
+    <div className={`saios-root ${activePage === "settings" ? "is-settings-redesign" : ""}`}>
       <div className="flex min-h-0 flex-1 overflow-hidden">
         {/* 左侧导航栏 */}
         <aside
@@ -103,39 +84,6 @@ export function SaiosShell({
               <MessageSquare size={16} />
               <span>对话中枢</span>
             </button>
-
-            {/* 创作中心折叠组 */}
-            <div>
-              <button
-                type="button"
-                onClick={() => setCreativeOpen((v) => !v)}
-                className="saios-nav-item justify-between"
-              >
-                <span className="flex items-center gap-2.5">
-                  <Sparkles size={16} />
-                  <span>创作中心</span>
-                </span>
-                {creativeOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-              </button>
-              {creativeOpen && (
-                <div className="mt-0.5 space-y-0.5">
-                  {CREATIVE_ITEMS.map((item) => {
-                    const Icon = item.icon;
-                    return (
-                      <button
-                        key={item.id}
-                        type="button"
-                        onClick={() => onNavigate(item.id)}
-                        className={`saios-subnav-item ${activePage === item.id ? "is-active" : ""}`}
-                      >
-                        <Icon size={14} />
-                        <span>{item.label}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
 
             <button
               type="button"

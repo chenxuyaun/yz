@@ -17,7 +17,7 @@ import { LapianShotCard } from "../components/lapian/lapian-shot-card.component"
 import { LapianTableView } from "../components/lapian/lapian-table-view.component";
 import { LapianTimeline } from "../components/lapian/lapian-timeline.component";
 import { openDialog } from "../lib/api-base";
-import { readDocument } from "../lib/api-files";
+import { readDocument, requestOpenGrant, writeText } from "../lib/api-files";
 import { applySrt, parseLapianJson, parseSrt } from "../lib/lapian/import";
 import { analyzeVideo } from "../lib/lapian/analyze";
 import { useLapian } from "../lib/lapian/use-lapian.hook";
@@ -93,18 +93,15 @@ export function LapianPage() {
 
   /** FR-D3：加载外挂 SRT，更新台词字段与字幕来源。 */
   const importSrt = async () => {
-    const picked = await openDialog({
-      multiple: false,
-      filters: [{ name: "字幕", extensions: ["srt", "txt"] }],
-    });
-    if (typeof picked !== "string" || !picked) return;
+    const grant = await requestOpenGrant(["srt", "txt"]);
+    if (grant === null) return;
     try {
-      const cues = parseSrt(await readDocument(picked));
+      const cues = parseSrt(await readDocument("", grant));
       if (cues.length === 0) {
         setNotice("这个文件里没解析出字幕：SRT 需要「序号 / 时间码 --> 时间码 / 文本」的块结构");
         return;
       }
-      store.replaceData(applySrt(store.data, cues, baseName(picked)));
+      store.replaceData(applySrt(store.data, cues, "imported.srt"));
       setNotice(`已加载 ${cues.length} 条字幕：台词字段与字幕来源已更新（按字幕中点落在哪一镜归属）`);
     } catch (cause) {
       setNotice(String(cause));
@@ -113,15 +110,12 @@ export function LapianPage() {
 
   /** FR-D4：导入分析 JSON，整体替换数据并重算视图与统计。 */
   const importJson = async () => {
-    const picked = await openDialog({
-      multiple: false,
-      filters: [{ name: "拉片数据", extensions: ["json"] }],
-    });
-    if (typeof picked !== "string" || !picked) return;
+    const grant = await requestOpenGrant(["json"]);
+    if (grant === null) return;
     try {
-      const next = parseLapianJson(await readDocument(picked));
+      const next = parseLapianJson(await readDocument("", grant));
       store.replaceData(next);
-      setNotice(`已导入 ${baseName(picked)}：${next.shots.length} 镜 / ${next.scenes.length} 场，统计与四个视图已重算`);
+      setNotice(`已导入拉片数据：${next.shots.length} 镜 / ${next.scenes.length} 场，统计与四个视图已重算`);
     } catch (cause) {
       setNotice(String(cause));
     }

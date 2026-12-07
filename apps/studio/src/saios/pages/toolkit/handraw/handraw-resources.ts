@@ -3,42 +3,65 @@ import {
   HANDRAW_COLORS,
   HANDRAW_LAYOUTS,
   HANDRAW_SOURCE_VERSION,
+  HANDRAW_STYLE_ALIASES,
   HANDRAW_STYLES,
+  HANDRAW_TONES,
   type HandrawColorResource,
   type HandrawLayoutResource,
   type HandrawStyleResource,
+  type HandrawToneResource,
 } from "./handraw-resources.gen";
 
 /**
- * handraw-style 资源层：固定版本快照（见 handraw-resources.gen.ts 头注释）。
+ * 手绘风 Handraw（handraw-client）资源层：固定版本快照（见 handraw-resources.gen.ts 头注释）。
  * 原编号与署名保留；样图走 public/handraw/v1 静态资源按需加载，缺图不影响检索与应用。
- * 来源与许可：https://github.com/yang0/handraw-style（MIT + 署名要求，原作者 yang0）。
+ * 来源与许可：https://github.com/yang0/handraw-client（MIT + 署名要求，原作者 yang0）。
  */
 
 export const HANDRAW_BASE_URL = "/handraw/v1/";
-export const HANDRAW_SOURCE_URL = "https://github.com/yang0/handraw-style";
-export const HANDRAW_RESOURCE_VERSION = `handraw@${HANDRAW_SOURCE_VERSION.commit.slice(0, 12)} (${HANDRAW_SOURCE_VERSION.date})`;
+export const HANDRAW_SOURCE_URL = "https://github.com/yang0/handraw-client";
+export const HANDRAW_AUTHOR_NAME = "yang0";
+export const HANDRAW_PROJECT_NAME = "手绘风 Handraw";
+export const HANDRAW_RESOURCE_VERSION = `handraw@v${HANDRAW_SOURCE_VERSION.packVersion}-${HANDRAW_SOURCE_VERSION.commit.slice(0, 12)} (${HANDRAW_SOURCE_VERSION.date})`;
 
 /** 伪编号：单幅插画（无固定版式）与由主题决定配色。 */
 export const FREE_LAYOUT_ID = "free";
 export const NATURAL_COLOR_ID = "natural";
 
 export type HandrawKind = "style" | "layout" | "color";
+export type HandrawExtendedKind = HandrawKind | "tone";
 
-export { HANDRAW_STYLES, HANDRAW_LAYOUTS, HANDRAW_COLORS };
-export type { HandrawStyleResource, HandrawLayoutResource, HandrawColorResource };
+export { HANDRAW_STYLES, HANDRAW_LAYOUTS, HANDRAW_COLORS, HANDRAW_TONES, HANDRAW_STYLE_ALIASES, HANDRAW_SOURCE_VERSION };
+export type { HandrawStyleResource, HandrawLayoutResource, HandrawColorResource, HandrawToneResource };
 
 const styleIndex = new Map(HANDRAW_STYLES.map((style) => [style.id, style]));
 const layoutIndex = new Map(HANDRAW_LAYOUTS.map((layout) => [layout.id, layout]));
 const colorIndex = new Map(HANDRAW_COLORS.map((color) => [color.id, color]));
+const toneIndex = new Map(HANDRAW_TONES.map((tone) => [tone.id, tone]));
 
-export const getStyleResource = (id: string): HandrawStyleResource | undefined => styleIndex.get(id);
-export const getLayoutResource = (id: string): HandrawLayoutResource | undefined => layoutIndex.get(id);
-export const getColorResource = (id: string): HandrawColorResource | undefined => colorIndex.get(id);
+export function resolveStyleAlias(id: string): string {
+  const trimmed = id.trim();
+  if (!trimmed) return "";
+  if (styleIndex.has(trimmed)) return trimmed;
+  const upper = trimmed.toUpperCase();
+  if (styleIndex.has(upper)) return upper;
+  const mapped = HANDRAW_STYLE_ALIASES[trimmed] ?? HANDRAW_STYLE_ALIASES[trimmed.padStart(3, "0")];
+  return mapped && styleIndex.has(mapped) ? mapped : trimmed;
+}
 
-export const isValidStyleId = (id: string): boolean => styleIndex.has(id);
+export const getStyleResource = (id: string): HandrawStyleResource | undefined =>
+  styleIndex.get(id) ?? styleIndex.get(resolveStyleAlias(id));
+export const getLayoutResource = (id: string): HandrawLayoutResource | undefined =>
+  layoutIndex.get(id) ?? layoutIndex.get(id.trim().toUpperCase());
+export const getColorResource = (id: string): HandrawColorResource | undefined =>
+  colorIndex.get(id) ?? colorIndex.get(id.trim().toUpperCase());
+export const getToneResource = (id: string): HandrawToneResource | undefined =>
+  toneIndex.get(id) ?? toneIndex.get(id.trim().toUpperCase());
+
+export const isValidStyleId = (id: string): boolean => styleIndex.has(id) || styleIndex.has(resolveStyleAlias(id));
 export const isValidLayoutId = (id: string): boolean => id === FREE_LAYOUT_ID || layoutIndex.has(id);
 export const isValidColorId = (id: string): boolean => id === NATURAL_COLOR_ID || colorIndex.has(id);
+export const isValidToneId = (id: string): boolean => toneIndex.has(id);
 
 export function handrawImageSrc(image: string): string {
   return image.startsWith("/") ? image : HANDRAW_BASE_URL + image;
@@ -54,6 +77,10 @@ export function handrawLayoutCategories(): string[] {
 
 export function handrawColorCategories(): string[] {
   return [...new Set(HANDRAW_COLORS.map((color) => color.category))];
+}
+
+export function handrawToneCategories(): string[] {
+  return [...new Set(HANDRAW_TONES.map((tone) => tone.category))];
 }
 
 type SearchOptions = { query?: string; category?: string; favoritesOnly?: boolean; limit?: number };
@@ -97,6 +124,15 @@ export function searchHandrawColors(options: SearchOptions = {}, favorites: stri
   return searchList(
     HANDRAW_COLORS,
     (color) => `${color.id} ${color.zhName} ${color.enName} ${color.tagline} ${color.category}`,
+    options,
+    favorites,
+  );
+}
+
+export function searchHandrawTones(options: SearchOptions = {}, favorites: string[] = []): HandrawToneResource[] {
+  return searchList(
+    HANDRAW_TONES,
+    (tone) => `${tone.id} ${tone.zhName} ${tone.enName} ${tone.descZh} ${tone.descEn} ${tone.category}`,
     options,
     favorites,
   );

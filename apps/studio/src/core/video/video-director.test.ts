@@ -4,6 +4,7 @@ import type { VideoProjectRecord } from "../works/work-adapters";
 import {
   buildRenderPlanFromShots,
   buildShotImagePrompt,
+  buildShotVideoPrompt,
   createEmptyShot,
   createEmptyVideoWorkspaceState,
   createExampleVideoWorkspaceState,
@@ -37,6 +38,18 @@ const mockCharacter: CharacterCard = {
 };
 
 describe("video-director", () => {
+  it("defaults image-to-video shots to a locked camera", () => {
+    const emptyWorkspace = createEmptyVideoWorkspaceState();
+    const emptyShot = createEmptyShot(1);
+    const [parsedShot] = parseStoryboardToShots(JSON.stringify([
+      { title: "林岚走出车站", visualPrompt: "林岚穿过雨幕，抬手拢紧外套" },
+    ]));
+
+    expect(emptyWorkspace.motion).toBe("none");
+    expect(emptyShot.cameraMotion).toBe("none");
+    expect(parsedShot.cameraMotion).toBe("none");
+  });
+
   it("parses AI JSON storyboard and preserves existing keyframes", () => {
     const existing = [
       {
@@ -87,6 +100,20 @@ describe("video-director", () => {
     expect(prompt).toContain("林岚");
     expect(prompt).toContain("银白机能风衣");
     expect(prompt).toContain("赛博电影厚涂");
+  });
+
+  it("builds Wan2.2 video prompts with explicit scene motion and reference continuity", () => {
+    const [shot] = parseStoryboardToShots("星门开启，舰队穿越云层");
+    shot.visualPrompt = "巨大悬浮星门在夜云中发光，舰队缓慢穿过";
+    shot.cameraMotion = "none";
+    const prompt = buildShotVideoPrompt(shot, mockCharacter);
+    expect(prompt).toContain("舰队缓慢穿过");
+    expect(prompt).toContain("机位完全固定");
+    expect(prompt).toContain("禁止缩放、平移、摇镜和裁切");
+    expect(prompt).not.toContain("相机缓慢向主体推进");
+    expect(prompt).toContain("主体身份、数量、外形");
+    expect(prompt).toContain("林岚");
+    expect(prompt).toContain("银白机能风衣、左肩星徽");
   });
 
   it("critiques missing keyframes and unanchored characters accurately", () => {
@@ -141,7 +168,7 @@ describe("video-director", () => {
       {
         path: "D:/frames/s2.png",
         duration: 3,
-        motion: "in",
+        motion: "none",
         caption: null,
       },
     ]);
@@ -353,7 +380,7 @@ describe("storyboardScenesToVideoShots（P2 章节一键视频化）", () => {
     expect(shots).toHaveLength(2);
     expect(shots[0].title).toContain("场次 1");
     expect(shots[0].title).toContain("天台");
-    expect(shots[0].visualPrompt).toBe("黄昏天台，短发女孩攥着纸张，逆光剪影");
+    expect(shots[0].visualPrompt).toBe("黄昏天台，短发女孩攥着纸张，逆光剪影；动作：林岚攥着失物招领单，风向她冲锋衣里灌");
     expect(shots[0].cameraMotion).toBe("in");
     expect(shots[0].duration).toBe(5);
     expect(shots[0].dialogue).toContain("林岚（质问）：你到底是谁？");

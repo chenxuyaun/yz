@@ -1,4 +1,5 @@
 import { listProjects, type ProjectManifest } from "../../lib/workspace/project.model";
+import { wechatArticleList, type WechatArticleRecord } from "../../lib/api-creator";
 import { creativeRuntime, type DesignDocSummary } from "../../runtime/contracts/creative-runtime";
 import { listPptProjects, toPptProjectSummary, type PptProjectSummary } from "../../saios/pages/toolkit/toolkit-storage";
 import {
@@ -58,6 +59,9 @@ export interface VideoProjectRecord {
   musicTrackId?: string | null;
   musicVolume?: number | null;
   burnSubtitles?: boolean | null;
+  kind?: "storyboard" | "autocut" | "local_motion" | string | null;
+  autocutState?: unknown;
+  localMotionState?: unknown;
   updatedAt: number;
 }
 
@@ -100,6 +104,7 @@ export interface WorkspaceAdapterDeps {
   listKnowledgeDocs?: () => Promise<KnowledgeDoc[]>;
   listDialogueThreads?: () => Promise<DialogueThread[]>;
   listPptProjects?: () => Promise<PptProjectSummary[]>;
+  listWechatArticles?: () => Promise<WechatArticleRecord[]>;
   listWorkLinks?: () => Promise<ProjectWorkLinkRecord[]>;
   listPendingApprovals?: () => Promise<PendingApprovalSummary[]>;
   listEngineRuns: () => Promise<{ runs?: EngineRunSummaryRaw[]; running?: string | null }>;
@@ -147,6 +152,10 @@ const defaultDeps: WorkspaceAdapterDeps = {
     return res.threads ?? [];
   },
   listPptProjects: () => Promise.resolve(listPptProjects().map(toPptProjectSummary)),
+  async listWechatArticles() {
+    const res = await wechatArticleList();
+    return res.articles ?? [];
+  },
   listWorkLinks: () => saiosRpc<ProjectWorkLinkRecord[]>("project_work_link_list"),
   async listPendingApprovals() {
     const res = await saiosRpc<{
@@ -241,6 +250,7 @@ export async function loadCrossMediaWorkspace(
     knowledgeRes,
     dialogueRes,
     pptRes,
+    wechatRes,
     runsRes,
     jobsRes,
   ] = await Promise.allSettled([
@@ -256,6 +266,7 @@ export async function loadCrossMediaWorkspace(
     deps.listKnowledgeDocs ? deps.listKnowledgeDocs() : Promise.resolve([] as KnowledgeDoc[]),
     deps.listDialogueThreads ? deps.listDialogueThreads() : Promise.resolve([] as DialogueThread[]),
     deps.listPptProjects ? deps.listPptProjects() : Promise.resolve([] as PptProjectSummary[]),
+    deps.listWechatArticles ? deps.listWechatArticles() : Promise.resolve([] as WechatArticleRecord[]),
     deps.listEngineRuns(),
     deps.listImageJobs(),
   ]);
@@ -389,15 +400,35 @@ export async function loadCrossMediaWorkspace(
       if (vp.renderedVideoPath) linkedVideoPaths.add(vp.renderedVideoPath);
       const workKey = makeWorkKey("video-project", vp.id);
       const projectId = resolveWorkProjectId(workKey, null, knownProjectIds, archiveMap, unarchivedSet);
-      const clipCount = vp.clips?.length ?? 0;
-      const version = `clips:${clipCount}`;
+      const isAutoCut = vp.kind === "autocut";
+      const isLocalMotion = vp.kind === "local_motion";
+      const autocutSegs = isAutoCut && vp.autocutState && typeof vp.autocutState === "object"
+        ? ((vp.autocutState as { segments?: unknown[] }).segments?.length ?? 0)
+        : 0;
+      const localMotionLayers = isLocalMotion && vp.localMotionState && typeof vp.localMotionState === "object"
+        ? ((vp.localMotionState as { layers?: unknown[] }).layers?.length ?? 0)
+        : 0;
+      const clipCount = isAutoCut
+        ? autocutSegs
+        : isLocalMotion
+          ? localMotionLayers
+          : (vp.shots?.length || vp.clips?.length || 0);
+      const version = isAutoCut
+        ? `autocut:${autocutSegs}`
+        : isLocalMotion
+          ? `local_motion:${localMotionLayers}`
+          : `clips:${clipCount}`;
       works.push({
         workKey,
         id: vp.id,
         projectId,
         medium: "video-project",
-        title: vp.title || "未命名视频工程",
-        subtitle: `${clipCount} 个分镜 · ${vp.ratio || "16:9"}`,
+        title: vp.title || (isAutoCut ? "未命名自动剪辑工程" : isLocalMotion ? "未命名局部动效工程" : "未命名视频工程"),
+        subtitle: isAutoCut
+          ? `自动剪辑 · ${autocutSegs} 段保留 · ${vp.ratio || "原画幅"}`
+          : isLocalMotion
+            ? `局部动效 · ${localMotionLayers} 层锁底图 · ${vp.ratio || "原画幅"}`
+            : `${clipCount} 个分镜 · ${vp.ratio || "16:9"}`,
         updatedAt: normalizeTimestampMs(vp.updatedAt),
         statusLabel: vp.renderedVideoPath ? "已渲染成片 · 可继续编辑" : "草稿工程 · 可继续编辑",
         canResume: true,
@@ -405,6 +436,7 @@ export async function loadCrossMediaWorkspace(
         targetPage: "video",
         resumeContext: {
           videoProjectId: vp.id,
+          ...(isAutoCut ? { videoMode: "autocut" } : isLocalMotion ? { videoMode: "local_motion" } : {}),
           workId: vp.id,
           projectId,
           sourceVersion: version,
@@ -713,6 +745,53 @@ export async function loadCrossMediaWorkspace(
       label: WORK_MEDIUM_LABELS.presentation,
       count: 0,
       error: errMsg(pptRes.reason),
+    });
+  }
+
+  // 13. 公众号爆文共创
+  if (wechatRes.status === "fulfilled") {
+    const list = wechatRes.value ?? [];
+    for (const art of list) {
+      const workKey = makeWorkKey("wechat-article", art.id);
+      const projectId = resolveWorkProjectId(
+        workKey,
+        art.projectId ?? null,
+        knownProjectIds,
+        archiveMap,
+        unarchivedSet,
+      );
+      const version = art.deaiApplied ? "deai" : `step:${art.step || 1}`;
+      works.push({
+        workKey,
+        id: art.id,
+        projectId,
+        medium: "wechat-article",
+        title: art.title || art.sourceTitle || "未命名公众号文章",
+        subtitle: `${art.category || "公众号"} · ${art.wordCount || 0} 字${art.deaiApplied ? " · 已去AI味" : ""}`,
+        updatedAt: normalizeTimestampMs(art.updatedAt || art.createdAt),
+        statusLabel: art.draft?.trim() ? "可继续编辑" : "选题/大纲草稿",
+        canResume: true,
+        sourceVersion: version,
+        targetPage: "toolkit",
+        resumeContext: {
+          tool: "wechat",
+          wechatArticleId: art.id,
+          projectId,
+          sourceVersion: version,
+        },
+      });
+    }
+    domains.push({
+      medium: "wechat-article",
+      label: WORK_MEDIUM_LABELS["wechat-article"],
+      count: list.length,
+    });
+  } else {
+    domains.push({
+      medium: "wechat-article",
+      label: WORK_MEDIUM_LABELS["wechat-article"],
+      count: 0,
+      error: errMsg(wechatRes.reason),
     });
   }
 

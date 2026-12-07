@@ -15,7 +15,7 @@ const cover = {
   headline: "旧书交换日",
   subtitle: "社区读书会",
   scene: "阳光下交换书本的两个人",
-  styleId: "FB-004",
+  styleId: "FB-007",
   layoutId: "SC-001",
   colorId: "C-10",
   ratio: "3:4",

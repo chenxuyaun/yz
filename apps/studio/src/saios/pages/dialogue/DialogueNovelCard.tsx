@@ -15,13 +15,57 @@ import {
 } from "lucide-react";
 import {
   type DialogueNovelCard,
+  type NovelScriptStoryboard,
   navigateWithContext,
 } from "../../saios-api";
-import {
-  buildStoryboardComicIdea,
-  clampShotDuration,
-  formatStoryboardToMarkdown,
-} from "../novel/novel-agi-helpers";
+
+function clampShotDuration(secs: number): number {
+  if (!Number.isFinite(secs) || secs <= 0) return 5;
+  return Math.max(1, Math.min(10, Math.round(secs)));
+}
+
+function formatStoryboardToMarkdown(sb: NovelScriptStoryboard): string {
+  const lines: string[] = [
+    `# ${sb.title || `${sb.bookTitle} · ${sb.chapterTitle}`}`,
+    "",
+    `- 来源章节：《${sb.bookTitle}》 ${sb.chapterTitle}`,
+    `- 镜头数：${sb.scenes.length} 镜 · 预计总时长：${sb.targetDurationSecs} 秒`,
+    "",
+  ];
+  for (const sc of sb.scenes) {
+    const dur = clampShotDuration(sc.durationSecs);
+    lines.push(`## 镜 ${sc.sceneNo}｜${sc.location} · ${sc.timeOfDay}（${dur}s｜${sc.cameraShot}）`);
+    if (sc.characters.length > 0) {
+      lines.push(`- 出场角色：${sc.characters.join("、")}`);
+    }
+    lines.push(`- 画面动作：${sc.action}`);
+    if (sc.narration.trim()) {
+      lines.push(`- 旁白：${sc.narration.trim()}`);
+    }
+    if (sc.dialogue.length > 0) {
+      lines.push("- 台词：");
+      for (const d of sc.dialogue) {
+        lines.push(`  - **${d.speaker}**（${d.emotion || "平静"}）：「${d.line}」`);
+      }
+    }
+    lines.push(`- 生图提示词：\`${sc.imagePrompt}\``);
+    lines.push(`- 图生视频运镜提示词：\`${sc.videoPrompt}\``);
+    lines.push("");
+  }
+  return lines.join("\n");
+}
+
+function buildStoryboardComicIdea(sb: NovelScriptStoryboard): string {
+  const header = `《${sb.title || sb.bookTitle}》（${sb.chapterTitle}）漫剧分镜：\n`;
+  const body = sb.scenes
+    .slice(0, 6)
+    .map((sc) => {
+      const dlg = sc.dialogue.map((d) => `${d.speaker}：「${d.line}」`).join(" ");
+      return `镜${sc.sceneNo}[${sc.location}/${sc.cameraShot}]：${sc.action}${dlg ? ` ${dlg}` : ""}`;
+    })
+    .join("\n");
+  return `${header}${body}`.slice(0, 900);
+}
 
 export interface DialogueNovelCardProps {
   card: DialogueNovelCard;

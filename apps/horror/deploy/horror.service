@@ -1,0 +1,33 @@
+[Unit]
+# 恐怖副本生成器（horror.yuncai.site）
+# 安全配置照抄线上验证过的 jiayijian-advice.service，只是内存上限按「一次只跑一个生成长请求」定。
+Description=Horror instance generator (horror.yuncai.site)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=www-data
+Group=www-data
+WorkingDirectory=/srv/horror
+ExecStart=/usr/bin/node /srv/horror/server/server.mjs
+# Key 只在这里，不进 git、不进日志、不进前端
+EnvironmentFile=/etc/horror/horror.env
+Environment=HORROR_PORT=18720
+Environment=HORROR_PUBLIC_DIR=/srv/horror/public
+Restart=always
+RestartSec=3
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=horror
+
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+CapabilityBoundingSet=
+# 服务器只有 1.9G 内存且常驻服务多：一次生成约 100-200MB，256M 够且能防失控
+MemoryMax=256M
+
+[Install]
+WantedBy=multi-user.target

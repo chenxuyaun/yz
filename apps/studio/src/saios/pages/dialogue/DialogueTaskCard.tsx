@@ -51,6 +51,7 @@ export function DialogueTaskCard({
 
   return (
     <div
+      className="yuncai-task-card"
       aria-label={`多步骤任务：${meta.label}`}
       style={{
         marginTop: 10,
