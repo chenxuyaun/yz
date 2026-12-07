@@ -606,21 +606,30 @@ pub fn build_filter(
             ),
         };
         let ratio = if plan.fit.as_deref() == Some("contain") { "decrease" } else { "increase" };
+        // 静态图采用 2× Lanczos 超采样画布做 zoompan，再下采样回目标分辨率 + 轻度锐化，
+        // 彻底消除 zoompan 整数像素步进导致的画面抖动与放大发虚（抗抖音/小红书二次压缩）。
+        let sw = width.saturating_mul(2);
+        let sh = height.saturating_mul(2);
         let fit_chain = if plan.fit.as_deref() == Some("contain") {
             format!("pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:color=0x15191d")
         } else {
             format!("crop={width}:{height}")
         };
+        let fit_chain_2x = if plan.fit.as_deref() == Some("contain") {
+            format!("pad={sw}:{sh}:(ow-iw)/2:(oh-ih)/2:color=0x15191d")
+        } else {
+            format!("crop={sw}:{sh}")
+        };
         let mut chain = if is_video_path(&clip.path) {
-            // 视频段：裁剪时长、从 0 重新计时，按目标画幅缩放；不做静帧 zoompan。
+            // 视频段：裁剪时长、从 0 重新计时，Lanczos 缩放 + 轻度锐化；不做静帧 zoompan。
             format!(
-                "[{index}:v]trim=duration={dur:.3},setpts=PTS-STARTPTS,scale={width}:{height}:force_original_aspect_ratio={ratio},{fit_chain},setsar=1,fps={fps}",
+                "[{index}:v]trim=duration={dur:.3},setpts=PTS-STARTPTS,scale={width}:{height}:force_original_aspect_ratio={ratio}:flags=lanczos,{fit_chain},unsharp=3:3:0.35:3:3:0.0,setsar=1,fps={fps}",
                 dur = clip.duration
             )
         } else {
             format!(
-                "[{index}:v]scale={width}:{height}:force_original_aspect_ratio={ratio},{fit_chain},\
-                 setsar=1,zoompan=z={z}:x={x}:y={y}:d={frames}:s={width}x{height}:fps={fps}"
+                "[{index}:v]scale={sw}:{sh}:force_original_aspect_ratio={ratio}:flags=lanczos,{fit_chain_2x},\
+                 setsar=1,zoompan=z={z}:x={x}:y={y}:d={frames}:s={width}x{height}:fps={fps},unsharp=3:3:0.35:3:3:0.0"
             )
         };
         if plan.transition == "fade" {
@@ -991,23 +1000,25 @@ fn render_with(
             let bgm_volume = plan.music_volume.unwrap_or(0.22).clamp(0.0, 1.5);
             let fade_start = (output_total - MUSIC_FADE_SECONDS).max(0.0);
             graph.push_str(&format!(
-                ";[{music_index}:a]{}[bgm];[{voice_index}:a]volume=1.00[vo];[bgm][vo]amix=inputs=2:duration=longest:dropout_transition=2:normalize=0[aout]",
+                ";[{music_index}:a]{}[bgm];[{voice_index}:a]volume=1.00[vo];[bgm][vo]amix=inputs=2:duration=longest:dropout_transition=2:normalize=0,loudnorm=I=-14:TP=-1.5:LRA=11[aout]",
                 audio_filter(bgm_volume, fade_start)
             ));
         }
         (Some(_), None) => {
-            // 音量与收尾淡出写进同一个 filter_complex，输出 [aout]
+            // 音量、收尾淡出与 -14 LUFS 响度归一写进同一个 filter_complex，输出 [aout]
             let audio_index = plan.clips.len();
             let volume = plan.music_volume.unwrap_or(1.0).clamp(0.0, 1.5);
             let fade_start = (output_total - MUSIC_FADE_SECONDS).max(0.0);
             graph.push_str(&format!(
-                ";[{audio_index}:a]{}[aout]",
+                ";[{audio_index}:a]{},loudnorm=I=-14:TP=-1.5:LRA=11[aout]",
                 audio_filter(volume, fade_start)
             ));
         }
         (None, Some(_)) => {
             let voice_index = plan.clips.len();
-            graph.push_str(&format!(";[{voice_index}:a]volume=1.00[aout]"));
+            graph.push_str(&format!(
+                ";[{voice_index}:a]volume=1.00,loudnorm=I=-14:TP=-1.5:LRA=11[aout]"
+            ));
         }
         (None, None) => {}
     }
@@ -1035,19 +1046,29 @@ fn render_with(
     }
     command.args(["-filter_complex", &graph, "-map", &video_label]);
     if has_audio {
-        command.args(["-map", "[aout]", "-c:a", "aac", "-b:a", "192k", "-shortest"]);
+        command.args(["-map", "[aout]", "-c:a", "aac", "-b:a", "256k", "-shortest"]);
     } else {
         command.arg("-an");
     }
     command.args([
         "-c:v",
         "libx264",
+        "-profile:v",
+        "high",
+        "-level",
+        "4.1",
         "-pix_fmt",
         "yuv420p",
         "-preset",
-        "veryfast",
+        "medium",
         "-crf",
-        "20",
+        "17",
+        "-colorspace",
+        "bt709",
+        "-color_primaries",
+        "bt709",
+        "-color_trc",
+        "bt709",
         "-movflags",
         "+faststart",
         "-r",
@@ -1229,11 +1250,12 @@ mod tests {
         assert!(graph.contains("fade=t=in"));
         assert!(graph.contains("format=yuv420p"));
 
-        // contain：改为缩放后 pad，不裁切
+        // contain：改为 2× 超采样缩放后 pad，不裁切，并启用 Lanczos + 轻度锐化
         value.fit = Some("contain".to_owned());
         let (padded, _) = build_filter(&value, None).unwrap();
-        assert!(padded.contains("force_original_aspect_ratio=decrease"));
-        assert!(padded.contains("pad=1280:720"));
+        assert!(padded.contains("force_original_aspect_ratio=decrease:flags=lanczos"));
+        assert!(padded.contains("pad=2560:1440"));
+        assert!(padded.contains("unsharp=3:3:0.35:3:3:0.0"));
 
         // slide：xfade 链，不再用 concat；offset = 前一段累计 - 默认转场 0.6
         value.fit = None;

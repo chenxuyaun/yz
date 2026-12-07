@@ -22,6 +22,7 @@ import {
   ShieldCheck,
   SlidersHorizontal,
   Sparkles,
+  Film,
   Trash2,
   Trophy,
   X,
@@ -32,9 +33,11 @@ import { cancelJob, queryJob, submitJob } from "../lib/api-jobs";
 import {
   cancelRender,
   pickMusic,
+  pollMuseVideo,
   renderProgress,
   renderVideo,
   revealVideo,
+  submitMuseVideo,
   type VideoMotion,
   type VideoResult,
   type VideoSubtitlePreset,
@@ -72,6 +75,10 @@ interface ShotMediaState {
   status: "idle" | "queued" | "running" | "succeeded" | "failed";
   jobId?: string;
   imagePath?: string;
+  /** 可选：该镜已通过图生视频（I2V）生成真动态 MP4，合成时自动优先混剪替代静态图 */
+  videoPath?: string;
+  videoStatus?: "idle" | "running" | "succeeded" | "failed";
+  videoError?: string;
   /** 保留历史重绘版本，支持回退不覆盖原图 */
   versions?: string[];
   error?: string;
@@ -723,9 +730,77 @@ export function LiveCreatorFlowPage({
   const readyImagePaths = useMemo(() => {
     if (!plan) return [];
     return plan.shots
-      .map((shot) => ({ shot, path: shotMedia[shot.id]?.imagePath }))
+      .map((shot) => ({
+        shot,
+        path: shotMedia[shot.id]?.videoPath || shotMedia[shot.id]?.imagePath,
+      }))
       .filter((item): item is { shot: CreatorShotPlan; path: string } => Boolean(item.path));
   }, [plan, shotMedia]);
+
+  /** 关键镜一键图生视频（I2V）：调用已配置的视频服务将静态分镜图转为真动态 MP4，合成时自动混剪去 PPT 感 */
+  const handleAnimateShotVideo = useCallback(
+    async (shot: CreatorShotPlan, idx: number) => {
+      const current = shotMedia[shot.id];
+      if (!current?.imagePath) {
+        setStatusNote(`第 ${idx + 1} 镜还没有出图，请先出图再转真视频。`);
+        return;
+      }
+      if (!inTauri) {
+        setStatusNote("图生视频（I2V）需要在云章桌面端运行。");
+        return;
+      }
+      if (current.videoStatus === "running") return;
+
+      setShotMedia((prev) => ({
+        ...prev,
+        [shot.id]: { ...prev[shot.id], videoStatus: "running", videoError: undefined },
+      }));
+      setStatusNote(`正在为第 ${idx + 1} 镜提交图生视频（I2V），彻底去掉 PPT 静态感…`);
+      try {
+        const duration = Math.min(10, Math.max(4, Math.round(shot.durationSec)));
+        const landscape = primaryPreset.width > primaryPreset.height;
+        const prompt = `${shot.visualPrompt}。自然电影级动态，主体细节流畅微动，光影层次清晰，高画质无闪烁`;
+        const job = await submitMuseVideo(prompt, duration, landscape, current.imagePath);
+        setStatusNote(`第 ${idx + 1} 镜 I2V 已提交（任务 ${job.id}），等待视频渲染完成…`);
+
+        const deadline = Date.now() + 360_000;
+        let finalPath: string | null = null;
+        while (Date.now() < deadline) {
+          await new Promise((r) => window.setTimeout(r, 4000));
+          const st = await pollMuseVideo(job.id);
+          if (st.status === "succeeded" && st.path) {
+            finalPath = st.path;
+            break;
+          }
+          if (st.status === "failed" || st.status === "cancelled") {
+            throw new Error(st.error || "视频生成任务失败");
+          }
+          const pct = typeof st.progress === "number" ? `（${st.progress}%）` : "";
+          setStatusNote(`第 ${idx + 1} 镜 I2V 渲染中${pct}…`);
+        }
+        if (!finalPath) throw new Error("图生视频超时，请稍后重试。");
+
+        setShotMedia((prev) => ({
+          ...prev,
+          [shot.id]: {
+            ...prev[shot.id],
+            videoPath: finalPath,
+            videoStatus: "succeeded",
+            videoError: undefined,
+          },
+        }));
+        setStatusNote(`第 ${idx + 1} 镜已升级为真动态视频（I2V），点击「合成 MP4」将自动混剪进成片！`);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        setShotMedia((prev) => ({
+          ...prev,
+          [shot.id]: { ...prev[shot.id], videoStatus: "failed", videoError: msg },
+        }));
+        setStatusNote(`第 ${idx + 1} 镜图生视频失败：${msg}`);
+      }
+    },
+    [primaryPreset.height, primaryPreset.width, shotMedia],
+  );
 
   const handleSynthesizeVoiceover = useCallback(async () => {
     if (!plan || synthesizingVoice) return;
@@ -1383,6 +1458,11 @@ export function LiveCreatorFlowPage({
                                   锚点
                                 </span>
                               )}
+                              {media?.videoPath && (
+                                <span className="absolute right-0.5 top-0.5 rounded bg-emerald-600 px-1 text-[8px] font-bold text-white">
+                                  动态
+                                </span>
+                              )}
                             </div>
 
                             {/* 中间口播字幕（关键词橙色高亮） */}
@@ -1390,8 +1470,8 @@ export function LiveCreatorFlowPage({
                               <div className="line-clamp-2 text-[13px] leading-snug text-[#17191D]">
                                 {renderHighlightedCaption(shot.caption)}
                               </div>
-                              {media?.error && (
-                                <div className="mt-0.5 truncate text-[10px] text-rose-600">{media.error}</div>
+                              {(media?.error || media?.videoError) && (
+                                <div className="mt-0.5 truncate text-[10px] text-rose-600">{media.videoError || media.error}</div>
                               )}
                             </div>
 
@@ -1424,6 +1504,21 @@ export function LiveCreatorFlowPage({
                                   <option key={opt.value} value={opt.value}>{opt.label}</option>
                                 ))}
                               </select>
+
+                              <button
+                                type="button"
+                                disabled={!media?.imagePath || media?.videoStatus === "running"}
+                                onClick={() => { void handleAnimateShotVideo(shot, idx); }}
+                                title={media?.videoPath ? "重新生成本镜真动态视频（I2V）" : "将该静图转为真动态视频（I2V，去 PPT 感）"}
+                                className={`inline-flex h-8 items-center gap-1 rounded-lg border px-2 text-[11px] font-medium transition-colors disabled:opacity-40 ${
+                                  media?.videoPath
+                                    ? "border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
+                                    : "border-[#E9E6E0] bg-white text-[#17191D] hover:border-[#FF7545]/50 hover:text-[#FF7545]"
+                                }`}
+                              >
+                                <Film className={`h-3 w-3 ${media?.videoStatus === "running" ? "animate-pulse" : ""}`} />
+                                {media?.videoStatus === "running" ? "渲染中" : media?.videoPath ? "已动态" : "转真视频"}
+                              </button>
 
                               <button
                                 type="button"
