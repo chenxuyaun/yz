@@ -3,6 +3,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowUpRight, Check, Monitor, X } from "lucide-react";
 import { fileNameOf, inTauri, pickImage, pickSavePath, saveAs } from "../lib/api";
 import { fillPromptArguments } from "../lib/prompt-arguments";
+import {
+  buildWorkspaceSeedFromStoryPack,
+  loadProjectStoryPack,
+  parseYuncaiStoryPack,
+  saveProjectStoryPack,
+  type YuncaiStoryPack,
+} from "../lib/workspace/story-pack-import";
+import { WorkspaceStoryPackDialog } from "../components/workspace/workspace-story-pack-dialog.component";
 import { refFromPath, type WorkspaceRevision } from "../lib/workspace/revision.model";
 import { useWorkspace } from "../hooks/use-workspace.hook";
 import { PromptDrawer } from "../components/PromptDrawer";
@@ -132,6 +140,56 @@ export function WorkspacePage({ initialPrompt, onConsumeInitial, initialSource, 
     }).catch((cause) => setNotice(`提交失败：${String(cause)}`));
   };
   const openAssistant = () => window.dispatchEvent(new Event("yuncai:open-assistant"));
+  const storyPackInputRef = useRef<HTMLInputElement>(null);
+  const pendingStoryPackRef = useRef<YuncaiStoryPack | null>(null);
+  const [storyPackOpen, setStoryPackOpen] = useState(false);
+  const [storyPackVersion, setStoryPackVersion] = useState(0);
+
+  const activeStoryPack = useMemo(() => {
+    void storyPackVersion;
+    return loadProjectStoryPack(ws.project?.projectId);
+  }, [ws.project?.projectId, storyPackVersion]);
+
+  useEffect(() => {
+    const pid = ws.project?.projectId;
+    const pendingPack = pendingStoryPackRef.current;
+    if (pid && pendingPack) {
+      saveProjectStoryPack(pid, pendingPack);
+      pendingStoryPackRef.current = null;
+      setStoryPackVersion((v) => v + 1);
+    }
+  }, [ws.project?.projectId]);
+
+  const handleStoryPackFile = async (file: File | null | undefined) => {
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const parsed = parseYuncaiStoryPack(text);
+      if (!parsed.ok) {
+        setNotice(`导入设定包失败：${parsed.error}`);
+        return;
+      }
+      const seed = buildWorkspaceSeedFromStoryPack(parsed.pack);
+      pendingStoryPackRef.current = parsed.pack;
+      const switched = await ws.createAndSwitch(seed.projectName);
+      if (!switched) {
+        pendingStoryPackRef.current = null;
+        return;
+      }
+      await ws.updateMemory({
+        styleDirectives: seed.styleDirectives,
+        palette: seed.palette,
+        bannedElements: seed.bannedElements,
+      });
+      if (seed.initialPrompt) ws.setPrompt(seed.initialPrompt);
+      setNotice(seed.summary);
+      setStoryPackOpen(true);
+      requestAnimationFrame(() => inputRef.current?.focus());
+    } catch (cause) {
+      pendingStoryPackRef.current = null;
+      setNotice(`导入设定包失败：${String(cause)}`);
+    }
+  };
   const openWorkspaceModule = (moduleId: "canvas" | "video") => {
     // Route through the shell's existing section control so project-local state saves normally.
     const navigationItem = document.querySelector<HTMLButtonElement>(`[data-section="${moduleId}"]`);
@@ -159,7 +217,18 @@ export function WorkspacePage({ initialPrompt, onConsumeInitial, initialSource, 
             <WorkspaceTopBar projectName={ws.project?.name ?? "未命名创作"} saved={ws.saveError}
               activeCount={activeCount} exportTargetName={selectedItem ? fileNameOf(selectedItem.path) : null}
               onRename={(name) => void ws.rename(name)} onExport={() => selectedItem && void exportImage(selectedItem.path)} onRetrySave={() => void ws.retryWorkspace()}
-              onOpenProjects={() => setProjectsOpen(true)} onOpenActivity={() => setPanel("activity")} />
+              onOpenProjects={() => setProjectsOpen(true)} onImportStoryPack={() => storyPackInputRef.current?.click()} onOpenActivity={() => setPanel("activity")} />
+            <input
+              ref={storyPackInputRef}
+              type="file"
+              accept=".json,application/json"
+              hidden
+              onChange={(event) => {
+                const file = event.target.files?.[0];
+                event.target.value = "";
+                void handleStoryPackFile(file);
+              }}
+            />
           </div>
           <div className="creative-hero-content">
             <div className="creative-hero-copy">
@@ -206,6 +275,22 @@ export function WorkspacePage({ initialPrompt, onConsumeInitial, initialSource, 
             <p>需要整理创作步骤或继续梳理想法时，可以打开流程助理。</p>
             <button type="button" onClick={openAssistant}>打开流程助理 <ArrowUpRight size={14} /></button>
           </section>
+          {activeStoryPack && (
+            <section className="creative-assistant-card" aria-label="已导入剧本设定包">
+              <div className="creative-side-heading">
+                <div>
+                  <span>STORY PACK</span>
+                  <h2>{activeStoryPack.project.title}</h2>
+                </div>
+              </div>
+              <p>
+                {activeStoryPack.chapters.length} 章细纲 · {activeStoryPack.characters.length} 个角色 · {activeStoryPack.storyboardPrompts.length} 条分镜
+              </p>
+              <button type="button" onClick={() => setStoryPackOpen(true)}>
+                打开设定包剧本 <ArrowUpRight size={14} />
+              </button>
+            </section>
+          )}
           <section className="creative-system-card" aria-labelledby="creative-system-title">
             <div className="creative-side-heading"><span className="creative-side-icon is-status" aria-hidden="true"><Check size={15} /></span><div><span>WORKSPACE STATUS</span><h2 id="creative-system-title">系统状态</h2></div><span className={`creative-system-badge ${providerStatusClass}`}><i />{providerStatus}</span></div>
             <dl className="creative-system-list">
@@ -238,6 +323,22 @@ export function WorkspacePage({ initialPrompt, onConsumeInitial, initialSource, 
     <WorkspaceProjectSwitcher open={projectsOpen} onOpenChange={setProjectsOpen} projects={ws.allProjects}
       currentId={ws.project?.projectId ?? null} onRefresh={ws.refreshProjects} onSwitch={ws.switchProject} onCreate={ws.createAndSwitch}
       attachError={ws.attachError} onRetry={ws.retryWorkspace} />
+    <WorkspaceStoryPackDialog
+      open={storyPackOpen}
+      onOpenChange={setStoryPackOpen}
+      pack={activeStoryPack}
+      onApplyPrompt={(prompt, label) => {
+        ws.setPrompt(prompt);
+        setNotice(`已填入「${label}」提示词，可直接生成。`);
+        requestAnimationFrame(() => inputRef.current?.focus());
+      }}
+      onCopyText={(text, label) => {
+        void navigator.clipboard
+          ?.writeText(text)
+          .then(() => setNotice(`已复制${label}。`))
+          .catch(() => setNotice("复制失败，请检查剪贴板权限。"));
+      }}
+    />
     <Dialog open={memoryOpen} onOpenChange={setMemoryOpen}>
       <DialogContent className="sm:max-w-[520px]">
         <DialogHeader>

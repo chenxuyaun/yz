@@ -1,11 +1,11 @@
 import { useRef, useState } from "react";
-import { Activity, ChevronDown, CircleCheck, Download, Pencil, Plus, RotateCw } from "lucide-react";
+import { Activity, ChevronDown, CircleCheck, Download, Pencil, Plus, RotateCw, Upload } from "lucide-react";
 
 export function WorkspaceTopBar({ projectName, saved, activeCount, exportTargetName,
-  onRename, onExport, onOpenProjects, onNewProject, onOpenActivity, onRetrySave }: {
+  onRename, onExport, onOpenProjects, onNewProject, onImportStoryPack, onOpenActivity, onRetrySave }: {
   projectName: string; saved: string | null; activeCount: number;
   exportTargetName: string | null; onRename: (name: string) => void; onExport: () => void;
-  onOpenProjects: () => void; onNewProject?: () => void; onOpenActivity?: () => void;
+  onOpenProjects: () => void; onNewProject?: () => void; onImportStoryPack?: () => void; onOpenActivity?: () => void;
   onRetrySave?: () => void;
 }) {
   const [editing, setEditing] = useState(false);
@@ -35,6 +35,8 @@ export function WorkspaceTopBar({ projectName, saved, activeCount, exportTargetN
       <button type="button" className="creative-activity-button" onClick={onOpenActivity} data-field="workspace-activity" title="查看项目版本与任务状态">
         <Activity size={16} /><span>{activeCount ? `${activeCount} 项处理中` : "任务与版本"}</span>{activeCount > 0 && <i />}</button>
       {onNewProject && <button type="button" className="creative-new-project" onClick={onNewProject}><Plus size={16} /><span>新建</span></button>}
+      {onImportStoryPack && <button type="button" className="creative-activity-button" onClick={onImportStoryPack} data-field="workspace-import-story-pack" title="导入歧路档案导出的 yuncai-story-pack/v1 JSON 设定包">
+        <Upload size={15} /><span>导入设定包</span></button>}
       <button type="button" className="creative-export-button" onClick={onExport} disabled={!exportTargetName}
         title={exportTargetName ? `导出 ${exportTargetName}` : "生成或选择一张作品后导出"}><Download size={15} /><span>导出作品</span></button>
     </div>
