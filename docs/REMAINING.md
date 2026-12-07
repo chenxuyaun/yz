@@ -1,4 +1,15 @@
-# 剩余工作清单（2026-11-14 更新；2026-11-17 / 2026-12-02 整改索引）
+# 剩余工作清单（2026-11-14 更新；2026-11-17 / 2026-12-02 / 2026-12-07 收口索引）
+
+> **2026-12-07 工程收口与发版批（提交 `e6ee970d` → `9a7f18b6`）**：
+> - **工作区收口**：清理误建零散文件 `rm`/`]`，将外部参考仓（`fixslop/`、`rea-toon/`、`rea-video/`、`apps/dread-archive/`、`_video_review/`、`deliverables/`）写入 `.gitignore`，将 194 个未提交改动按 4 个语义化提交干净入库。
+> - **根治 Muse 视频服务线程栈溢出**：`http_bridge.rs` 请求工作线程与 `lib.rs` 后台任务线程统一显式配置 `8 MiB` 栈大小，并抽离 `#[inline(never)]` 的 `dispatch_submit_muse_video` / `dispatch_poll_muse_video` 分发辅助函数，新增 `http_worker_stack_size_is_at_least_8_mib` 单测。
+> - **视频体检二期离线导出（B7）**：新增 `video_checkup::export_redraw_job`（Tauri/HTTP 命令 `video_checkup_export_redraw`）与前端「导出重画任务包（0 费用）」按钮，纯离线写出 `job.json` + 提示词草稿，绝不自动调用付费模型；新增往返单测通过。
+> - **全量测试基线全绿**：Rust `yuncai-studio` lib **313 passed / 0 failed**（8 ignored）、`harness-rs` **179 passed / 0 failed**、`yz-kernel` **68 passed / 0 failed**；前端 Vitest **44 文件 / 315 passed / 0 failed**；`tsc -b && vite build` 0 错误。
+> - **Release 打包 OOM 解决并产出最新 Windows 双格式安装包**：`Cargo.toml` `[profile.release]` 调整为 `opt-level = "s"` / `lto = false` / `codegen-units = 16` / `strip = true` 并配合 `CARGO_BUILD_JOBS=2`，全程零 OOM 成功产出：
+>   - `target/release/bundle/nsis/云章工作室_0.1.0_x64-setup.exe`（55.72 MiB，`SHA256: C0B1A5B529590D6872D4F543D9FD20B961B7BF8BF5121B656010587536D742EC`）
+>   - `target/release/bundle/msi/云章工作室_0.1.0_x64_zh-CN.msi`（61.16 MiB，`SHA256: DC985A90F5680AE10C4C87D0408D62113939255588B80E95FEA743DE5A8F68EE`）
+> - **生产构建浏览器无报错验证**：在本地生产预览服务（`http://localhost:14210/`）验证主壳、`/workspace`、`/agent-os`、`/settings` 全部 **0 未捕获 JS 异常**。
+> - **剩余非代码阻塞项**：仅余 A 段等模型配额评测（A1/A3/A4/A5）与 B3/B4/B5 上游 OS/SDK 沙箱能力项。
 
 > **2026-12-02 补记（全面审查 P1/P2/P3 收口批）**：
 > - `provider_mode.rs`：`provider-mode.json` 损坏或不可读时安全锁定为 `mock`（仅首次缺失 `NotFound` 保持默认 `auto`）；
