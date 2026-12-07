@@ -1,5 +1,6 @@
 import { chatComplete } from "../../lib/api-chat";
 import type { VideoMotion } from "../../lib/api-video";
+import type { AiDirectorProfile } from "./ai-directors";
 import type { CreatorPlatformId } from "./platform-presets";
 import { getPlatformPreset } from "./platform-presets";
 import type { CreatorStylePack } from "./style-packs";
@@ -295,23 +296,37 @@ export async function generateCreatorContentPlan(input: {
   stylePack: CreatorStylePack;
   shotCount: number;
   subjectLock?: string;
+  director?: AiDirectorProfile;
 }): Promise<CreatorContentPlan> {
   const preset = getPlatformPreset(input.primaryPlatform);
   const platformNames = input.platforms.map((id) => getPlatformPreset(id).shortName).join("、");
+  const director = input.director;
   const systemPrompt = [
-    "你是资深抖音/小红书短视频爆款总编。只输出一个紧凑合法 JSON（不要 Markdown 代码块和多余解释）：",
+    director
+      ? director.scriptSystemDirective
+      : "你是资深抖音/小红书短视频爆款总编。",
+    "只输出一个紧凑合法 JSON（不要 Markdown 代码块和多余解释）：",
     '{"titles":["痛点标题","反常识标题","干货标题"],"hookText":"前3秒钩子含【重点】","subjectLock":"简短主角外观锁定","shots":[{"visualPrompt":"concise English concrete scene (12-20 words)","caption":"中文口播含【重点】(≤16字)","cardHeading":"小标题(≤8字)","durationSec":2.2,"motion":"punch"}]}',
-    `要求：shots 必须正好输出 ${input.shotCount} 条，紧扣用户选题写具体内容（禁止泛泛套话），首镜 motion 为 punch，其余从 in/out/kenburns/left/right 中选。`,
-  ].join("\n");
+    `要求：shots 必须正好输出 ${input.shotCount} 条，紧扣用户选题写具体内容（禁止泛泛套话），单镜推荐时长约 ${director?.pacingSec ?? 2.2} 秒，首镜 motion 为 ${director?.defaultMotion ?? "punch"}，其余从 in/out/kenburns/left/right 中选。`,
+    director?.bannedCliches?.length
+      ? `严禁出现以下 AI 套话词：${director.bannedCliches.join("、")}。`
+      : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
 
   const userPrompt = [
     `选题/素材：${input.topic}`,
     `主要产出形态：${preset.name}（目标发布平台：${platformNames}）`,
+    director ? `当前执导 AI 导演：${director.name}（${director.tagline}）` : "",
     `锁定视觉风格：${input.stylePack.name}（${input.stylePack.summary}）`,
+    director?.visualBonusPrompt ? `导演镜头语言要求：${director.visualBonusPrompt}` : "",
     input.subjectLock?.trim() ? `固定主角/主体：${input.subjectLock.trim()}` : "固定主角/主体：请根据选题提炼一个贯穿全片的统一视觉主体（如人物外形或固定视觉元素）填到 subjectLock",
     `分镜/配图数量：${input.shotCount} 镜`,
     `JSON 结构示例：{"titles":["","",""],"hookText":"","coverTitle":"","coverSubtitle":"","coverBadge":"","subjectLock":"","shots":[{"visualPrompt":"","caption":"","cardHeading":"","durationSec":2.2,"motion":"punch"}],"platformCopy":{"xhs":{"title":"","body":"","tags":[""]},"douyin":{"title":"","caption":"","tags":[""]},"article":{"title":"","body":"","tags":[""]}}}`,
-  ].join("\n");
+  ]
+    .filter(Boolean)
+    .join("\n");
 
   try {
     const reply = await chatComplete(userPrompt, systemPrompt);

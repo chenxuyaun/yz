@@ -68,6 +68,7 @@ import {
   CREATOR_STYLE_PACKS,
   getStylePackById,
 } from "./creator-flow/style-packs";
+import { AI_DIRECTORS, getAiDirectorById } from "./creator-flow/ai-directors";
 import { synthesizeCreatorVoiceover } from "./creator-flow/tts-voiceover";
 import { scoreCreatorPlan } from "./creator-flow/viral-scorer";
 
@@ -205,6 +206,8 @@ export function LiveCreatorFlowPage({
   const [editingTopic, setEditingTopic] = useState(false);
   const [primaryPlatform, setPrimaryPlatform] = useState<"douyin" | "xhs">("douyin");
   const [stylePackId, setStylePackId] = useState<string>(CREATOR_STYLE_PACKS[0].id);
+  const [directorId, setDirectorId] = useState<string>(AI_DIRECTORS[0].id);
+  const activeDirector = useMemo(() => getAiDirectorById(directorId), [directorId]);
   const [showAllStyles, setShowAllStyles] = useState(false);
   const [subjectLock, setSubjectLock] = useState("");
   const [anchorFirstImage, setAnchorFirstImage] = useState(true);
@@ -481,6 +484,17 @@ export function LiveCreatorFlowPage({
     setTransition(pack.defaultTransition);
   }, []);
 
+  const handleSelectDirector = useCallback((id: string) => {
+    setDirectorId(id);
+    const dir = getAiDirectorById(id);
+    setStylePackId(dir.defaultStylePackId);
+    setSubtitlePreset(dir.defaultSubtitlePreset);
+    setTransition(dir.defaultTransition);
+    setStatusNote(
+      `已切换「${dir.name}」执导（沉淀自 ${dir.distilledFrom.join(" / ")}）：自动锁定风格、字幕预设、转场与去 AI 味规则${dir.preferFirstShotI2V ? "，建议首镜开启「转真视频」" : ""}。`,
+    );
+  }, []);
+
   const handleGeneratePlan = useCallback(async () => {
     const cleanTopic = topic.trim();
     if (!cleanTopic) {
@@ -498,6 +512,7 @@ export function LiveCreatorFlowPage({
         stylePack,
         shotCount: primaryPlatform === "xhs" ? 4 : 5,
         subjectLock,
+        director: activeDirector,
       });
       setPlan(next);
       setUndoCompliancePlan(null);
@@ -518,7 +533,7 @@ export function LiveCreatorFlowPage({
     } finally {
       setPlanning(false);
     }
-  }, [primaryPlatform, stylePack, subjectLock, topic, topicSummary]);
+  }, [activeDirector, primaryPlatform, stylePack, subjectLock, topic, topicSummary]);
 
   const updateShot = useCallback((shotId: string, patch: Partial<CreatorShotPlan>) => {
     setPlan((prev) =>
@@ -1134,6 +1149,48 @@ export function LiveCreatorFlowPage({
                     <Edit3 className="h-3.5 w-3.5" />
                     <span>{editingTopic ? "收起编辑" : "编辑选题"}</span>
                   </button>
+                </div>
+
+                {/* AI 导演选择器（从 100+ Skill 沉淀的 5 位专精导演） */}
+                <div className="mb-3.5">
+                  <div className="mb-2 flex items-center justify-between gap-2">
+                    <span className="text-[12px] font-semibold text-[#17191D]">
+                      选择 AI 导演（沉淀自 100+ Skill）
+                    </span>
+                    <span className="text-[11px] text-[#8C93A4]">
+                      当前：{activeDirector.name} · 融合 {activeDirector.distilledFrom.slice(0, 3).join(" / ")}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+                    {AI_DIRECTORS.map((dir) => {
+                      const selected = dir.id === directorId;
+                      return (
+                        <button
+                          key={dir.id}
+                          type="button"
+                          onClick={() => handleSelectDirector(dir.id)}
+                          className={`flex flex-col items-start rounded-xl border p-2.5 text-left transition-all ${
+                            selected
+                              ? "border-[#FF7545] bg-[#FFF5F0] shadow-[0_2px_10px_rgba(255,117,69,0.12)]"
+                              : "border-[#EAE6DF] bg-[#FAF9F6] hover:border-[#D7D1C7] hover:bg-white"
+                          }`}
+                        >
+                          <div className="flex w-full items-center justify-between gap-1">
+                            <span className="truncate text-[12px] font-bold text-[#17191D]">{dir.name}</span>
+                            {dir.preferFirstShotI2V && (
+                              <span className="shrink-0 rounded bg-emerald-600/10 px-1 py-0.5 text-[9px] font-semibold text-emerald-700">
+                                I2V
+                              </span>
+                            )}
+                          </div>
+                          <span className="mt-0.5 text-[10px] font-medium text-[#FF7545]">{dir.badge}</span>
+                          <span className="mt-1 line-clamp-2 text-[10px] leading-snug text-[#777B83]">
+                            {dir.tagline}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
 
                 {/* 柔和暖橙选题卡片 */}

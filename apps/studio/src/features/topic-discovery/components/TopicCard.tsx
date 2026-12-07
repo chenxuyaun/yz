@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { ArrowRight, Flame, Heart, Lightbulb, Star, Users, Zap } from "lucide-react";
 import type { Topic } from "../types/topic";
 import { formatFavoriteRatio, formatMetricCount } from "../utils/formatMetrics";
@@ -41,6 +42,7 @@ export function TopicCard({
   onMakeShortVideo,
 }: Props) {
   const ratioLabel = formatFavoriteRatio(topic.favoriteRatio);
+  const [imgFailed, setImgFailed] = useState(false);
 
   return (
     <article className="group flex flex-col justify-between rounded-[18px] border border-[#EDEAE4] bg-white p-4 shadow-[0_2px_10px_rgba(23,25,29,0.025)] transition-all duration-150 hover:-translate-y-0.5 hover:border-[#DFDBD2] hover:shadow-[0_10px_28px_rgba(23,25,29,0.06)]">
@@ -91,12 +93,13 @@ export function TopicCard({
         onClick={() => onOpenDetail(topic)}
         className="mt-3.5 flex w-full items-start gap-3.5 text-left"
       >
-        {topic.coverUrl ? (
+        {topic.coverUrl && !imgFailed ? (
           <img
             src={topic.coverUrl}
             alt=""
             loading="lazy"
             referrerPolicy="no-referrer"
+            onError={() => setImgFailed(true)}
             className="h-[88px] w-[76px] shrink-0 rounded-[12px] object-cover ring-1 ring-black/[0.04]"
           />
         ) : (

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { AI_DIRECTORS, getAiDirectorById } from "./ai-directors";
 import { buildStyleLockedPrompt, CREATOR_STYLE_PACKS, getStylePackById } from "./style-packs";
 import { buildFallbackCreatorPlan, parseCreatorPlanResponse } from "./script-planner";
 import { CREATOR_PLATFORM_PRESETS, getPlatformPreset } from "./platform-presets";
@@ -119,6 +120,17 @@ describe("creator-flow style packs & script planner", () => {
     expect(strongScore.totalScore).toBeGreaterThan(weakScore.totalScore + 20);
     expect(strongScore.dimensions).toHaveLength(5);
     expect(["S", "A"]).toContain(strongScore.grade);
+  });
+
+  it("distills 5 distinct AI directors with anti-slop rules and valid defaults", () => {
+    expect(AI_DIRECTORS.length).toBe(5);
+    for (const dir of AI_DIRECTORS) {
+      expect(dir.scriptSystemDirective.length).toBeGreaterThan(20);
+      expect(dir.distilledFrom.length).toBeGreaterThanOrEqual(2);
+      expect(dir.bannedCliches.length).toBeGreaterThanOrEqual(3);
+    }
+    expect(getAiDirectorById("xhs-editorial").defaultSubtitlePreset).toBe("xhs");
+    expect(getAiDirectorById("non-existent").id).toBe(AI_DIRECTORS[0].id);
   });
 
   it("builds clean narration script and paces shot durations to match total voiceover audio", () => {
