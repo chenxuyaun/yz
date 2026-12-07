@@ -1,4 +1,13 @@
-# 剩余工作清单（2026-11-14 更新；2026-11-17 追加整改索引）
+# 剩余工作清单（2026-11-14 更新；2026-11-17 / 2026-12-02 整改索引）
+
+> **2026-12-02 补记（全面审查 P1/P2/P3 收口批）**：
+> - `provider_mode.rs`：`provider-mode.json` 损坏或不可读时安全锁定为 `mock`（仅首次缺失 `NotFound` 保持默认 `auto`）；
+> - `read_document` 与 `submit_job_of`：无 `request_open_grant` 句柄时拒绝读取受控数据目录外文档，`submit_job_of` 的 `source_image` / `source_images` / `mask_image` 统一经 `check_read_source_path` 校验；
+> - `lib.rs`：worker 历史库连接失败不再 `.ok()` 静默吞掉而是写入 `history_note` 上浮；`list_history_of` / `search_history_of` 分页 `limit` 限制在 `1..=200`；`ratio_dimensions` `long_edge` 夹紧在 `256..=4096` 并防溢出；
+> - `index.css`：全局 `@media (prefers-reduced-motion: reduce)` 与 `[data-reduce-motion="true"]` 统一覆盖 `.animate-spin` / `.animate-pulse` / `.animate-bounce`；
+> - **已由用户完成**：仓库根目录 `pc-token.txt` 已移出工作区（`Test-Path` 为 `False`）；`dialogue_agent.rs`（26k 行）/ `lib.rs`（5.4k 行）/ `SaiosDialoguePage.tsx`（3.2k 行）模块化拆分建议在释放系统虚拟内存后另批推进。
+> - **2026-12-02 Bot DSH 权限**：每 Bot DSH 文件工具 allowlist、调用前 guard、Tauri/HTTP API 与 Agent OS 编辑器已实现；隔离 runtime/API、Rust 与前端构建通过。真实窗口、真实 provider/媒体及安装版验证状态见 [动态 Bot 路由 P3 记录](DYNAMIC-AGENT-ROUTING-RESEARCH-2026-11-30.md#p3bot-的-dsh-文件工具权限2026-12-02)；OS 级沙箱仍是后续工作。
+> - **2026-12-02 路径回归**：`file_grants::canonical_prefix` 不再把缺失路径缩成最近存在的父目录；2 项新增路径测试与文档读路径测试通过，Chat-first API 10/10、视频缺口 API 5/5 通过。真实 Muse 视频 smoke 曾触发服务线程栈溢出，release 打包因内存不足未产出新安装包，详见上方 P3 验收记录。
 
 > **2026-11-17 补记（独立于本页 A–H 段的另一把尺子）**：当天另做了一轮
 > 「代码审查 + 设计参考」整改，覆盖打开路径命令注入、文件读授权、费用演练闸、
@@ -124,6 +133,12 @@
 | B4 | 网络隔离 / 容器沙箱 | **未做（依赖上游）**：网络隔离依赖上游沙箱能力，harness 当前未实现；DSH `workspace-write` 只约束文件写范围，不隔离读、进程或网络。原因：缺上游 OS 级沙箱 / 断网能力，harness 只在自己的 run 目录与任务工作区创建文件。后果：模型能否经命令访问外网取决于运行环境，本层不提供禁网保证、「禁网 run 的外连尝试 = 0」不能当现状；上游不可用时应明确拒绝声称具备隔离保证。不可信任务用隔离工作区（独立目录 / 容器 / 一次性 VM）+ 受限运行环境（OS 级沙箱、最小权限凭据、按需断网）。见 `TOOLS-MULTIAGENT.md` 第 0 节 | 「禁网 run 外连尝试 = 0」是**未做（依赖上游）**的目标，当前不能拿来验收 |
 | B5 | 单轮内实时熔断 | 未做（R5：SDK 只在轮末给 usage） | 需上游支持流式 usage |
 | B6 | 视频合成 | ✅ **2026-11-12 完成（本地）**：图片序列 + 推拉 + 转场（硬切/淡入淡出/滑动/上滑/推近）+ 片头片尾卡 + 每镜头字幕 + 铺满/完整 + 配乐（音量 0–150%、结尾淡出），ffmpeg 本地渲染 mp4，0 元不联网；成片可播放/另存/定位/删除；**AI 文生视频经本地媒体桥接入**（提示词 → 用户自己的 worker，异步轮询 + 自动落盘；桥这版只收提示词，无图生视频） | 桌面实测 2 张 / 3 秒与滑动 5.4 秒成片；Rust 12 项单测 + 1 项真跑 ffmpeg（ignored，含配乐音量支路） |
+
+### B7. 视频技术体检（2026-11-30）
+
+- ✅ 已交付：剧集工作台第 4 个 tab「体检」；解码错误/黑帧/冻帧/重复帧/响度检测；免费响度归一与剪坏段；报告 + 复检；**当前镜头 / 全部镜头 / 整集成片**三种范围；**聚合各镜头已有 JEV 内容质检报告**（不新增模型调用）；**对缺报告且有视频 take 的镜头可一键补跑 L1+L2+L3**（按钮明确提示可能产生模型费用）；**对话命令面板「给剧集做体检」直达**；无界面 API 验收 5/5（[ACCEPTANCE-video-checkup](verify/ACCEPTANCE-video-checkup.md)）。
+- 待做（第二期）：付费局部重画任务导出（只导出裁剪片段 + `job.json`/提示词，不自动调用；需先有内容级帧级定位）、真实窗口点验。
+- 许可：设计参考 fixslop（CC BY-NC-ND 4.0），未复制代码/文案；未引入其依赖。
 
 ## C. 设计上明确不做（不是欠账；3 条）
 

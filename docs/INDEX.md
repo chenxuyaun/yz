@@ -17,6 +17,7 @@
 | [USER-GUIDE](USER-GUIDE.md) | 用户怎么用（生成/修改/历史/提示词/任务） |
 | [HARNESS-INTEGRATION](HARNESS-INTEGRATION.md) | harness 端口、模型中心、图片服务链、信息架构 |
 | [TOOLS-MULTIAGENT](TOOLS-MULTIAGENT.md) | 多角色、流水线（C3）、失败修复轮、工具白名单 |
+| [VIDEO-CHECKUP-RESEARCH-2026-11-30](VIDEO-CHECKUP-RESEARCH-2026-11-30.md) | 视频技术体检（黑帧/冻帧/重复帧/解码/响度）与免费修复的调研、许可与接入边界 |
 | [COLLAB-JEV-INTEGRATION](COLLAB-JEV-INTEGRATION.md) | 协作页（Codeg 视觉移植）× Jev 决策层：来源许可、接线位置、不骗人三规则 |
 | [PROVIDER-INTEGRATION](PROVIDER-INTEGRATION.md) | 出图 provider 协议（文生图 / 图生图 / 水印） |
 | [REGRESSION](REGRESSION.md) | 前端验证怎么跑（`npm run verify`）、覆盖什么 |
@@ -41,6 +42,7 @@
 
 | 文档 | 什么时候的 |
 | --- | --- |
+| [HARNESS-FRONTIER-RESEARCH-2026-11-30](HARNESS-FRONTIER-RESEARCH-2026-11-30.md) | harness 前沿调研（架构/安全/评估/多智能体）与 P0–P2 改进建议；含来源与证据分级 |
 | [STATUS-2026-11-08](STATUS-2026-11-08.md) | 评估层刚落地那天的快照 |
 | [ACCEPTANCE-2026-11-11](ACCEPTANCE-2026-11-11.md) | 上一版装包验收（引擎内置化前后） |
 | [CALIBRATION](CALIBRATION.md) | 校准快照（含「数据存疑」标注） |
@@ -61,6 +63,7 @@
 - **创作台任务跟踪是应用级的**：切页不中断、回页补落画布（nodeId 幂等）；10 分钟超时 = 停止跟踪（不是失败），「继续跟踪」按 job ID 对账；重启先问后端持久账本（`jobs-ledger.json`）再判定；未落定拒新轮（含 Ctrl+Enter），重试先对账防重复下单
 - **项目级持久化**：创作台轮次 `studio/*.turns.json`、拉片 `lapian/project.json`、视频草稿 `video/draft.json`（clips 只存路径引用）——切页/重启不恢复成演示数据；损坏自动 .bak 留证
 - **视频**：本地 ffmpeg 合成（0 元、不联网）——图片序列 + 推拉 + 淡入淡出/滑动/上滑/推近 + 片头/片尾卡 + 每镜头字幕 + 配乐；**AI 文生视频已接入本地媒体桥**（2026-11-12，异步轮询 + 自动落盘；桥这版只收提示词，无图生视频，按条计费）；素材入口：本地多选 / 历史 / 资产库 / 画布选中节点「加入视频」
+- **视频技术体检**：剧集工作台第 4 个 tab「体检」，对话命令面板（Ctrl/⌘+K）「给剧集做体检」可直达；黑帧/冻帧/重复帧/解码/响度检测 + 免费响度归一/剪坏段；支持当前镜头/全部镜头/整集成片，聚合各镜头已有 JEV 内容质检并可对缺报告镜头补跑 L1+L2+L3；无界面 API 验收 5/5（[ACCEPTANCE-video-checkup](verify/ACCEPTANCE-video-checkup.md)），真实窗口待授权
 - **文件规范**：目标单文件 ≤400 行，命名 `*.page.tsx / *.hook.ts / *.service.ts`；**目前未全部达标**——`assistant-panel.component.tsx` 仍有约 1740 行（#17 已抽出「导出冲突」块，待继续拆分），见 [REVIEW-2026-11-17](REVIEW-2026-11-17.md)
 
 ## 4. 常用命令

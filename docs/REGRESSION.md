@@ -40,6 +40,17 @@ npm run test:canvas       # 59 项：画布交互 + 图片工具入口
 > 已知：连续多次运行之间不要并发开两个套件（同一个预览服务、共享 localStorage 索引）。
 > 单独串行跑 3 次实测稳定通过。
 
+## 视频技术体检（2026-11-30）
+
+- `cargo test -p yuncai-studio --lib video_checkup`：**9 passed / 0 failed**（解析器 + 区间合并 + take/export 选择 + JEV 汇总）。
+- `npm --prefix apps/studio run test:unit`：**289 passed / 0 failed**（含 `video-checkup.test.ts` 6 项）。
+- `node apps/studio/scripts/video-checkup-api-acceptance.mjs`：**5/5 passed**（隔离数据根 + 本机 FFmpeg 合成素材；扫黑帧 → 响度归一 → 剪段复检；fresh server binary）。
+- `cargo build -p yuncai-studio --bin saios_server`：exit 0。
+- `npm run build`：exit 0。
+- 入口：命令面板（Ctrl/⌘+K）「给剧集做体检」→ 切到剧集并打开体检 tab。
+- 真实窗口/浏览器 tab 入口、扫描进度、结果链接：**未验**，等用户明确授权后补。
+- 详见 [verify/ACCEPTANCE-video-checkup](verify/ACCEPTANCE-video-checkup.md)。
+
 ## 最近一次结果（2026-11-12 20:0x，拉片页接入）
 
 ```
