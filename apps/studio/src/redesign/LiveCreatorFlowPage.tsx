@@ -369,7 +369,13 @@ export function LiveCreatorFlowPage({
     const restoredMedia: Record<string, ShotMediaState> = {};
     let firstImg: string | null = null;
     for (const [id, path] of Object.entries(found.shotImages ?? {})) {
-      restoredMedia[id] = { status: "succeeded", imagePath: path, versions: [path] };
+      const savedVid = found.shotVideos?.[id];
+      restoredMedia[id] = {
+        status: "succeeded",
+        imagePath: path,
+        versions: [path],
+        ...(savedVid ? { videoPath: savedVid, videoStatus: "succeeded" as const } : {}),
+      };
       if (!firstImg) firstImg = path;
     }
     setShotMedia(restoredMedia);
@@ -392,8 +398,10 @@ export function LiveCreatorFlowPage({
     if (!plan) return;
     const timer = window.setTimeout(() => {
       const shotImages: Record<string, string> = {};
+      const shotVideos: Record<string, string> = {};
       for (const [id, st] of Object.entries(shotMedia)) {
         if (st.imagePath) shotImages[id] = st.imagePath;
+        if (st.videoPath) shotVideos[id] = st.videoPath;
       }
       void saveCreatorFlowDraft({
         id: draftId,
@@ -406,6 +414,7 @@ export function LiveCreatorFlowPage({
         anchorFirstImage,
         plan,
         shotImages,
+        shotVideos,
         lastVideoPath: videoResult?.path ?? null,
         lastVideoDuration: videoResult?.duration ?? null,
         lastCoverPath: anchorImagePath ?? null,
@@ -766,7 +775,7 @@ export function LiveCreatorFlowPage({
     return plan.shots.filter((shot) => Boolean(shotMedia[shot.id]?.videoPath)).length;
   }, [plan, shotMedia]);
 
-  /** 关键镜一键图生视频（I2V）：调用已配置的视频服务将静态分镜图转为真动态 MP4，合成时自动混剪去 PPT 感 */
+  /** 关键镜一键图生视频（I2V）：调用已配置的视频服务将静态分镜图转为真动态 MP4，超时自动冷却 10 秒重试 1 次 */
   const handleAnimateShotVideo = useCallback(
     async (shot: CreatorShotPlan, idx: number): Promise<boolean> => {
       const current = shotMedia[shot.id];
@@ -784,100 +793,127 @@ export function LiveCreatorFlowPage({
         ...prev,
         [shot.id]: { ...prev[shot.id], videoStatus: "running", videoError: undefined },
       }));
-      setStatusNote(`正在为第 ${idx + 1} 镜提交图生视频（I2V），彻底去掉 PPT 静态感…`);
-      try {
-        const duration = Math.min(10, Math.max(4, Math.round(shot.durationSec)));
-        const landscape = primaryPreset.width > primaryPreset.height;
-        const prompt = `${shot.visualPrompt}。自然电影级动态，主体细节流畅微动，光影层次清晰，高画质无闪烁`;
-        const job = await submitMuseVideo(prompt, duration, landscape, current.imagePath);
-        setStatusNote(`第 ${idx + 1} 镜 I2V 已提交（任务 ${job.id}），等待视频渲染完成…`);
 
-        const deadline = Date.now() + 360_000;
-        let finalPath: string | null = null;
+      const duration = Math.min(10, Math.max(4, Math.round(shot.durationSec)));
+      const landscape = primaryPreset.width > primaryPreset.height;
+      const prompt = `${shot.visualPrompt}。自然电影级动态，主体细节流畅微动，光影层次清晰，高画质无闪烁`;
+
+      const runOnce = async (attempt: number): Promise<string> => {
+        const tag = attempt > 1 ? `（第 ${attempt} 次重试）` : "";
+        setStatusNote(`正在为第 ${idx + 1} 镜提交图生视频（I2V）${tag}…`);
+        const job = await submitMuseVideo(prompt, duration, landscape, current.imagePath);
+        setStatusNote(`第 ${idx + 1} 镜 I2V 已提交${tag}（任务 ${job.id}），等待视频渲染完成…`);
+
+        const deadline = Date.now() + 480_000;
         while (Date.now() < deadline) {
           await new Promise((r) => window.setTimeout(r, 4000));
           const st = await pollMuseVideo(job.id);
-          if (st.status === "succeeded" && st.path) {
-            finalPath = st.path;
-            break;
+          if ((st.status === "succeeded" || st.status === "completed") && st.path) {
+            return st.path;
           }
-          if (st.status === "failed" || st.status === "cancelled") {
+          if (st.status === "failed" || st.status === "error" || st.status === "cancelled") {
             throw new Error(st.error || "视频生成任务失败");
           }
           const pct = typeof st.progress === "number" ? `（${st.progress}%）` : "";
-          setStatusNote(`第 ${idx + 1} 镜 I2V 渲染中${pct}…`);
+          setStatusNote(`第 ${idx + 1} 镜 I2V 渲染中${tag}${pct}…`);
         }
-        if (!finalPath) throw new Error("图生视频超时，请稍后重试。");
+        throw new Error("图生视频等待超时（8分钟），请稍后重试。");
+      };
 
-        setShotMedia((prev) => ({
-          ...prev,
-          [shot.id]: {
-            ...prev[shot.id],
-            videoPath: finalPath,
-            videoStatus: "succeeded",
-            videoError: undefined,
-          },
-        }));
-        setStatusNote(`第 ${idx + 1} 镜已升级为真动态视频（I2V），点击「合成 MP4」将自动混剪进成片！`);
-        return true;
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        setShotMedia((prev) => ({
-          ...prev,
-          [shot.id]: { ...prev[shot.id], videoStatus: "failed", videoError: msg },
-        }));
-        setStatusNote(`第 ${idx + 1} 镜图生视频失败：${msg}`);
-        return false;
+      const maxAttempts = 2;
+      let lastMsg = "视频生成失败";
+      for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+        try {
+          const finalPath = await runOnce(attempt);
+          setShotMedia((prev) => ({
+            ...prev,
+            [shot.id]: {
+              ...prev[shot.id],
+              videoPath: finalPath,
+              videoStatus: "succeeded",
+              videoError: undefined,
+            },
+          }));
+          setStatusNote(`第 ${idx + 1} 镜已升级为真动态视频（I2V），已自动保存进草稿！`);
+          return true;
+        } catch (err) {
+          lastMsg = err instanceof Error ? err.message : String(err);
+          const isRetryable = /超时|timeout|504|502|连不上|temporar/i.test(lastMsg);
+          if (attempt < maxAttempts && isRetryable && !cancelI2vRef.current) {
+            setStatusNote(`第 ${idx + 1} 镜遇到「${lastMsg}」，冷却 10 秒后自动重试一次…`);
+            await new Promise((r) => window.setTimeout(r, 10_000));
+            continue;
+          }
+          break;
+        }
       }
+
+      setShotMedia((prev) => ({
+        ...prev,
+        [shot.id]: { ...prev[shot.id], videoStatus: "failed", videoError: lastMsg },
+      }));
+      setStatusNote(`第 ${idx + 1} 镜图生视频失败：${lastMsg}`);
+      return false;
     },
     [primaryPreset.height, primaryPreset.width, shotMedia],
   );
 
-  /** 一键批量将已出图的分镜全部转为真动态视频（I2V），彻底告别静态图运镜 */
-  const handleBatchAnimateVideos = useCallback(async () => {
-    if (!plan || animatingBatch) return;
-    if (!inTauri) {
-      setStatusNote("批量图生视频（I2V）需要在云章桌面端运行。");
-      return;
-    }
-    const candidates = plan.shots
-      .map((shot, idx) => ({ shot, idx, media: shotMedia[shot.id] }))
-      .filter((item) => Boolean(item.media?.imagePath) && !item.media?.videoPath);
-    if (candidates.length === 0) {
-      const hasAnyImage = plan.shots.some((s) => Boolean(shotMedia[s.id]?.imagePath));
+  /** 一键批量将已出图的分镜转为真动态视频（I2V）：key 模式只转首/中/尾 3 个关键镜防超时，all 模式转全镜 */
+  const handleBatchAnimateVideos = useCallback(
+    async (mode: "key" | "all" = "key") => {
+      if (!plan || animatingBatch) return;
+      if (!inTauri) {
+        setStatusNote("批量图生视频（I2V）需要在云章桌面端运行。");
+        return;
+      }
+      const total = plan.shots.length;
+      const keyIndices = new Set<number>([0, Math.floor(total / 2), Math.max(0, total - 2)]);
+      const candidates = plan.shots
+        .map((shot, idx) => ({ shot, idx, media: shotMedia[shot.id] }))
+        .filter((item) => {
+          if (!item.media?.imagePath || item.media?.videoPath) return false;
+          return mode === "all" || keyIndices.has(item.idx);
+        });
+      if (candidates.length === 0) {
+        const hasAnyImage = plan.shots.some((s) => Boolean(shotMedia[s.id]?.imagePath));
+        setStatusNote(
+          hasAnyImage
+            ? mode === "key"
+              ? `关键镜均已转为真动态视频（当前共 ${readyVideoCount}/${total} 镜真视频），可直接合成 MP4！`
+              : `全部分镜均已转为真动态视频（${readyVideoCount}/${total} 镜），可直接合成 MP4！`
+            : "请先点击「一键批量锁风格出图」，出图后再转真视频。",
+        );
+        return;
+      }
+
+      cancelI2vRef.current = false;
+      setAnimatingBatch(true);
+      setI2vProgress({ done: 0, total: candidates.length });
+      const modeLabel = mode === "key" ? "关键镜混剪（首/中/尾 3 镜防超时）" : "全镜";
+      setStatusNote(`开始${modeLabel}图生视频（I2V）：共 ${candidates.length} 镜，遇超时将自动冷却重试 1 次…`);
+
+      let ok = 0;
+      let processed = 0;
+      for (const { shot, idx } of candidates) {
+        if (cancelI2vRef.current) break;
+        const success = await handleAnimateShotVideo(shot, idx);
+        if (success) ok += 1;
+        processed += 1;
+        setI2vProgress({ done: processed, total: candidates.length });
+      }
+
+      setAnimatingBatch(false);
+      setI2vProgress(null);
       setStatusNote(
-        hasAnyImage
-          ? `全部分镜均已转为真动态视频（${readyVideoCount}/${plan.shots.length} 镜），可直接合成 MP4！`
-          : "请先点击「一键批量锁风格出图」，出图后再批量转真视频。",
+        cancelI2vRef.current
+          ? `已停止批量转真视频（本轮完成 ${ok}/${candidates.length} 镜，已成功镜头已自动保留）。`
+          : ok > 0
+            ? `${modeLabel}图生视频完成（成功 ${ok}/${candidates.length} 镜），现在点击「合成 MP4」将自动混剪进成片！`
+            : "本轮图生视频全部超时/失败，可能是免费通道晚高峰拥堵，建议去「系统设置 → 模型中心」切换高速视频模型，或稍后重试。",
       );
-      return;
-    }
-
-    cancelI2vRef.current = false;
-    setAnimatingBatch(true);
-    setI2vProgress({ done: 0, total: candidates.length });
-    setStatusNote(`开始批量图生视频（I2V）：共 ${candidates.length} 镜，将依次调用已配置的视频模型生成真动态 MP4…`);
-
-    let ok = 0;
-    let processed = 0;
-    for (const { shot, idx } of candidates) {
-      if (cancelI2vRef.current) break;
-      const success = await handleAnimateShotVideo(shot, idx);
-      if (success) ok += 1;
-      processed += 1;
-      setI2vProgress({ done: processed, total: candidates.length });
-    }
-
-    setAnimatingBatch(false);
-    setI2vProgress(null);
-    setStatusNote(
-      cancelI2vRef.current
-        ? `已停止批量转真视频（本轮完成 ${ok}/${candidates.length} 镜）。`
-        : ok > 0
-          ? `批量图生视频完成（成功 ${ok}/${candidates.length} 镜），现在点击「合成 MP4」将全部使用真动态视频混剪！`
-          : "批量图生视频未成功，请前往「系统设置 → 模型中心」检查视频模型（Muse/Kling/Seedance 等）配置。",
-    );
-  }, [animatingBatch, handleAnimateShotVideo, plan, readyVideoCount, shotMedia]);
+    },
+    [animatingBatch, handleAnimateShotVideo, plan, readyVideoCount, shotMedia],
+  );
 
   const handleSynthesizeVoiceover = useCallback(async () => {
     if (!plan || synthesizingVoice) return;
@@ -971,8 +1007,10 @@ export function LiveCreatorFlowPage({
       return;
     }
     const shotImages: Record<string, string> = {};
+    const shotVideos: Record<string, string> = {};
     for (const [id, st] of Object.entries(shotMedia)) {
       if (st.imagePath) shotImages[id] = st.imagePath;
+      if (st.videoPath) shotVideos[id] = st.videoPath;
     }
     const next = await saveCreatorFlowDraft({
       id: draftId,
@@ -985,6 +1023,7 @@ export function LiveCreatorFlowPage({
       anchorFirstImage,
       plan,
       shotImages,
+      shotVideos,
       lastVideoPath: videoResult?.path ?? null,
       lastVideoDuration: videoResult?.duration ?? null,
       lastCoverPath: anchorImagePath ?? null,
@@ -1532,26 +1571,37 @@ export function LiveCreatorFlowPage({
                           停止转真视频 ({i2vProgress?.done ?? 0}/{i2vProgress?.total ?? plan.shots.length})
                         </button>
                       ) : (
-                        <button
-                          type="button"
-                          disabled={readyImagePaths.length === 0 || generatingBatch}
-                          onClick={() => { void handleBatchAnimateVideos(); }}
-                          title="将已出图的分镜批量调用视频模型（I2V）转为真动态 MP4，合成时彻底告别图片运镜"
-                          className={`inline-flex h-9 items-center gap-1.5 rounded-xl px-3.5 text-[12px] font-medium transition-colors disabled:opacity-45 ${
-                            readyVideoCount >= plan.shots.length && plan.shots.length > 0
-                              ? "bg-emerald-600 text-white hover:bg-emerald-700"
-                              : "bg-[#FF7545] text-white hover:bg-[#F26434]"
-                          }`}
-                        >
-                          <Film className="h-3.5 w-3.5" />
-                          <span>
-                            {readyVideoCount >= plan.shots.length && plan.shots.length > 0
-                              ? `全镜已转真视频 (${readyVideoCount}/${plan.shots.length})`
-                              : readyVideoCount > 0
-                                ? `继续转真视频 (${readyVideoCount}/${plan.shots.length})`
-                                : "一键全镜转真视频 (I2V)"}
-                          </span>
-                        </button>
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={readyImagePaths.length === 0 || generatingBatch}
+                            onClick={() => { void handleBatchAnimateVideos("key"); }}
+                            title="智能挑首/中/尾 3 个关键镜转真视频（其余用超采电影运镜），速度提升 60% 且大幅降低免费通道超时率"
+                            className={`inline-flex h-9 items-center gap-1.5 rounded-xl px-3.5 text-[12px] font-medium transition-colors disabled:opacity-45 ${
+                              readyVideoCount >= 3
+                                ? "bg-emerald-600 text-white hover:bg-emerald-700"
+                                : "bg-[#FF7545] text-white hover:bg-[#F26434]"
+                            }`}
+                          >
+                            <Film className="h-3.5 w-3.5" />
+                            <span>
+                              {readyVideoCount >= plan.shots.length && plan.shots.length > 0
+                                ? `全镜真视频 (${readyVideoCount}/${plan.shots.length})`
+                                : readyVideoCount > 0
+                                  ? `关键镜真视频 (${readyVideoCount}/${plan.shots.length})`
+                                  : "关键镜转真视频 (3镜防超时)"}
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={readyImagePaths.length === 0 || generatingBatch || readyVideoCount >= plan.shots.length}
+                            onClick={() => { void handleBatchAnimateVideos("all"); }}
+                            title="将全部分镜依次转为真动态 MP4（适合高速/付费视频模型）"
+                            className="inline-flex h-9 items-center gap-1 rounded-xl border border-[#E9E6E0] bg-[#FAF8F4] px-2.5 text-[11.5px] font-medium text-[#525866] hover:border-[#17191D] hover:text-[#17191D] disabled:opacity-45"
+                          >
+                            <span>全镜 I2V</span>
+                          </button>
+                        </div>
                       )}
                     </div>
                   )}

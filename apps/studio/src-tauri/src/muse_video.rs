@@ -20,8 +20,8 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
-const SUBMIT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
-const STATUS_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+const SUBMIT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(90);
+const STATUS_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(45);
 const DOWNLOAD_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(600);
 const MAX_VIDEO_BYTES: u64 = 512 * 1024 * 1024;
 /// muse2api 单视频素材上限（与网页端一致）；防御性拒绝，正常路径用不到。
@@ -249,9 +249,9 @@ pub fn poll(
     let progress = value
         .pointer("/progress")
         .and_then(|value| value.as_u64());
-    if status != "succeeded" {
+    if status != "succeeded" && status != "completed" {
         // failed 时尽量带出上游原因（result/detail/error 都看一眼，不编造）
-        let error = if status == "failed" {
+        let error = if status == "failed" || status == "error" {
             Some(
                 value
                     .pointer("/result")
@@ -275,6 +275,7 @@ pub fn poll(
     let url = value
         .pointer("/result/url")
         .and_then(|value| value.as_str())
+        .or_else(|| value.pointer("/url").and_then(|value| value.as_str()))
         .ok_or_else(|| "任务成功但没有给出成片地址（result.url 缺失）".to_owned())?
         .to_owned();
     let path = download(config, videos_dir, id, &url)?;

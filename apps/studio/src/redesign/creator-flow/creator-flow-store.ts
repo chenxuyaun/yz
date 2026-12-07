@@ -18,6 +18,8 @@ export interface CreatorFlowDraftRecord {
   anchorFirstImage: boolean;
   plan: CreatorContentPlan;
   shotImages: Record<string, string>;
+  /** 已成功生成的单镜图生视频（I2V）MP4 路径，重启或后续镜头超时也不丢失 */
+  shotVideos?: Record<string, string>;
   /** 最近合成的成片 MP4 路径、时长与封面路径，供「作品资产」统一展示与一键发布 */
   lastVideoPath?: string | null;
   lastVideoDuration?: number | null;
