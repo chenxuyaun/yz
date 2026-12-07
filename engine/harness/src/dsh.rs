@@ -12,64 +12,20 @@
 //! No tokio: the runtime is a single child process, so one reader thread and a
 //! channel is the whole concurrency this needs.
 //!
-//! ## 运行边界（2026-11-13 订正：这个模块不是沙箱）
-//!
-//! 本模块只是 **JSON-RPC over stdio 的客户端**：`start()` 按
-//! `<exe> --profile <profile> [--patch <abs path> ...]` 起一个 DSH 子进程，
-//! 之后转发请求、收通知。它**不在工具调用路径上**，不提供、也不声称提供
-//! 「调用前拒绝 / 网络隔离 / 系统级隔离」能力：
-//!
-//! * 工具白名单（`allowed_tools`）是**事后检测和停止**：`main.rs` 每轮结束时用
-//!   `policy::violations` 扫本轮 `tool/call` 事件，命中白名单外工具就把该轮判
-//!   `fail` 并写 `state.halted`（`reason=tool-not-allowed`），然后停机。越界的
-//!   那一次调用**已经发生**，副作用不回滚；这不是调用前拒绝。
-//! * per-run patch 里的 `disabled: true` 试图做能力移除，但在本机 DSH 构建上
-//!   **未生效**（工具仍可见、可调用），保留备用但不能当防线。
-//! * 网络隔离依赖上游沙箱能力，harness **当前未实现**；DSH `workspace-write`
-//!   只约束文件写范围，不隔离读、进程或网络。上游能力不可用时，上层必须
-//!   **明确拒绝声称具备隔离保证**，不得对外声称网络已断开、禁网是默认行为或系统已隔离。
-//! * 不可信任务的隔离由运行环境提供：隔离工作区（独立目录，乃至独立机器 /
-//!   容器 / 一次性 VM）+ 受限运行环境（OS 级沙箱、最小权限凭据、按需断网），
-//!   不能指望轮末判负兜住已经发生的外泄。
-//!
-//! 下面的 `pre_call_policy()` 是留给出上层的调用前策略检查钩子；当前它
-//! **恒定返回 `Unsupported`**，让「没有调用前拦截」在代码里有一个可调用的、
-//! 不会被误读成放行的返回值。行为口径与 `docs/TOOLS-MULTIAGENT.md` 第 0 节一致。
+//! `start_guarded` loads a final tool guard inside DSH and waits for its
+//! registration before the client can submit a prompt. The guard handles tool
+//! dispatch only. Trusted profile plugins and OS/network confinement remain
+//! the responsibility of the deployment. `start` is the legacy unscoped path.
 
 use std::io::{BufRead, BufReader, Write};
+use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{channel, Receiver};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Value};
-
-/// 调用前策略检查的答复。当前**只有 `Unsupported`** 一种取值。
-///
-/// 故意不提供 `Allow` / `Deny` 变体：现在没有任何能力可以在工具调用发生前
-/// 做出判定，放出这两个变体会让调用方以为「已经有结论」。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum PreCallDecision {
-    /// 上游沙箱 / 审批能力不可用，harness 无法在调用前拒绝，也不构成隔离保证。
-    Unsupported { reason: &'static str },
-}
-
-/// 「调用前策略检查」钩子：**如实返回不支持，不假装有拦截能力**。
-///
-/// 上层在派发工具调用前可以调它拿一个可判定的答复；当前实现不做检查、不读
-/// 配置、不碰网络，恒定返回 [`PreCallDecision::Unsupported`]。原因见本文件
-/// 顶部「运行边界」：本模块只是 stdio JSON-RPC 客户端，工具由 DSH 子进程自行
-/// 执行；`patch disabled` 在本机 DSH 未生效，网络隔离也未实现。
-///
-/// 调用方必须把 `Unsupported` 按「没有隔离保证」处理：需要保证时明确报错、
-/// 拒绝声称具备隔离能力，或改用隔离工作区 + 受限运行环境；**不得**把它当作
-/// 放行。白名单的实际约束发生在轮末（`crate::policy::violations` → 判负 +
-/// `state.halted`），是「事后检测和停止」，不是这里。
-pub fn pre_call_policy(_tool: &str, _allowed_tools: &[String]) -> PreCallDecision {
-    PreCallDecision::Unsupported {
-        reason: "调用前拒绝依赖上游沙箱/审批能力，harness 未接入；网络隔离亦未实现",
-    }
-}
 
 pub struct RuntimeConfig {
     pub exe: String,
@@ -89,16 +45,88 @@ pub struct Runtime {
     child: Child,
     stdin: ChildStdin,
     rx: Receiver<Value>,
+    registry_rx: Receiver<Vec<String>>,
     next_id: u64,
+    registered_tool_names: Vec<String>,
+    _guard_files: Option<GuardFiles>,
+}
+
+struct GuardFiles {
+    dir: PathBuf,
+    nonce: String,
+}
+
+impl GuardFiles {
+    fn create(cfg: &RuntimeConfig, allowed: &[String], denied: &[String]) -> Result<Self, String> {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let timestamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos();
+        let next = NEXT.fetch_add(1, Ordering::Relaxed);
+        let nonce = format!("{}-{timestamp}-{next}", std::process::id());
+        let dir = std::env::temp_dir().join(format!("yuncai-dsh-policy-{nonce}"));
+        std::fs::create_dir(&dir).map_err(|err| format!("无法创建工具策略目录: {err}"))?;
+        let files = Self { dir, nonce };
+        std::fs::write(files.dir.join("guard.cjs"), include_str!("tool-guard.cjs"))
+            .map_err(|err| format!("无法写入工具策略插件: {err}"))?;
+        let workspace = Path::new(&cfg.cwd).canonicalize()
+            .map_err(|err| format!("无法定位策略工作区: {err}"))?;
+        let config = json!({
+            "workspace": workspace,
+            "allowedTools": allowed,
+            "deniedTools": denied,
+            "nonce": files.nonce,
+        });
+        let patch = format!(
+            "- insert:\n  - id: yuncai-tool-policy\n    name: ./guard.cjs\n    config: {config}\n"
+        );
+        std::fs::write(files.dir.join("guard.yml"), patch)
+            .map_err(|err| format!("无法写入工具策略配置: {err}"))?;
+        Ok(files)
+    }
+}
+
+impl Drop for GuardFiles {
+    fn drop(&mut self) {
+        for filename in ["guard.cjs", "guard.yml"] {
+            let _ = std::fs::remove_file(self.dir.join(filename));
+        }
+        let _ = std::fs::remove_dir(&self.dir);
+    }
 }
 
 impl Runtime {
     /// Spawn the runtime and start the reader thread.
     pub fn start(cfg: &RuntimeConfig) -> Result<Self, String> {
+        Self::spawn(cfg, None)
+    }
+
+    /// Start a runtime only when its final tool guard has registered.
+    pub fn start_guarded(
+        cfg: &RuntimeConfig,
+        allowed_tools: &[String],
+        denied_tools: &[String],
+    ) -> Result<Self, String> {
+        Self::spawn(cfg, Some(GuardFiles::create(cfg, allowed_tools, denied_tools)?))
+    }
+
+    fn spawn(cfg: &RuntimeConfig, guard_files: Option<GuardFiles>) -> Result<Self, String> {
         let mut cmd = Command::new(&cfg.exe);
         cmd.arg("--profile").arg(&cfg.profile);
         for patch in &cfg.patches {
             cmd.arg("--patch").arg(patch);
+        }
+        if let Some(files) = &guard_files {
+            cmd.arg("--patch").arg(files.dir.join("guard.yml"));
+            cmd.env_clear();
+            for key in [
+                "PATH", "PATHEXT", "SYSTEMROOT", "WINDIR", "SYSTEMDRIVE", "COMSPEC",
+                "TEMP", "TMP", "USERPROFILE", "HOME", "APPDATA", "LOCALAPPDATA",
+                "PROGRAMDATA", "PROGRAMFILES", "PROGRAMFILES(X86)",
+            ] {
+                if let Some(value) = std::env::var_os(key) {
+                    cmd.env(key, value);
+                }
+            }
+            cmd.env("DSH_PERMISSION_MODE", "workspace-write");
         }
         cmd.current_dir(&cfg.cwd)
             .env("DSH_HOME", &cfg.dsh_home)
@@ -150,21 +178,112 @@ impl Runtime {
         });
 
         // stderr 单独读走，避免管道写满把 runtime 卡死；只保留最后几行给报错用。
+        let ready_marker = guard_files.as_ref()
+            .map(|files| format!("YUNCAI_TOOL_GUARD_READY:{}", files.nonce));
+        let registry_prefix = guard_files.as_ref()
+            .map(|files| format!("YUNCAI_TOOL_REGISTRY:{}:", files.nonce));
+        let (ready_tx, ready_rx) = channel::<Result<Vec<String>, String>>();
+        let (registry_tx, registry_rx) = channel::<Vec<String>>();
         if let Some(stderr) = child.stderr.take() {
             thread::spawn(move || {
+                let mut registered_tool_names: Option<Vec<String>> = None;
+                let mut ready_sent = false;
                 let reader = BufReader::new(stderr);
                 for line in reader.lines().map_while(Result::ok) {
-                    eprintln!("[runtime] {line}");
+                    let line = line.trim();
+                    if let Some(prefix) = registry_prefix.as_deref() {
+                        if let Some(payload) = line.strip_prefix(prefix) {
+                            registered_tool_names = serde_json::from_str(payload).ok();
+                            if let Some(names) = registered_tool_names.as_ref() {
+                                let _ = registry_tx.send(names.clone());
+                            }
+                            continue;
+                        }
+                    }
+                    if ready_marker.as_deref() == Some(line) {
+                        if !ready_sent {
+                            let result = registered_tool_names
+                                .clone()
+                                .ok_or_else(|| "DSH 未返回工具目录，已停止受限运行".to_owned());
+                            let _ = ready_tx.send(result);
+                            ready_sent = true;
+                        }
+                    } else {
+                        eprintln!("[runtime] {line}");
+                    }
                 }
             });
         }
+
+        let registered_tool_names = if guard_files.is_some() {
+            match ready_rx.recv_timeout(cfg.init_timeout) {
+                Ok(Ok(names)) => names,
+                Ok(Err(error)) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(error);
+                }
+                Err(_) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err("DSH 未确认调用前策略，已停止受限运行".to_owned());
+                }
+            }
+        } else {
+            Vec::new()
+        };
 
         Ok(Self {
             child,
             stdin,
             rx,
+            registry_rx,
             next_id: 1,
+            registered_tool_names,
+            _guard_files: guard_files,
         })
+    }
+
+    /// Names registered by the guarded runtime before any prompt was submitted.
+    pub fn registered_tool_names(&mut self) -> &[String] {
+        while let Ok(names) = self.registry_rx.try_recv() {
+            self.registered_tool_names = names;
+        }
+        &self.registered_tool_names
+    }
+
+    /// Wait for tool registration changes to settle after DSH initialization.
+    pub fn refresh_registered_tool_names(
+        &mut self,
+        quiet_period: Duration,
+        max_wait: Duration,
+    ) -> &[String] {
+        let deadline = Instant::now() + max_wait;
+        let mut received_update = false;
+        loop {
+            let now = Instant::now();
+            if now >= deadline {
+                break;
+            }
+            let wait = if received_update {
+                quiet_period.min(deadline.saturating_duration_since(now))
+            } else {
+                deadline.saturating_duration_since(now)
+            };
+            match self.registry_rx.recv_timeout(wait) {
+                Ok(names) => {
+                    self.registered_tool_names = names;
+                    received_update = true;
+                }
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                    if received_update || quiet_period.is_zero() {
+                        break;
+                    }
+                }
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+            }
+        }
+        &self.registered_tool_names
     }
 
     fn write_message(&mut self, message: &Value) -> Result<(), String> {
@@ -390,34 +509,3 @@ impl Runtime {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// 当前没有上游拦截能力：钩子对任何工具 / 任何白名单都必须回 Unsupported，
-    /// 不能被误读成「检查过、可以调用」。
-    #[test]
-    fn pre_call_policy_never_claims_enforcement() {
-        for (tool, allowed) in [
-            ("pwsh", vec![]),
-            ("pwsh", vec!["read".to_owned(), "write".to_owned()]),
-            ("read", vec!["read".to_owned()]),
-        ] {
-            let decision = pre_call_policy(tool, &allowed);
-            assert_eq!(
-                decision,
-                PreCallDecision::Unsupported {
-                    reason: "调用前拒绝依赖上游沙箱/审批能力，harness 未接入；网络隔离亦未实现",
-                },
-                "tool={tool} 不该被当成调用前放行或拒绝"
-            );
-            assert!(
-                format!("{decision:?}").contains("Unsupported"),
-                "返回值必须让上层明确看出「不支持」"
-            );
-        }
-    }
-}
-
-

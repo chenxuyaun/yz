@@ -390,7 +390,7 @@ fn cmd_probe(o: &Options) -> i32 {
             return EXIT_ABORTED;
         }
     };
-    let mut rt = match dsh::Runtime::start(&cfg) {
+    let mut rt = match dsh::Runtime::start_guarded(&cfg, &[], &[]) {
         Ok(r) => r,
         Err(e) => {
             eprintln!("{e}");
@@ -632,6 +632,13 @@ fn run_rounds(run: &mut Run, o: &Options) -> i32 {
             return EXIT_ABORTED;
         }
     };
+    let start_runtime = |cfg: &dsh::RuntimeConfig| {
+        if allowed_tools.is_empty() {
+            dsh::Runtime::start(cfg)
+        } else {
+            dsh::Runtime::start_guarded(cfg, &allowed_tools, &[])
+        }
+    };
     // 记录这一单实际用的 provider/model（台账可见，排行榜/报告按模型对比时用）。
     run.state["run_config"] = json!({
         "provider": cfg.provider.clone(),
@@ -642,7 +649,7 @@ fn run_rounds(run: &mut Run, o: &Options) -> i32 {
 
     let mut rt_cont: Option<dsh::Runtime> = None;
     if !fresh {
-        let mut rt = match dsh::Runtime::start(&cfg) {
+        let mut rt = match start_runtime(&cfg) {
             Ok(r) => r,
             Err(e) => {
                 eprintln!("启动 runtime 失败: {e}");
@@ -695,8 +702,8 @@ fn run_rounds(run: &mut Run, o: &Options) -> i32 {
                 let _ = std::fs::remove_dir_all(home_root.join(format!("dsh_home_r{old}")));
             }
             let round_home = home_root.join(format!("dsh_home_r{n}"));
-            match runtime_config(o, &workspace, &round_home) {
-                Ok(round_cfg) => match dsh::Runtime::start(&round_cfg) {
+            match runtime_config_with(o, &workspace, &round_home, tool_patch.as_deref()) {
+                Ok(round_cfg) => match start_runtime(&round_cfg) {
                     Ok(mut r) => {
                         match r.request(
                             "initialize",

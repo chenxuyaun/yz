@@ -35,6 +35,14 @@ dist/
 dev.log
 # 参考项目（只读学习用，不属于本仓库）
 explame/
+fixslop/
+rea-toon/
+rea-video/
+
+# 独立子仓库与临时评审/演示产物
+apps/dread-archive/
+_video_review/
+deliverables/
 
 # 本地编译临时目录（cargo test 的 TMP 指向）
 .build-tmp/

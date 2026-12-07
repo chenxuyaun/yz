@@ -1,4 +1,4 @@
-//! 工具白名单的**硬拦截**（`allowed_tools`）。
+//! 工具白名单的启动提示和轮末审计（`allowed_tools`）。
 //!
 //! 两种手段，缺一不可：
 //!
@@ -58,7 +58,7 @@ pub fn write_patch(base: Option<&str>, allowed: &[String], out: &Path) -> Result
         return Ok(None);
     }
     let mut text = String::new();
-    text.push_str("# 由 harness 生成：allowed_tools 之外的能力在这里被移除（硬拦截）\n");
+    text.push_str("# 由 harness 生成。实际调用前限制由运行时工具策略执行。\n");
     if let Some(base) = base {
         let body = std::fs::read_to_string(base)
             .map_err(|error| format!("读默认 patch 失败（{base}）：{error}"))?;
