@@ -787,10 +787,10 @@ fn build_filter_with_clip_durations(
             ),
         };
         let ratio = if plan.fit.as_deref() == Some("contain") { "decrease" } else { "increase" };
-        // 静态图采用 2× Lanczos 超采样画布做 zoompan，再下采样回目标分辨率 + 轻度锐化，
-        // 彻底消除 zoompan 整数像素步进导致的画面抖动与放大发虚（抗抖音/小红书二次压缩）。
-        let sw = width.saturating_mul(2);
-        let sh = height.saturating_mul(2);
+        // 静态图采用 1.25× 偶数 Lanczos 超采样画布做 zoompan（比 2× 4K 省 61% 内存，避免多镜并发 OOM），
+        // 再下采样回目标分辨率 + 轻度锐化，消除 zoompan 整数像素步进抖动。
+        let sw = ((width.saturating_mul(5)) / 4) & !1;
+        let sh = ((height.saturating_mul(5)) / 4) & !1;
         let fit_chain = if plan.fit.as_deref() == Some("contain") {
             format!("pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:color=0x15191d")
         } else {
@@ -816,8 +816,9 @@ fn build_filter_with_clip_durations(
             } else {
                 "setpts=PTS-STARTPTS".to_owned()
             };
+            let pad_dur = if slow_factor > 1.01 { 0.8 } else { clip.duration.min(2.0) };
             format!(
-                "[{index}:v]{pts_expr},tpad=stop_mode=clone:stop_duration={dur:.3},trim=duration={dur:.3},scale={width}:{height}:force_original_aspect_ratio={ratio}:flags=lanczos,{fit_chain},unsharp=3:3:0.35:3:3:0.0,setsar=1,fps={fps}",
+                "[{index}:v]{pts_expr},tpad=stop_mode=clone:stop_duration={pad_dur:.3},trim=duration={dur:.3},scale={width}:{height}:force_original_aspect_ratio={ratio}:flags=lanczos,{fit_chain},unsharp=3:3:0.35:3:3:0.0,setsar=1,fps={fps}",
                 dur = clip.duration
             )
         } else {
@@ -1230,7 +1231,17 @@ fn render_with(
     }
 
     let mut command = Command::new(&ffmpeg);
-    command.args(["-y", "-hide_banner", "-loglevel", "error"]);
+    // 限制滤镜线程数，防止 8~12 镜长视频并发 xfade 在低可用提交内存的 Windows 上触发 x264 malloc OOM
+    command.args([
+        "-y",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-filter_threads",
+        "2",
+        "-filter_complex_threads",
+        "2",
+    ]);
     // 有 track 就把进度写文件：UI 轮询 `render_progress` 得到真实进度，
     // 而不是拿"转了多久"骗人。
     if let Some((_, progress_path, _)) = &track {
@@ -1275,9 +1286,13 @@ fn render_with(
         "-pix_fmt",
         "yuv420p",
         "-preset",
-        "medium",
+        "faster",
         "-crf",
         "17",
+        "-threads",
+        "4",
+        "-x264-params",
+        "rc-lookahead=16:sync-lookahead=0:threads=4",
         "-colorspace",
         "bt709",
         "-color_primaries",
