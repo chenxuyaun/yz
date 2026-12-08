@@ -621,9 +621,10 @@ pub fn build_filter(
             format!("crop={sw}:{sh}")
         };
         let mut chain = if is_video_path(&clip.path) {
-            // 视频段：裁剪时长、从 0 重新计时，Lanczos 缩放 + 轻度锐化；不做静帧 zoompan。
+            // 视频段：先用 tpad 兜底补齐时长（配合输入端 -stream_loop -1 防止 5s I2V 片段短于单镜口播时长导致 xfade 提前截断），
+            // 再严格裁剪到 clip.duration、从 0 重新计时，Lanczos 缩放 + 轻度锐化。
             format!(
-                "[{index}:v]trim=duration={dur:.3},setpts=PTS-STARTPTS,scale={width}:{height}:force_original_aspect_ratio={ratio}:flags=lanczos,{fit_chain},unsharp=3:3:0.35:3:3:0.0,setsar=1,fps={fps}",
+                "[{index}:v]tpad=stop_mode=clone:stop_duration={dur:.3},trim=duration={dur:.3},setpts=PTS-STARTPTS,scale={width}:{height}:force_original_aspect_ratio={ratio}:flags=lanczos,{fit_chain},unsharp=3:3:0.35:3:3:0.0,setsar=1,fps={fps}",
                 dur = clip.duration
             )
         } else {
@@ -1034,7 +1035,8 @@ fn render_with(
     }
     for clip in &plan.clips {
         if is_video_path(&clip.path) {
-            command.args(["-t", &format!("{:.3}", clip.duration)]);
+            // 5s I2V 片段若短于单镜口播时长（如 8.6s），循环续播后再按 -t 精确裁切，防止 xfade 提前到达 EOF 截断后续分镜
+            command.args(["-stream_loop", "-1", "-t", &format!("{:.3}", clip.duration)]);
         }
         command.args(["-i", &clip.path]);
     }
