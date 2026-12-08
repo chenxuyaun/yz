@@ -409,7 +409,119 @@ fn format_ass_caption(raw: &str, highlight_color_bgr: &str, base_color_bgr: &str
     out
 }
 
-/// 生成 ASS 动态字幕（含平台安全区、粗体描边/底框、关键词高亮、弹出动效、前 3 秒钩子标题条）。
+fn cjk_half_units(s: &str) -> usize {
+    s.chars()
+        .filter(|&c| c != '【' && c != '】')
+        .map(|c| if c.is_ascii() { 1 } else { 2 })
+        .sum()
+}
+
+/// 将单镜长口播按标点与最大单行宽度拆成剪映/抖音风格的短字幕序列（每句约 8–13 个汉字），
+/// 既彻底杜绝中文超屏截断，又能配合口播节奏每 2–3 秒自然滚动切句。
+fn split_caption_cues(raw: &str, max_half_units: usize) -> Vec<String> {
+    let cleaned = raw.replace("\r\n", "\n").replace('\n', "，");
+    let mut raw_segments: Vec<String> = Vec::new();
+    let mut buf = String::new();
+    let mut in_bracket = false;
+    for ch in cleaned.chars() {
+        if ch == '【' {
+            in_bracket = true;
+            buf.push(ch);
+            continue;
+        }
+        if ch == '】' {
+            in_bracket = false;
+            buf.push(ch);
+            continue;
+        }
+        if !in_bracket && matches!(ch, '。' | '！' | '？' | '!' | '?' | '；' | ';' | '，' | ',' | '、') {
+            let trimmed = buf.trim().to_owned();
+            if !trimmed.is_empty() {
+                raw_segments.push(trimmed);
+            }
+            buf.clear();
+        } else {
+            buf.push(ch);
+        }
+    }
+    let tail = buf.trim().to_owned();
+    if !tail.is_empty() {
+        raw_segments.push(tail);
+    }
+    if raw_segments.is_empty() {
+        return Vec::new();
+    }
+
+    // 合并过短的相邻短句（避免闪现 2–3 个字），同时保证合并后不超过 max_half_units
+    let mut merged: Vec<String> = Vec::new();
+    for seg in raw_segments {
+        if let Some(last) = merged.last_mut() {
+            let last_u = cjk_half_units(last);
+            let seg_u = cjk_half_units(&seg);
+            if (last_u <= 10 || seg_u <= 8) && last_u + seg_u + 1 <= max_half_units {
+                last.push(' ');
+                last.push_str(&seg);
+                continue;
+            }
+        }
+        merged.push(seg);
+    }
+
+    // 对无标点的超长段按安全宽度硬切，绝不把【关键词】拦腰斩断
+    let mut out: Vec<String> = Vec::new();
+    for seg in merged {
+        if cjk_half_units(&seg) <= max_half_units {
+            out.push(seg);
+            continue;
+        }
+        let mut cur = String::new();
+        let mut cur_u = 0usize;
+        let mut chars = seg.chars().peekable();
+        while let Some(ch) = chars.next() {
+            if ch == '【' {
+                let mut token = String::from("【");
+                while let Some(inner) = chars.next() {
+                    token.push(inner);
+                    if inner == '】' {
+                        break;
+                    }
+                }
+                let tu = cjk_half_units(&token);
+                if cur_u > 0 && cur_u + tu > max_half_units {
+                    out.push(cur.trim().to_owned());
+                    cur.clear();
+                    cur_u = 0;
+                }
+                cur.push_str(&token);
+                cur_u += tu;
+            } else {
+                let cu = if ch.is_ascii() { 1 } else { 2 };
+                if cur_u > 0 && cur_u + cu > max_half_units {
+                    out.push(cur.trim().to_owned());
+                    cur.clear();
+                    cur_u = 0;
+                }
+                cur.push(ch);
+                cur_u += cu;
+            }
+        }
+        if !cur.trim().is_empty() {
+            out.push(cur.trim().to_owned());
+        }
+    }
+    out
+}
+
+/// 强制按中文字符宽度插入换行符（`\n` -> ASS `\N`），防止 libass `WrapStyle` 不识别无空格中文导致超屏。
+fn wrap_cjk_lines(raw: &str, max_half_units: usize) -> String {
+    let cues = split_caption_cues(raw, max_half_units);
+    if cues.is_empty() {
+        return raw.trim().to_owned();
+    }
+    cues.join("\n")
+}
+
+/// 生成 ASS 动态字幕（含平台安全区、粗体描边/底框、关键词高亮、弹出动效、逐句切分短字幕、自动换行钩子条）。
 pub fn build_ass(plan: &VideoPlan) -> Option<String> {
     let preset = plan.subtitle_preset.as_deref().unwrap_or("douyin").trim();
     let is_portrait = plan.height > plan.width;
@@ -417,11 +529,13 @@ pub fn build_ass(plan: &VideoPlan) -> Option<String> {
     let play_y = plan.height;
     let min_edge = play_x.min(play_y) as f64;
     let font_size = match preset {
-        "douyin" => (min_edge * 0.068).round().clamp(26.0, 82.0) as u32,
-        "xhs" => (min_edge * 0.056).round().clamp(24.0, 72.0) as u32,
-        _ => (min_edge * 0.052).round().clamp(22.0, 64.0) as u32,
+        "douyin" => (min_edge * 0.052).round().clamp(24.0, 58.0) as u32,
+        "xhs" => (min_edge * 0.046).round().clamp(22.0, 52.0) as u32,
+        _ => (min_edge * 0.042).round().clamp(20.0, 48.0) as u32,
     };
-    let hook_size = (min_edge * 0.072).round().clamp(28.0, 88.0) as u32;
+    let hook_size = (min_edge * 0.048).round().clamp(24.0, 54.0) as u32;
+    let body_max_half_units = if is_portrait { 26 } else { 40 }; // 竖屏每句最多 13 个汉字
+    let hook_max_half_units = if is_portrait { 24 } else { 36 }; // 竖屏钩子每行最多 12 个汉字
     // 竖屏 9:16 时抖音/小红书底部有 20%-25% 的文案/进度条遮挡区，抬高 MarginV 保安全区
     let margin_v = match (preset, is_portrait) {
         ("douyin", true) => ((play_y as f64) * 0.22).round() as u32,
@@ -430,11 +544,11 @@ pub fn build_ass(plan: &VideoPlan) -> Option<String> {
         (_, false) => ((play_y as f64) * 0.08).round() as u32,
     };
     let hook_margin_v = if is_portrait {
-        ((play_y as f64) * 0.13).round() as u32
+        ((play_y as f64) * 0.12).round() as u32
     } else {
         ((play_y as f64) * 0.08).round() as u32
     };
-    let margin_h = ((play_x as f64) * 0.08).round() as u32;
+    let margin_h = ((play_x as f64) * 0.09).round() as u32;
 
     // ASS 颜色为 BGR 顺序（&HAABBGGRR）
     let (primary, outline, back, border_style, outline_w, shadow, highlight_bgr, base_bgr, anim_tag) =
@@ -480,9 +594,10 @@ pub fn build_ass(plan: &VideoPlan) -> Option<String> {
 
     if let Some(hook) = plan.hook_text.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         let hook_end = total.min(2.8).max(0.6);
-        let formatted_hook = format_ass_caption(hook, "FFFFFF", "00E1FF");
+        let wrapped_hook = wrap_cjk_lines(hook, hook_max_half_units);
+        let formatted_hook = format_ass_caption(&wrapped_hook, "FFFFFF", "00E1FF");
         events.push(format!(
-            "Dialogue: 2,{},{},Hook,,0,0,0,,{{\\fscx86\\fscy86\\t(0,120,\\fscx104\\fscy104)\\t(120,210,\\fscx100\\fscy100)\\fad(60,180)}}{formatted_hook}",
+            "Dialogue: 2,{},{},Hook,,0,0,0,,{{\\fscx88\\fscy88\\t(0,120,\\fscx103\\fscy103)\\t(120,210,\\fscx100\\fscy100)\\fad(60,180)}}{formatted_hook}",
             ass_timestamp(0.05),
             ass_timestamp(hook_end),
         ));
@@ -501,12 +616,37 @@ pub fn build_ass(plan: &VideoPlan) -> Option<String> {
                 start + clip.duration - 0.08
             };
             if to > from + 0.15 {
-                let formatted = format_ass_caption(caption, highlight_bgr, base_bgr);
-                events.push(format!(
-                    "Dialogue: 1,{},{},Body,,0,0,0,,{anim_tag}{formatted}",
-                    ass_timestamp(from),
-                    ass_timestamp(to),
-                ));
+                let cues = split_caption_cues(caption, body_max_half_units);
+                if cues.len() <= 1 {
+                    let line = cues.into_iter().next().unwrap_or_else(|| caption.to_owned());
+                    let formatted = format_ass_caption(&line, highlight_bgr, base_bgr);
+                    events.push(format!(
+                        "Dialogue: 1,{},{},Body,,0,0,0,,{anim_tag}{formatted}",
+                        ass_timestamp(from),
+                        ass_timestamp(to),
+                    ));
+                } else {
+                    let weights: Vec<usize> = cues.iter().map(|c| cjk_half_units(c).max(4)).collect();
+                    let total_w: usize = weights.iter().sum::<usize>().max(1);
+                    let span = to - from;
+                    let mut cursor = from;
+                    for (ci, cue) in cues.iter().enumerate() {
+                        let seg_end = if ci + 1 == cues.len() {
+                            to
+                        } else {
+                            (cursor + span * (weights[ci] as f64 / total_w as f64)).min(to)
+                        };
+                        if seg_end > cursor + 0.12 {
+                            let formatted = format_ass_caption(cue, highlight_bgr, base_bgr);
+                            events.push(format!(
+                                "Dialogue: 1,{},{},Body,,0,0,0,,{anim_tag}{formatted}",
+                                ass_timestamp(cursor),
+                                ass_timestamp(seg_end),
+                            ));
+                        }
+                        cursor = seg_end;
+                    }
+                }
             }
         }
         start += clip.duration;
@@ -522,7 +662,7 @@ pub fn build_ass(plan: &VideoPlan) -> Option<String> {
     let mut doc = String::new();
     doc.push_str("[Script Info]\n");
     doc.push_str("ScriptType: v4.00+\n");
-    doc.push_str("WrapStyle: 1\n");
+    doc.push_str("WrapStyle: 0\n");
     doc.push_str("ScaledBorderAndShadow: yes\n");
     doc.push_str(&format!("PlayResX: {play_x}\n"));
     doc.push_str(&format!("PlayResY: {play_y}\n\n"));
@@ -551,11 +691,52 @@ pub(crate) fn is_video_path(path: &str) -> bool {
         .any(|ext| lower.ends_with(ext))
 }
 
+fn probe_video_duration_secs(ffmpeg: &Path, clip_path: &str) -> Option<f64> {
+    let ffprobe = ffmpeg.parent().map(|dir| dir.join("ffprobe.exe")).filter(|p| p.is_file());
+    let bin = ffprobe.as_deref().unwrap_or_else(|| Path::new("ffprobe"));
+    let mut cmd = Command::new(bin);
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    let output = cmd
+        .args([
+            "-v",
+            "error",
+            "-show_entries",
+            "format=duration",
+            "-of",
+            "default=noprint_wrappers=1:nokey=1",
+            clip_path,
+        ])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&output.stdout);
+    let secs = text.trim().parse::<f64>().ok()?;
+    if secs.is_finite() && secs > 0.2 {
+        Some(secs)
+    } else {
+        None
+    }
+}
+
 /// 纯函数：拼 ffmpeg filter_complex，便于单测（不跑进程）。
 /// 返回 (filtergraph, 最终视频标签)。
 pub fn build_filter(
     plan: &VideoPlan,
     subtitle: Option<&Path>,
+) -> Result<(String, String), String> {
+    build_filter_with_clip_durations(plan, subtitle, &[])
+}
+
+fn build_filter_with_clip_durations(
+    plan: &VideoPlan,
+    subtitle: Option<&Path>,
+    probed_durations: &[Option<f64>],
 ) -> Result<(String, String), String> {
     validate(plan)?;
     let width = plan.width;
@@ -621,10 +802,22 @@ pub fn build_filter(
             format!("crop={sw}:{sh}")
         };
         let mut chain = if is_video_path(&clip.path) {
-            // 视频段：先用 tpad 兜底补齐时长（配合输入端 -stream_loop -1 防止 5s I2V 片段短于单镜口播时长导致 xfade 提前截断），
-            // 再严格裁剪到 clip.duration、从 0 重新计时，Lanczos 缩放 + 轻度锐化。
+            // 若真实 I2V 视频（如 5.0s）短于本镜口播时长（如 8.5s），优先用电影级缓放（最高 2.0×）丝滑铺满整镜，
+            // 彻底消除硬循环在 5.0s 处瞬间跳回第 0 帧的卡顿感；末尾再叠 tpad 兜底保证严丝合缝。
+            let src_dur = probed_durations.get(index).copied().flatten();
+            let slow_factor = match src_dur {
+                Some(sd) if sd > 0.5 && sd < clip.duration - 0.08 && (clip.duration / sd) <= 2.2 => {
+                    (clip.duration / sd).clamp(1.0, 2.0)
+                }
+                _ => 1.0,
+            };
+            let pts_expr = if slow_factor > 1.01 {
+                format!("setpts=(PTS-STARTPTS)*{slow_factor:.4}")
+            } else {
+                "setpts=PTS-STARTPTS".to_owned()
+            };
             format!(
-                "[{index}:v]tpad=stop_mode=clone:stop_duration={dur:.3},trim=duration={dur:.3},setpts=PTS-STARTPTS,scale={width}:{height}:force_original_aspect_ratio={ratio}:flags=lanczos,{fit_chain},unsharp=3:3:0.35:3:3:0.0,setsar=1,fps={fps}",
+                "[{index}:v]{pts_expr},tpad=stop_mode=clone:stop_duration={dur:.3},trim=duration={dur:.3},scale={width}:{height}:force_original_aspect_ratio={ratio}:flags=lanczos,{fit_chain},unsharp=3:3:0.35:3:3:0.0,setsar=1,fps={fps}",
                 dur = clip.duration
             )
         } else {
@@ -987,7 +1180,19 @@ fn render_with(
             None => None,
         }
     };
-    let (mut graph, video_label) = build_filter(plan, subtitle.as_deref())?;
+    let probed_durations: Vec<Option<f64>> = plan
+        .clips
+        .iter()
+        .map(|clip| {
+            if is_video_path(&clip.path) {
+                probe_video_duration_secs(&ffmpeg, &clip.path)
+            } else {
+                None
+            }
+        })
+        .collect();
+    let (mut graph, video_label) =
+        build_filter_with_clip_durations(plan, subtitle.as_deref(), &probed_durations)?;
     // xfade 转场会重叠，成片比时长总和短；duration 要给真实值（界面/最近列表都看它）
     let output_total = output_duration(plan);
     let music = plan.music.as_deref().filter(|value| !value.is_empty());
@@ -1033,10 +1238,18 @@ fn render_with(
         let progress_arg = progress_path.to_string_lossy().to_string();
         command.args(["-progress", progress_arg.as_str()]);
     }
-    for clip in &plan.clips {
+    for (idx, clip) in plan.clips.iter().enumerate() {
         if is_video_path(&clip.path) {
-            // 5s I2V 片段若短于单镜口播时长（如 8.6s），循环续播后再按 -t 精确裁切，防止 xfade 提前到达 EOF 截断后续分镜
-            command.args(["-stream_loop", "-1", "-t", &format!("{:.3}", clip.duration)]);
+            let src_dur = probed_durations.get(idx).copied().flatten();
+            let needs_loop = match src_dur {
+                Some(sd) => clip.duration / sd > 2.2,
+                None => true,
+            };
+            if needs_loop {
+                command.args(["-stream_loop", "-1", "-t", &format!("{:.3}", clip.duration)]);
+            } else {
+                command.args(["-t", &format!("{:.3}", clip.duration)]);
+            }
         }
         command.args(["-i", &clip.path]);
     }
