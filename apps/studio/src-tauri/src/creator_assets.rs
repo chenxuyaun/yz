@@ -1573,7 +1573,7 @@ pub fn web_search_creator(query: &str) -> Value {
     if let Ok(resp) = ureq::get(&toutiao_url)
         .set("User-Agent", BROWSER_UA)
         .set("Accept-Language", "zh-CN,zh;q=0.9")
-        .timeout(std::time::Duration::from_secs(10))
+        .timeout(std::time::Duration::from_secs(4))
         .call()
     {
         if let Ok(html) = resp.into_string() {
@@ -1594,16 +1594,17 @@ pub fn web_search_creator(query: &str) -> Value {
     if let Ok(resp) = ureq::get(&so360_url)
         .set("User-Agent", BROWSER_UA)
         .set("Accept-Language", "zh-CN,zh;q=0.9")
-        .timeout(std::time::Duration::from_secs(6))
+        .timeout(std::time::Duration::from_secs(4))
         .call()
     {
         if let Ok(html) = resp.into_string() {
             let mut extra = parse_360_search_html(&html);
             if !extra.is_empty() {
                 source_labels.push("全网新闻正文深抓");
-                let mut fetched_excerpts = 0usize;
+                let mut attempted_excerpts = 0usize;
                 for it in &mut extra {
-                    if fetched_excerpts < 2 {
+                    if attempted_excerpts < 2 {
+                        attempted_excerpts += 1;
                         let excerpt = fetch_article_excerpt(&it.url);
                         if excerpt.chars().count() >= 60 {
                             it.snippet = if it.snippet.is_empty() {
@@ -1611,7 +1612,6 @@ pub fn web_search_creator(query: &str) -> Value {
                             } else {
                                 format!("{} | 正文摘录：{}", it.snippet, excerpt)
                             };
-                            fetched_excerpts += 1;
                         }
                     }
                     if !is_entertainment_noise(clean, it)

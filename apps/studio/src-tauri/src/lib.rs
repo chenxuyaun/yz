@@ -2412,8 +2412,13 @@ async fn creator_deslop_text(
         .unwrap_or_else(|| "http://172.168.10.160:18760/v1/deslop".to_owned());
 
     tauri::async_runtime::spawn_blocking(move || {
-        let resp = ureq::post(&url)
-            .timeout(std::time::Duration::from_secs(120))
+        let agent = ureq::AgentBuilder::new()
+            .timeout_connect(std::time::Duration::from_secs(5))
+            .timeout_read(std::time::Duration::from_secs(30))
+            .timeout_write(std::time::Duration::from_secs(5))
+            .build();
+        let resp = agent
+            .post(&url)
             .send_json(serde_json::json!({
                 "text": trimmed,
                 "mode": mode_val,

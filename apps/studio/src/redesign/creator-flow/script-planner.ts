@@ -425,11 +425,17 @@ export async function researchTopicFacts(topic: string): Promise<TopicResearchPa
     return { query, source: "offline", items: [], summaryText: "" };
   }
   try {
-    const res = await invoke<{
-      ok?: boolean;
-      source?: string;
-      items?: Array<{ title?: string; snippet?: string; url?: string; source?: string }>;
-    }>("web_search_creator", { query });
+    const res = await Promise.race([
+      invoke<{
+        ok?: boolean;
+        source?: string;
+        items?: Array<{ title?: string; snippet?: string; url?: string; source?: string }>;
+      }>("web_search_creator", { query }),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 8000)),
+    ]);
+    if (!res) {
+      return { query, source: "timeout", items: [], summaryText: "" };
+    }
     const items: TopicResearchItem[] = (res?.items ?? [])
       .map((row) => ({
         title: String(row.title ?? "").trim(),

@@ -222,6 +222,7 @@ export function LiveCreatorFlowPage({
 
   // ② AI 策划与分镜（默认 30-45s 爆款标准 8 镜起手分镜，点「AI 拆解爆款分镜」可随时按当前时长挡位重拆）
   const [planning, setPlanning] = useState(false);
+  const [planningStage, setPlanningStage] = useState<string>("");
   const [desloppingArticle, setDesloppingArticle] = useState(false);
   const [resplittingArticle, setResplittingArticle] = useState(false);
   const [plan, setPlan] = useState<CreatorContentPlan | null>(() =>
@@ -533,6 +534,7 @@ export function LiveCreatorFlowPage({
       return;
     }
     setPlanning(true);
+    setPlanningStage("① 联网查资料…");
     setStatusNote("① 正在联网查证选题事实，随后撰写口播原稿、160 去 AI 味精修并按定稿拆镜…");
     try {
       const promptInput = topicSummary.trim() ? `${cleanTopic}\n补充切入点：${topicSummary.trim()}` : cleanTopic;
@@ -545,7 +547,10 @@ export function LiveCreatorFlowPage({
         durationTier,
         subjectLock,
         director: activeDirector,
-        onStageProgress: (stage) => setStatusNote(stage),
+        onStageProgress: (stage) => {
+          setPlanningStage(stage.slice(0, 18));
+          setStatusNote(stage);
+        },
       });
       setPlan(next);
       setUndoCompliancePlan(null);
@@ -572,6 +577,7 @@ export function LiveCreatorFlowPage({
       );
     } finally {
       setPlanning(false);
+      setPlanningStage("");
     }
   }, [activeDirector, activeDurationTier.shotCount, durationTier, primaryPlatform, stylePack, subjectLock, topic, topicSummary]);
 
@@ -1589,7 +1595,7 @@ export function LiveCreatorFlowPage({
                     className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-xl bg-[#FFF0E8] px-4 text-[13px] font-semibold text-[#17191D] ring-1 ring-[#FFD9C7] transition-colors hover:bg-[#FFE4D6] disabled:opacity-55"
                   >
                     {planning ? <Loader2 className="h-4 w-4 animate-spin text-[#FF7545]" /> : <Sparkles className="h-4 w-4 text-[#FF7545]" />}
-                    <span>{planning ? "AI 拆解中…" : "AI 拆解爆款分镜"}</span>
+                    <span>{planning ? (planningStage || "采编中…") : "AI 采编并拆镜"}</span>
                     {!planning && <ArrowRight className="h-3.5 w-3.5 text-[#FF7545]" />}
                   </button>
                 </div>
