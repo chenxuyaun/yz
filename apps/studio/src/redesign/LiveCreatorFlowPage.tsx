@@ -276,6 +276,8 @@ export function LiveCreatorFlowPage({
 
   const handledTopicNonceRef = useRef<string>("");
   const handledDraftNonceRef = useRef<string>("");
+  const onDraftsChangedRef = useRef(onDraftsChanged);
+  onDraftsChangedRef.current = onDraftsChanged;
 
   useEffect(() => {
     void listCreatorFlowDrafts().then(setDrafts);
@@ -381,11 +383,13 @@ export function LiveCreatorFlowPage({
     setShotMedia(restoredMedia);
     setAnchorImagePath(firstImg);
     setVoiceoverPath(found.lastVoiceoverPath ?? null);
+    setVoiceoverPreviewUrl(found.lastVoiceoverPath ? saiosAssetUrl(found.lastVoiceoverPath) : null);
     setVideoResult(
       found.lastVideoPath
         ? { path: found.lastVideoPath, width: 1080, height: 1920, duration: found.lastVideoDuration ?? 0 }
         : null,
     );
+    setPreviewMode(found.lastVideoPath ? "rendered" : "storyboard");
     setActiveShotIndex(0);
     setPreviewElapsed(0);
     setIsPlayingPreview(false);
@@ -393,9 +397,15 @@ export function LiveCreatorFlowPage({
     setStatusNote(`已恢复创作项目：${found.topic.slice(0, 26)}`);
   }, []);
 
-  // 防抖自动保存（1.8s，不阻塞打字）
+  // 防抖自动保存（1.8s，不阻塞打字；跳过未改动的默认演示空白草稿，且用 ref 避免父组件重渲染死循环）
   useEffect(() => {
     if (!plan) return;
+    const isUntouchedDefaultDemo =
+      (topic || plan.topic) === "普通人如何用 AI 提升工作效率？这 5 个技巧让你事半功倍" &&
+      Object.keys(shotMedia).length === 0 &&
+      !videoResult?.path &&
+      !voiceoverPath;
+    if (isUntouchedDefaultDemo) return;
     const timer = window.setTimeout(() => {
       const shotImages: Record<string, string> = {};
       const shotVideos: Record<string, string> = {};
@@ -423,7 +433,7 @@ export function LiveCreatorFlowPage({
       }).then((next) => {
         setDrafts(next);
         setAutoSaveLabel("已自动保存");
-        onDraftsChanged?.();
+        onDraftsChangedRef.current?.();
       });
     }, 1800);
     return () => window.clearTimeout(timer);
@@ -431,7 +441,6 @@ export function LiveCreatorFlowPage({
     anchorFirstImage,
     anchorImagePath,
     draftId,
-    onDraftsChanged,
     plan,
     primaryPlatform,
     shotMedia,
