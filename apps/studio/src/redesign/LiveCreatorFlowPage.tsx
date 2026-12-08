@@ -99,10 +99,11 @@ const MOTION_OPTIONS: { value: VideoMotion; label: string }[] = [
 ];
 
 const TRANSITION_OPTIONS: { value: VideoTransition; label: string }[] = [
-  { value: "flash", label: "闪白快切" },
-  { value: "zoom", label: "推拉转场" },
+  { value: "dissolve", label: "胶片叠化（杂志感）" },
   { value: "fade", label: "淡入淡出" },
+  { value: "zoom", label: "推拉转场" },
   { value: "slide", label: "滑动切换" },
+  { value: "flash", label: "闪白快切" },
   { value: "none", label: "无转场" },
 ];
 
@@ -249,8 +250,8 @@ export function LiveCreatorFlowPage({
   const [undoCompliancePlan, setUndoCompliancePlan] = useState<CreatorContentPlan | null>(null);
   const [audioConfigOpen, setAudioConfigOpen] = useState(false);
 
-  const [subtitlePreset, setSubtitlePreset] = useState<VideoSubtitlePreset>("douyin");
-  const [transition, setTransition] = useState<VideoTransition>("flash");
+  const [subtitlePreset, setSubtitlePreset] = useState<VideoSubtitlePreset>("xhs");
+  const [transition, setTransition] = useState<VideoTransition>("dissolve");
   const [musicPath, setMusicPath] = useState<string | null>(null);
   const [voiceoverPath, setVoiceoverPath] = useState<string | null>(null);
   const [voiceoverPreviewUrl, setVoiceoverPreviewUrl] = useState<string | null>(null);
@@ -866,6 +867,23 @@ export function LiveCreatorFlowPage({
     },
     [primaryPreset.height, primaryPreset.width, shotMedia],
   );
+
+  /** 一键清除所有已绑定的低质免费 I2V 片段，切回 0 成本高清动态图文（保留全部已生成的 1080p 分镜图） */
+  const handleClearAllShotVideos = useCallback(() => {
+    setShotMedia((prev) => {
+      const next: Record<string, ShotMediaState> = {};
+      for (const [id, st] of Object.entries(prev)) {
+        next[id] = {
+          ...st,
+          videoPath: undefined,
+          videoStatus: "idle",
+          videoError: undefined,
+        };
+      }
+      return next;
+    });
+    setStatusNote("已清除免费 I2V 片段，切换为纯高清杂志动态图文模式，现在点「重新合成 MP4」画面将全程清晰锐利！");
+  }, []);
 
   /** 一键批量将已出图的分镜转为真动态视频（I2V）：key 模式只转首/中/尾 3 个关键镜防超时，all 模式转全镜 */
   const handleBatchAnimateVideos = useCallback(
@@ -1581,34 +1599,34 @@ export function LiveCreatorFlowPage({
                         </button>
                       ) : (
                         <div className="inline-flex items-center gap-1.5">
+                          {readyVideoCount > 0 ? (
+                            <button
+                              type="button"
+                              onClick={handleClearAllShotVideos}
+                              title="清除低清免费 I2V 片段，改用 1080p 高清杂志动态图文合成（0成本、无糊帧）"
+                              className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3 text-[12px] font-medium text-amber-800 hover:bg-amber-100"
+                            >
+                              <RotateCcw className="h-3.5 w-3.5" />
+                              <span>切回高清动态图文（清 {readyVideoCount} 镜 I2V）</span>
+                            </button>
+                          ) : (
+                            <span
+                              title="0 成本高清杂志动态图文模式：3.5–4.5s 快切 + 电影暗角 + 剪映逐句短字幕，无需付费视频 API"
+                              className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50/80 px-3 text-[11.5px] font-medium text-emerald-700"
+                            >
+                              <Sparkles className="h-3.5 w-3.5" />
+                              <span>0成本高清杂志动态图文</span>
+                            </span>
+                          )}
                           <button
                             type="button"
                             disabled={readyImagePaths.length === 0 || generatingBatch}
                             onClick={() => { void handleBatchAnimateVideos("key"); }}
-                            title="智能挑首/中/尾 3 个关键镜转真视频（其余用超采电影运镜），速度提升 60% 且大幅降低免费通道超时率"
-                            className={`inline-flex h-9 items-center gap-1.5 rounded-xl px-3.5 text-[12px] font-medium transition-colors disabled:opacity-45 ${
-                              readyVideoCount >= 3
-                                ? "bg-emerald-600 text-white hover:bg-emerald-700"
-                                : "bg-[#FF7545] text-white hover:bg-[#F26434]"
-                            }`}
-                          >
-                            <Film className="h-3.5 w-3.5" />
-                            <span>
-                              {readyVideoCount >= plan.shots.length && plan.shots.length > 0
-                                ? `全镜真视频 (${readyVideoCount}/${plan.shots.length})`
-                                : readyVideoCount > 0
-                                  ? `关键镜真视频 (${readyVideoCount}/${plan.shots.length})`
-                                  : "关键镜转真视频 (3镜防超时)"}
-                            </span>
-                          </button>
-                          <button
-                            type="button"
-                            disabled={readyImagePaths.length === 0 || generatingBatch || readyVideoCount >= plan.shots.length}
-                            onClick={() => { void handleBatchAnimateVideos("all"); }}
-                            title="将全部分镜依次转为真动态 MP4（适合高速/付费视频模型）"
+                            title="可选：如果你在模型中心配置了高质量视频模型，可点此为首/中/尾 3 个关键镜生成真动态 I2V"
                             className="inline-flex h-9 items-center gap-1 rounded-xl border border-[#E9E6E0] bg-[#FAF8F4] px-2.5 text-[11.5px] font-medium text-[#525866] hover:border-[#17191D] hover:text-[#17191D] disabled:opacity-45"
                           >
-                            <span>全镜 I2V</span>
+                            <Film className="h-3.5 w-3.5" />
+                            <span>可选 I2V</span>
                           </button>
                         </div>
                       )}

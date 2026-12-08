@@ -554,38 +554,39 @@ pub fn build_ass(plan: &VideoPlan) -> Option<String> {
     let (primary, outline, back, border_style, outline_w, shadow, highlight_bgr, base_bgr, anim_tag) =
         match preset {
             "xhs" => (
+                // 小红书杂志感：干净纯白细描边 + 柔阴影 + 暖杏橙关键词高亮
                 "&H00FFFFFF",
-                "&H90181C22",
-                "&H90181C22",
-                3, // 不透明/半透明底框（杂志卡片感）
-                10,
-                0,
-                "4A8CF0", // 暖橙高亮 (RGB #F08C4A -> BGR 4A8CF0)
+                "&H6016181C",
+                "&H50000000",
+                1,
+                2,
+                3,
+                "6BB8FF", // 暖琥珀金 (RGB #FFB86B -> BGR 6BB8FF)
                 "FFFFFF",
-                "{\\fad(90,80)\\fscx96\\fscy96\\t(0,110,\\fscx100\\fscy100)}",
+                "{\\fad(120,100)\\fscx97\\fscy97\\t(0,140,\\fscx100\\fscy100)}",
             ),
             "cinema" => (
-                "&H00E8EFF2",
-                "&H00121518",
-                "&H64000000",
+                "&H00F0F4F7",
+                "&H40101216",
+                "&H60000000",
                 1,
                 2,
                 2,
-                "7AD7FF",
-                "E8EFF2",
-                "{\\fad(140,120)}",
+                "8CE0FF",
+                "F0F4F7",
+                "{\\fad(150,130)}",
             ),
             _ => (
-                // douyin 默认：大号纯白加粗 + 粗黑描边 + 亮黄关键词 + 弹性弹出
+                // 抖音高质感口播：纯白加粗 + 克制深炭描边与柔影 + 暖金关键词高亮（告别廉价厚黑框）
                 "&H00FFFFFF",
-                "&H00101010",
-                "&H80000000",
+                "&H20121418",
+                "&H70000000",
                 1,
-                4,
-                2,
-                "00E1FF", // 亮黄高亮 (RGB #FFE100 -> BGR 00E1FF)
+                3,
+                3,
+                "4CD4FF", // 暖亮金 (RGB #FFD44C -> BGR 4CD4FF)
                 "FFFFFF",
-                "{\\fscx90\\fscy90\\t(0,95,\\fscx105\\fscy105)\\t(95,175,\\fscx100\\fscy100)}",
+                "{\\fad(80,70)\\fscx94\\fscy94\\t(0,110,\\fscx102\\fscy102)\\t(110,190,\\fscx100\\fscy100)}",
             ),
         };
 
@@ -672,7 +673,7 @@ pub fn build_ass(plan: &VideoPlan) -> Option<String> {
         "Style: Body,Microsoft YaHei,{font_size},{primary},&H0000E1FF,{outline},{back},-1,0,0,0,100,100,1,0,{border_style},{outline_w},{shadow},2,{margin_h},{margin_h},{margin_v},1\n"
     ));
     doc.push_str(&format!(
-        "Style: Hook,Microsoft YaHei,{hook_size},&H0000E1FF,&H00FFFFFF,&H00101010,&HC014181E,-1,0,0,0,100,100,2,0,3,12,0,8,{margin_h},{margin_h},{hook_margin_v},1\n\n"
+        "Style: Hook,Microsoft YaHei,{hook_size},&H00FFFDF8,&H004CD4FF,&H30101216,&H88000000,-1,0,0,0,100,100,2,0,1,3,4,8,{margin_h},{margin_h},{hook_margin_v},1\n\n"
     ));
     doc.push_str("[Events]\n");
     doc.push_str("Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n");
@@ -747,38 +748,38 @@ fn build_filter_with_clip_durations(
         let frames = ((clip.duration * fps as f64).round() as u32).max(1);
         let (z, x, y) = match clip.motion.as_str() {
             "in" => (
-                format!("1+0.12*on/{frames}"),
+                format!("1+0.07*on/{frames}"),
                 "iw/2-(iw/zoom/2)".to_owned(),
                 "ih/2-(ih/zoom/2)".to_owned(),
             ),
             "out" => (
-                format!("1.12-0.12*on/{frames}"),
+                format!("1.07-0.07*on/{frames}"),
                 "iw/2-(iw/zoom/2)".to_owned(),
                 "ih/2-(ih/zoom/2)".to_owned(),
             ),
             "left" => (
-                "1.08".to_owned(),
+                "1.05".to_owned(),
                 format!("(iw-iw/zoom)*on/{frames}"),
                 "ih/2-(ih/zoom/2)".to_owned(),
             ),
             "right" => (
-                "1.08".to_owned(),
+                "1.05".to_owned(),
                 format!("(iw-iw/zoom)*(1-on/{frames})"),
                 "ih/2-(ih/zoom/2)".to_owned(),
             ),
             "punch" => {
-                // 前 0.35 秒快速冲击推近，随后柔和缓推：消除短视频开头静态 PPT 感
-                let burst = ((fps as f64) * 0.35).round().max(4.0) as u32;
+                // 克制的电影开头缓推（告别生硬急冲），0.4s 柔和定焦后持续呼吸微推
+                let burst = ((fps as f64) * 0.4).round().max(5.0) as u32;
                 (
-                    format!("'if(lte(on,{burst}),1+0.14*on/{burst},1.14+0.04*(on-{burst})/{frames})'"),
+                    format!("'if(lte(on,{burst}),1+0.05*on/{burst},1.05+0.03*(on-{burst})/{frames})'"),
                     "iw/2-(iw/zoom/2)".to_owned(),
                     "ih/2-(ih/zoom/2)".to_owned(),
                 )
             }
             "kenburns" => (
-                format!("1.04+0.12*on/{frames}"),
-                format!("(iw-iw/zoom)*(0.25+0.5*on/{frames})"),
-                format!("(ih-ih/zoom)*(0.42+0.16*on/{frames})"),
+                format!("1.02+0.07*on/{frames}"),
+                format!("(iw-iw/zoom)*(0.28+0.44*on/{frames})"),
+                format!("(ih-ih/zoom)*(0.44+0.12*on/{frames})"),
             ),
             _ => (
                 "1".to_owned(),
@@ -824,7 +825,7 @@ fn build_filter_with_clip_durations(
         } else {
             format!(
                 "[{index}:v]scale={sw}:{sh}:force_original_aspect_ratio={ratio}:flags=lanczos,{fit_chain_2x},\
-                 setsar=1,zoompan=z={z}:x={x}:y={y}:d={frames}:s={width}x{height}:fps={fps},unsharp=3:3:0.35:3:3:0.0"
+                 setsar=1,zoompan=z={z}:x={x}:y={y}:d={frames}:s={width}x{height}:fps={fps},vignette=PI/7,unsharp=3:3:0.35:3:3:0.0"
             )
         };
         if plan.transition == "fade" {
