@@ -745,6 +745,9 @@ pub async fn browser_open_tab(
 
     let builder = WebviewBuilder::new(&label, WebviewUrl::External(target_url.clone()))
         .data_directory(profile_dir)
+        .additional_browser_args(
+            "--proxy-bypass-list=*.douyin.com;*.iesdouyin.com;*.bytedance.com;*.byteimg.com;*.xiaohongshu.com;*.xhscdn.com;*.bilibili.com;*.toutiao.com;*.baidu.com",
+        )
         .on_page_load(move |wv, payload| {
             let event_url = payload.url().as_str().to_owned();
             let loading = matches!(payload.event(), PageLoadEvent::Started);
@@ -839,6 +842,33 @@ pub async fn browser_open_tab(
     }
     manager.emit_state(&app);
     Ok(manager.snapshot())
+}
+
+#[tauri::command]
+pub async fn browser_open_external(url: String) -> Result<bool, String> {
+    let target_url = normalize_browser_url(&url)?;
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new("explorer")
+            .arg(target_url.as_str())
+            .spawn()
+            .map_err(|e| format!("无法调用系统浏览器打开链接：{e}"))?;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(target_url.as_str())
+            .spawn()
+            .map_err(|e| format!("无法调用系统浏览器打开链接：{e}"))?;
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(target_url.as_str())
+            .spawn()
+            .map_err(|e| format!("无法调用系统浏览器打开链接：{e}"))?;
+    }
+    Ok(true)
 }
 
 #[tauri::command]

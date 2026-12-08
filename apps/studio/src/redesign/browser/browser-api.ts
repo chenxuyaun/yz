@@ -24,6 +24,9 @@ export const browserApi = {
   navigate: (url: string, tabId?: string): Promise<BrowserStateSnapshot> =>
     saiosRpc("browser_navigate", { url, tabId: tabId ?? null }),
 
+  openExternal: (url: string): Promise<boolean> =>
+    saiosRpc("browser_open_external", { url }),
+
   selectTab: (tabId: string): Promise<BrowserStateSnapshot> =>
     saiosRpc("browser_select_tab", { tabId }),
 

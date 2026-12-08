@@ -708,6 +708,25 @@ export function LiveBrowserPage({
           >
             <Star className="h-3.5 w-3.5" />
           </button>
+          <button
+            type="button"
+            onClick={() => {
+              const target = (activeTab?.url || urlInput || "https://creator.xiaohongshu.com/publish/publish").trim();
+              if (!target) return;
+              if (isDesktop) {
+                void browserApi
+                  .openExternal(target)
+                  .catch((err) => setErrorMsg(err instanceof Error ? err.message : String(err)));
+              } else {
+                window.open(target, "_blank", "noopener,noreferrer");
+              }
+            }}
+            className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg border border-line bg-paper px-2.5 text-[11.5px] font-medium text-ink-2 hover:border-cinnabar/45 hover:text-ink"
+            title="用系统默认浏览器打开当前页（代理/证书异常或需要插件时一键切出）"
+          >
+            <ExternalLink className="h-3.5 w-3.5" />
+            <span>系统浏览器</span>
+          </button>
         </div>
 
         {/* 快捷创作/发版平台书签栏 */}

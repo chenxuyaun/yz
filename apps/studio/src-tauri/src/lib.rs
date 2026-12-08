@@ -4406,6 +4406,7 @@ pub fn run() {
             autocut::autocut_transcribe,
             browser_engine::browser_state,
             browser_engine::browser_open_tab,
+            browser_engine::browser_open_external,
             browser_engine::browser_navigate,
             browser_engine::browser_select_tab,
             browser_engine::browser_close_tab,
