@@ -59,8 +59,10 @@ import {
 import { getPlatformPreset } from "./creator-flow/platform-presets";
 import {
   buildFallbackCreatorPlan,
+  deslopArticleText,
   generateCreatorContentPlan,
   getVideoDurationTier,
+  splitArticleIntoCreatorPlan,
   VIDEO_DURATION_TIERS,
   type CreatorContentPlan,
   type CreatorShotPlan,
@@ -220,6 +222,8 @@ export function LiveCreatorFlowPage({
 
   // ② AI 策划与分镜（默认 30-45s 爆款标准 8 镜起手分镜，点「AI 拆解爆款分镜」可随时按当前时长挡位重拆）
   const [planning, setPlanning] = useState(false);
+  const [desloppingArticle, setDesloppingArticle] = useState(false);
+  const [resplittingArticle, setResplittingArticle] = useState(false);
   const [plan, setPlan] = useState<CreatorContentPlan | null>(() =>
     buildFallbackCreatorPlan({
       topic: "普通人如何用 AI 提升工作效率？这 5 个技巧让你事半功倍",
@@ -529,7 +533,7 @@ export function LiveCreatorFlowPage({
       return;
     }
     setPlanning(true);
-    setStatusNote("AI 正在按所选平台与视觉风格拆解爆款标题、前 3 秒钩子与分镜台本…");
+    setStatusNote("① 正在联网查证选题事实，随后撰写口播原稿、160 去 AI 味精修并按定稿拆镜…");
     try {
       const promptInput = topicSummary.trim() ? `${cleanTopic}\n补充切入点：${topicSummary.trim()}` : cleanTopic;
       const next = await generateCreatorContentPlan({
@@ -541,6 +545,7 @@ export function LiveCreatorFlowPage({
         durationTier,
         subjectLock,
         director: activeDirector,
+        onStageProgress: (stage) => setStatusNote(stage),
       });
       setPlan(next);
       setUndoCompliancePlan(null);
@@ -553,15 +558,79 @@ export function LiveCreatorFlowPage({
       if (next.subjectLock && !subjectLock.trim()) {
         setSubjectLock(next.subjectLock);
       }
+      const factNote = next.researchFacts?.length ? `已核实 ${next.researchFacts.length} 条实时资料` : "未检出网页条目（按常识写实）";
+      const deslopNote =
+        next.deslopEngine === "ronghua-160"
+          ? "已过 160 去 AI 味精修"
+          : next.deslopEngine === "llm-deslop"
+            ? "已过去 AI 味润色"
+            : "已做反套话清理";
       setStatusNote(
         next.source === "llm"
-          ? "AI 已拆解完成！你可以点击任意分镜微调文案，或直接点「一键批量锁风格出图」。"
-          : "未检测到已配置的对话模型，已按内置高完播短视频结构生成可编辑分镜（可在「系统设置」接入对话模型）。",
+          ? `4 步采编完成（${factNote} · ${deslopNote}）！你可以先在下方修改完整文稿再重拆，或直接「一键批量锁风格出图」。`
+          : "未检测到已配置的对话模型，已按内置结构生成可编辑分镜（可在「系统设置」接入对话模型）。",
       );
     } finally {
       setPlanning(false);
     }
   }, [activeDirector, activeDurationTier.shotCount, durationTier, primaryPlatform, stylePack, subjectLock, topic, topicSummary]);
+
+  const handleDeslopArticle = useCallback(async () => {
+    if (!plan || desloppingArticle) return;
+    const baseText = (plan.articleDraft || plan.shots.map((s) => s.caption.replace(/[【】]/g, "")).join("")).trim();
+    if (!baseText) return;
+    setDesloppingArticle(true);
+    setStatusNote("正在调用 160 服务器去 AI 味模型深度改写完整口播稿…");
+    try {
+      const res = await deslopArticleText(baseText, activeDirector);
+      setPlan((prev) => (prev ? { ...prev, articleDraft: res.text, deslopEngine: res.engine } : prev));
+      setStatusNote(
+        res.engine === "ronghua-160"
+          ? "160 服务器去 AI 味精修完成！核对正文满意后，点「按定稿重新拆镜」即可同步到分镜列表。"
+          : "去 AI 味精修完成（当前使用本地/对话模型降级），核对正文后可点「按定稿重新拆镜」。",
+      );
+    } finally {
+      setDesloppingArticle(false);
+    }
+  }, [activeDirector, desloppingArticle, plan]);
+
+  const handleResplitFromArticle = useCallback(async () => {
+    if (!plan || resplittingArticle) return;
+    const article = (plan.articleDraft || "").trim();
+    if (!article) {
+      setStatusNote("请先在文稿框里填写或生成完整口播正文。");
+      return;
+    }
+    setResplittingArticle(true);
+    setStatusNote(`正在严格按你定稿的口播正文拆解 ${activeDurationTier.shotCount} 镜分镜…`);
+    try {
+      const next = await splitArticleIntoCreatorPlan({
+        topic: topic.trim() || plan.topic,
+        article,
+        research: {
+          query: topic.trim() || plan.topic,
+          source: "cached",
+          items: plan.researchFacts ?? [],
+          summaryText: "",
+        },
+        primaryPlatform,
+        platforms: [primaryPlatform],
+        stylePack,
+        shotCount: activeDurationTier.shotCount,
+        durationTier,
+        subjectLock,
+        director: activeDirector,
+        deslopEngine: plan.deslopEngine,
+      });
+      setPlan(next);
+      setShotMedia({});
+      setAnchorImagePath(null);
+      setVideoResult(null);
+      setStatusNote("已按你的定稿正文重新拆镜完成，可直接点「一键批量锁风格出图」！");
+    } finally {
+      setResplittingArticle(false);
+    }
+  }, [activeDirector, activeDurationTier.shotCount, durationTier, plan, primaryPlatform, resplittingArticle, stylePack, subjectLock, topic]);
 
   const updateShot = useCallback((shotId: string, patch: Partial<CreatorShotPlan>) => {
     setPlan((prev) =>
@@ -1643,7 +1712,71 @@ export function LiveCreatorFlowPage({
                     </p>
                   </div>
                 ) : (
-                  <div className="space-y-2.5">
+                  <>
+                    <div className="mb-4 rounded-2xl border border-[#EFECE6] bg-[#FAF8F4] p-3.5">
+                        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <span className="text-[12.5px] font-semibold text-[#17191D]">
+                              ① 查证事实 &amp; ②③ 完整口播定稿（先改文章，再拆镜）
+                            </span>
+                            {plan.researchFacts && plan.researchFacts.length > 0 && (
+                              <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10.5px] font-medium text-emerald-700 ring-1 ring-emerald-200">
+                                已联网查证 {plan.researchFacts.length} 条资料
+                              </span>
+                            )}
+                            {plan.deslopEngine && (
+                              <span className="rounded-full bg-[#FFF0E8] px-2 py-0.5 text-[10.5px] font-medium text-[#D95525] ring-1 ring-[#FFD9C7]">
+                                {plan.deslopEngine === "ronghua-160"
+                                  ? "160 服务器去 AI 味"
+                                  : plan.deslopEngine === "llm-deslop"
+                                    ? "深度去 AI 味"
+                                    : "反套话清理"}
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              disabled={desloppingArticle || planning}
+                              onClick={() => { void handleDeslopArticle(); }}
+                              className="inline-flex h-7 items-center gap-1 rounded-lg border border-[#E5E2DB] bg-white px-2.5 text-[11px] font-medium text-[#17191D] hover:border-[#FF7545] hover:text-[#FF7545] disabled:opacity-45"
+                            >
+                              {desloppingArticle ? <Loader2 className="h-3 w-3 animate-spin" /> : <Sparkles className="h-3 w-3 text-[#FF7545]" />}
+                              <span>{desloppingArticle ? "去 AI 味中…" : "160 去 AI 味精修"}</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={resplittingArticle || planning}
+                              onClick={() => { void handleResplitFromArticle(); }}
+                              className="inline-flex h-7 items-center gap-1 rounded-lg bg-[#17191D] px-2.5 text-[11px] font-medium text-white hover:opacity-90 disabled:opacity-45"
+                            >
+                              {resplittingArticle ? <Loader2 className="h-3 w-3 animate-spin" /> : <ArrowRight className="h-3 w-3" />}
+                              <span>{resplittingArticle ? "拆镜中…" : "按定稿重新拆镜"}</span>
+                            </button>
+                          </div>
+                        </div>
+
+                        {plan.researchFacts && plan.researchFacts.length > 0 && (
+                          <div className="mb-2 max-h-20 space-y-1 overflow-y-auto rounded-xl border border-[#ECE8E0] bg-white/80 px-2.5 py-1.5 text-[11px] text-[#525866]">
+                            {plan.researchFacts.slice(0, 4).map((f, fi) => (
+                              <div key={fi} className="truncate">
+                                <span className="mr-1 font-semibold text-[#17191D]">[{fi + 1}]</span>
+                                {f.title}{f.snippet ? ` — ${f.snippet}` : ""}
+                              </div>
+                            ))}
+                          </div>
+                        )}
+
+                        <textarea
+                          rows={4}
+                          value={plan.articleDraft ?? plan.shots.map((s) => s.caption.replace(/[【】]/g, "")).join(" ")}
+                          onChange={(e) => setPlan({ ...plan, articleDraft: e.target.value })}
+                          placeholder="这里显示基于查证资料写出的完整口播正文，你可以先像改文章一样改顺口、点「160 去 AI 味精修」，满意后再点「按定稿重新拆镜」…"
+                          className="w-full rounded-xl border border-[#E5E2DB] bg-white px-3 py-2 text-[12.5px] leading-relaxed text-[#17191D] outline-none focus:border-[#FF7545]"
+                        />
+                    </div>
+
+                    <div className="space-y-2.5">
                     {plan.shots.map((shot, idx) => {
                       const media = shotMedia[shot.id];
                       const isActive = idx === activeShotIndex;
@@ -1900,6 +2033,7 @@ export function LiveCreatorFlowPage({
                       </span>
                     </div>
                   </div>
+                  </>
                 )}
               </section>
             </div>

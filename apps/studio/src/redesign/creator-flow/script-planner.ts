@@ -1,9 +1,24 @@
+import { inTauri, invoke } from "../../lib/api-base";
 import { chatComplete } from "../../lib/api-chat";
 import type { VideoMotion } from "../../lib/api-video";
 import type { AiDirectorProfile } from "./ai-directors";
 import type { CreatorPlatformId } from "./platform-presets";
 import { getPlatformPreset } from "./platform-presets";
 import type { CreatorStylePack } from "./style-packs";
+
+export interface TopicResearchItem {
+  title: string;
+  snippet: string;
+  url?: string;
+  source?: string;
+}
+
+export interface TopicResearchPacket {
+  query: string;
+  source: string;
+  items: TopicResearchItem[];
+  summaryText: string;
+}
 
 export interface CreatorShotPlan {
   id: string;
@@ -39,6 +54,12 @@ export interface CreatorContentPlan {
   shots: CreatorShotPlan[];
   platformCopy: PlatformCopyPack;
   source: "llm" | "fallback";
+  /** 第 1 步联网查证到的真实事实条目（供核对，防编造） */
+  researchFacts?: TopicResearchItem[];
+  /** 第 2/3 步生成的完整口播原稿/去 AI 味定稿（用户可先改文章再拆镜） */
+  articleDraft?: string;
+  /** 去 AI 味改写引擎标识（ronghua-160 | llm-deslop | local） */
+  deslopEngine?: string;
 }
 
 export type VideoDurationTierId = "fast15" | "standard40" | "deep55";
@@ -373,6 +394,252 @@ export function buildFallbackCreatorPlan(input: {
   };
 }
 
+const LOCAL_AI_CLICHE_PATTERNS: Array<[RegExp, string]> = [
+  [/你以为[^，。！？]{2,18}？其实/g, "其实"],
+  [/的背后，?是/g, "说白了就是"],
+  [/真正改变的(?:不是[^，。]+，)?是/g, "真正让人有感触的是"],
+  [/值得注意的是[，,]?/g, ""],
+  [/不得不说[，,]?/g, ""],
+  [/总而言之[，,]?/g, ""],
+  [/综上所述[，,]?/g, ""],
+  [/归根结底[，,]?/g, ""],
+  [/情绪出口/g, "放松的机会"],
+  [/赶紧抄作业[！!]?/g, ""],
+  [/建议收藏[，,！!]?/g, ""],
+];
+
+export function cleanLocalAiCliches(raw: string): string {
+  let text = raw.trim();
+  for (const [re, rep] of LOCAL_AI_CLICHE_PATTERNS) {
+    text = text.replace(re, rep);
+  }
+  return text.replace(/[，,]{2,}/g, "，").replace(/\n{3,}/g, "\n\n").trim();
+}
+
+/**
+ * 第 1 步：联网查资料与事实核验（调用云章内置多源检索 web_search_creator）。
+ */
+export async function researchTopicFacts(topic: string): Promise<TopicResearchPacket> {
+  const query = topic.split(/\r?\n/)[0]?.trim() || topic.trim();
+  if (!query || !inTauri) {
+    return { query, source: "offline", items: [], summaryText: "" };
+  }
+  try {
+    const res = await invoke<{
+      ok?: boolean;
+      source?: string;
+      items?: Array<{ title?: string; snippet?: string; url?: string; source?: string }>;
+    }>("web_search_creator", { query });
+    const items: TopicResearchItem[] = (res?.items ?? [])
+      .map((row) => ({
+        title: String(row.title ?? "").trim(),
+        snippet: String(row.snippet ?? "").trim(),
+        url: row.url ? String(row.url).trim() : undefined,
+        source: row.source ? String(row.source).trim() : undefined,
+      }))
+      .filter((row) => row.title || row.snippet)
+      .slice(0, 6);
+    const summaryText = items
+      .map((item, idx) => `${idx + 1}. ${item.title}${item.snippet ? `：${item.snippet}` : ""}`)
+      .join("\n");
+    return {
+      query,
+      source: res?.source || "实时联网检索",
+      items,
+      summaryText,
+    };
+  } catch {
+    return { query, source: "unavailable", items: [], summaryText: "" };
+  }
+}
+
+/**
+ * 第 2 步：严格基于查证事实，先写一篇完整、自然、有细节的口播文稿（不是直接吐碎片分镜）。
+ */
+export async function draftGroundedArticle(input: {
+  topic: string;
+  research: TopicResearchPacket;
+  director?: AiDirectorProfile;
+  durationTier?: VideoDurationTierId;
+  primaryPlatform: CreatorPlatformId;
+}): Promise<string | null> {
+  const tier = getVideoDurationTier(input.durationTier ?? "standard40");
+  const targetChars =
+    tier.id === "fast15" ? "100–140 字" : tier.id === "deep55" ? "260–340 字" : "180–250 字";
+  const director = input.director;
+  const systemPrompt = [
+    director ? director.scriptSystemDirective : "你是经验丰富的短视频纪实撰稿人与口播编导。",
+    "任务：先写一篇完整的中文口播文稿（纯正文段落，不要输出 JSON、不要写镜头编号、不要写【】标记、不要加小标题）。",
+    `篇幅严格控制在 ${targetChars}（按 4.5 字/秒折合 ${tier.rangeLabel}）。`,
+    "硬性采编纪律：",
+    "1. 只使用下面【查证事实】中真实存在的时间、地点、数字和细节；资料里没有的数字（如几千万人、百分之多少）严禁编造。",
+    "2. 像真实记者或朋友面对面聊天一样自然讲述，有具体细节、具体场景、具体观察，克制收尾。",
+    "3. 严禁使用 AI 套话：严禁出现“的背后是 / 情绪出口 / 真正改变的是 / 值得注意的是 / 不得不说 / 归根结底 / 赋能 / 闭环 / 建议收藏 / 赶紧抄作业 / 你以为…其实…”。",
+    director?.bannedCliches?.length ? `4. 导演额外禁词：${director.bannedCliches.join("、")}。` : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
+
+  const userPrompt = [
+    `选题：${input.topic}`,
+    `目标平台：${getPlatformPreset(input.primaryPlatform).name}`,
+    input.research.summaryText
+      ? `【已查证的实时资料（请严格基于这些事实来写，不要胡编数据）】：\n${input.research.summaryText}`
+      : "【提示】：未检索到额外网页条目，请基于常识写具体可感知的生活细节，严禁编造任何具体统计数字或假新闻。",
+    "请直接输出完整口播正文：",
+  ].join("\n\n");
+
+  try {
+    const reply = await chatComplete(userPrompt, systemPrompt);
+    const clean = reply?.text?.replace(/^```[\s\S]*?\n|```$/g, "").trim();
+    return clean && clean.length >= 40 ? clean : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 第 3 步：去 AI 味精修——优先调用 160 服务器上的 ronghua 去 AI 味微调模型，
+ * 不可达时自动降级为独立去 AI 味 LLM 润色 + 本地禁词清理。
+ */
+export async function deslopArticleText(
+  article: string,
+  director?: AiDirectorProfile,
+): Promise<{ text: string; engine: "ronghua-160" | "llm-deslop" | "local" }> {
+  const cleanIn = article.trim();
+  if (!cleanIn) return { text: "", engine: "local" };
+
+  if (inTauri) {
+    try {
+      const res = await invoke<{ ok?: boolean; rewritten?: string; model?: string }>("creator_deslop_text", {
+        text: cleanIn,
+        mode: "short_video",
+      });
+      const rewritten = String(res?.rewritten ?? "").trim();
+      if (res?.ok && rewritten.length >= Math.max(20, Math.floor(cleanIn.length * 0.45))) {
+        return { text: cleanLocalAiCliches(rewritten), engine: "ronghua-160" };
+      }
+    } catch {
+      // 160 服务离线或超时时降级到对话模型精修
+    }
+  }
+
+  try {
+    const sys = [
+      "你是资深中文编辑，专门负责给文章【去 AI 味】。",
+      "规则：只保留事实、具体场景和观点；删掉所有套话（的背后是、情绪出口、真正改变的是、值得注意的是、归根结底、建议收藏、抄作业、刻意排比、强行升华）；把书面腔改成自然、克制、有呼吸感的人话。",
+      director?.bannedCliches?.length ? `严禁出现：${director.bannedCliches.join("、")}。` : "",
+      "保持原文事实与篇幅基本一致，直接输出改写后的正文，不要解释。",
+    ]
+      .filter(Boolean)
+      .join("\n");
+    const reply = await chatComplete(`请对下面这段口播稿做去 AI 味改写：\n\n${cleanIn}`, sys);
+    const out = reply?.text?.replace(/^```[\s\S]*?\n|```$/g, "").trim();
+    if (out && out.length >= Math.max(20, Math.floor(cleanIn.length * 0.45))) {
+      return { text: cleanLocalAiCliches(out), engine: "llm-deslop" };
+    }
+  } catch {
+    // fall back to local regex cleanup
+  }
+
+  return { text: cleanLocalAiCliches(cleanIn), engine: "local" };
+}
+
+/**
+ * 第 4 步：严格基于已经去 AI 味并定稿的完整文章，按句拆分为快切分镜与写实画面提示词。
+ */
+export async function splitArticleIntoCreatorPlan(input: {
+  topic: string;
+  article: string;
+  research?: TopicResearchPacket;
+  primaryPlatform: CreatorPlatformId;
+  platforms: CreatorPlatformId[];
+  stylePack: CreatorStylePack;
+  shotCount: number;
+  subjectLock?: string;
+  director?: AiDirectorProfile;
+  durationTier?: VideoDurationTierId;
+  deslopEngine?: string;
+}): Promise<CreatorContentPlan> {
+  const preset = getPlatformPreset(input.primaryPlatform);
+  const platformNames = input.platforms.map((id) => getPlatformPreset(id).shortName).join("、");
+  const director = input.director;
+  const tier = getVideoDurationTier(input.durationTier ?? "standard40");
+  const effectiveShotCount = input.shotCount || tier.shotCount;
+  const perShotSec = Math.round((tier.targetTotalSec / Math.max(1, effectiveShotCount)) * 10) / 10;
+
+  const systemPrompt = [
+    "你是专业的短视频分镜拆解导演。",
+    "任务：把用户已经定稿的【口播正文】严格按语义拆分成指定数量的短视频分镜，并为每一镜配一条具体的英文写实画面描述（visualPrompt）。",
+    "硬性要求：",
+    "1. 每镜 caption 必须忠实来自定稿正文（只在极少数核心词上加 1 个【】高亮），严禁把干净人话改回 AI 套话、严禁编造原文没有的数字！",
+    `2. shots 必须正好输出 ${effectiveShotCount} 条，单镜推荐时长约 ${perShotSec} 秒，首镜 motion 为 ${director?.defaultMotion ?? "punch"}，其余从 in/out/kenburns/left/right 中选。`,
+    "3. 只输出一个紧凑合法 JSON（不要 Markdown 代码块和多余解释）：",
+    `{"titles":["自然克制标题1","反常识标题2","实拍感标题3"],"hookText":"简短开篇主题(≤14字)","subjectLock":"贯穿全片的统一主角/视觉元素","shots":[{"visualPrompt":"concise English concrete scene matching this sentence (12-22 words)","caption":"忠于定稿正文的这一句口播","cardHeading":"小标题(≤8字)","durationSec":${perShotSec},"motion":"punch"}]}`,
+  ].join("\n");
+
+  const userPrompt = [
+    `选题：${input.topic}`,
+    `目标平台：${preset.name}（${platformNames}）`,
+    `视觉风格：${input.stylePack.name}（${input.stylePack.summary}）`,
+    director?.visualBonusPrompt ? `镜头语言：${director.visualBonusPrompt}` : "",
+    input.subjectLock?.trim() ? `固定主角/主体：${input.subjectLock.trim()}` : "",
+    `目标分镜数：${effectiveShotCount} 镜（总时长约 ${tier.targetTotalSec} 秒）`,
+    `【已去 AI 味的定稿正文（请严格按顺序拆分，不要改写回 AI 腔）】：\n${input.article.trim()}`,
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+
+  try {
+    const reply = await chatComplete(userPrompt, systemPrompt);
+    if (reply?.text) {
+      const parsed = parseCreatorPlanResponse(reply.text, input.topic, effectiveShotCount, input.subjectLock);
+      if (parsed) {
+        return {
+          ...parsed,
+          researchFacts: input.research?.items ?? [],
+          articleDraft: input.article.trim(),
+          deslopEngine: input.deslopEngine,
+        };
+      }
+    }
+  } catch {
+    // 降级为按句确定性切分，保证定稿文字绝不丢失
+  }
+
+  const sentences = input.article
+    .trim()
+    .split(/(?<=[。！？!?])/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const fallback = buildFallbackCreatorPlan({
+    topic: input.topic,
+    shotCount: effectiveShotCount,
+    subjectLock: input.subjectLock,
+  });
+  if (sentences.length >= 2) {
+    const chunked: string[] = [];
+    const per = Math.max(1, Math.ceil(sentences.length / effectiveShotCount));
+    for (let i = 0; i < sentences.length; i += per) {
+      chunked.push(sentences.slice(i, i + per).join(""));
+    }
+    fallback.shots = chunked.slice(0, effectiveShotCount).map((line, idx) => ({
+      id: `shot-${idx + 1}`,
+      visualPrompt: `${input.topic} — realistic candid scene ${idx + 1}, natural light, editorial photography`,
+      caption: line.slice(0, 80),
+      cardHeading: `画面 ${String(idx + 1).padStart(2, "0")}`,
+      durationSec: perShotSec,
+      motion: DEFAULT_MOTIONS[idx % DEFAULT_MOTIONS.length],
+    }));
+  }
+  return {
+    ...fallback,
+    researchFacts: input.research?.items ?? [],
+    articleDraft: input.article.trim(),
+    deslopEngine: input.deslopEngine,
+  };
+}
+
 export async function generateCreatorContentPlan(input: {
   topic: string;
   primaryPlatform: CreatorPlatformId;
@@ -382,54 +649,64 @@ export async function generateCreatorContentPlan(input: {
   subjectLock?: string;
   director?: AiDirectorProfile;
   durationTier?: VideoDurationTierId;
+  onStageProgress?: (stage: string) => void;
 }): Promise<CreatorContentPlan> {
-  const preset = getPlatformPreset(input.primaryPlatform);
-  const platformNames = input.platforms.map((id) => getPlatformPreset(id).shortName).join("、");
-  const director = input.director;
   const tier = getVideoDurationTier(input.durationTier ?? "standard40");
   const effectiveShotCount = input.shotCount || tier.shotCount;
-  const perShotSec = Math.round((tier.targetTotalSec / Math.max(1, effectiveShotCount)) * 10) / 10;
-  const systemPrompt = [
-    director
-      ? director.scriptSystemDirective
-      : "你是资深抖音/小红书短视频爆款总编。",
-    "只输出一个紧凑合法 JSON（不要 Markdown 代码块和多余解释）：",
-    `{"titles":["痛点标题","反常识标题","干货标题"],"hookText":"前3秒钩子含【重点】","subjectLock":"简短主角外观锁定","shots":[{"visualPrompt":"concise English concrete scene (12-22 words)","caption":"中文口播含【重点】(${tier.captionCharRange}字)","cardHeading":"小标题(≤8字)","durationSec":${perShotSec},"motion":"punch"}]}`,
-    `要求：目标成片总时长约 ${tier.targetTotalSec} 秒（${tier.rangeLabel}），shots 必须正好输出 ${effectiveShotCount} 条，每镜口播写够 ${tier.captionCharRange} 个中文汉字（像真人自然口播，有干货有推进，严禁只写七八个字的空口号），单镜推荐时长约 ${perShotSec} 秒，首镜 motion 为 ${director?.defaultMotion ?? "punch"}，其余从 in/out/kenburns/left/right 中选。`,
-    director?.bannedCliches?.length
-      ? `严禁出现以下 AI 套话词：${director.bannedCliches.join("、")}。`
-      : "",
-  ]
-    .filter(Boolean)
-    .join("\n");
 
-  const userPrompt = [
-    `选题/素材：${input.topic}`,
-    `主要产出形态：${preset.name}（目标发布平台：${platformNames}）`,
-    `目标视频时长：${tier.rangeLabel}（约 ${tier.targetTotalSec} 秒，共 ${effectiveShotCount} 镜）`,
-    director ? `当前执导 AI 导演：${director.name}（${director.tagline}）` : "",
-    `锁定视觉风格：${input.stylePack.name}（${input.stylePack.summary}）`,
-    director?.visualBonusPrompt ? `导演镜头语言要求：${director.visualBonusPrompt}` : "",
-    input.subjectLock?.trim() ? `固定主角/主体：${input.subjectLock.trim()}` : "固定主角/主体：请根据选题提炼一个贯穿全片的统一视觉主体（如人物外形或固定视觉元素）填到 subjectLock",
-    `分镜/配图数量：${effectiveShotCount} 镜`,
-    `JSON 结构示例：{"titles":["","",""],"hookText":"","coverTitle":"","coverSubtitle":"","coverBadge":"","subjectLock":"","shots":[{"visualPrompt":"","caption":"","cardHeading":"","durationSec":${perShotSec},"motion":"punch"}],"platformCopy":{"xhs":{"title":"","body":"","tags":[""]},"douyin":{"title":"","caption":"","tags":[""]},"article":{"title":"","body":"","tags":[""]}}}`,
-  ]
-    .filter(Boolean)
-    .join("\n");
+  // ① 联网查证真实资料
+  input.onStageProgress?.("① 正在联网查证选题事实与背景资料…");
+  const research = await researchTopicFacts(input.topic);
 
-  try {
-    const reply = await chatComplete(userPrompt, systemPrompt);
-    if (reply?.text) {
-      const parsed = parseCreatorPlanResponse(reply.text, input.topic, effectiveShotCount, input.subjectLock);
-      if (parsed) return parsed;
-    }
-  } catch {
-    // 聊天模型未配置或请求失败时自动降级为确定性模板，不阻断创作流
+  // ② 基于查证事实写完整口播原稿
+  input.onStageProgress?.(
+    research.items.length > 0
+      ? `② 已核实 ${research.items.length} 条实时资料，正在撰写完整口播原稿…`
+      : "② 正在基于选题撰写克制写实的完整口播原稿…",
+  );
+  const rawArticle = await draftGroundedArticle({
+    topic: input.topic,
+    research,
+    director: input.director,
+    durationTier: input.durationTier,
+    primaryPlatform: input.primaryPlatform,
+  });
+
+  if (rawArticle) {
+    // ③ 去 AI 味精修（优先调用 160 服务器 ronghua 微调模型）
+    input.onStageProgress?.("③ 正在调用 160 服务器 ronghua 模型做去 AI 味精修…");
+    const deslopped = await deslopArticleText(rawArticle, input.director);
+
+    // ④ 按去 AI 味定稿拆解分镜
+    const engineLabel =
+      deslopped.engine === "ronghua-160"
+        ? "160 ronghua 去 AI 味完成"
+        : deslopped.engine === "llm-deslop"
+          ? "去 AI 味润色完成"
+          : "本地反套话清理完成";
+    input.onStageProgress?.(`④ ${engineLabel}，正在严格按定稿拆解 ${effectiveShotCount} 镜分镜…`);
+
+    return splitArticleIntoCreatorPlan({
+      topic: input.topic,
+      article: deslopped.text,
+      research,
+      primaryPlatform: input.primaryPlatform,
+      platforms: input.platforms,
+      stylePack: input.stylePack,
+      shotCount: effectiveShotCount,
+      subjectLock: input.subjectLock,
+      director: input.director,
+      durationTier: input.durationTier,
+      deslopEngine: deslopped.engine,
+    });
   }
 
-  return buildFallbackCreatorPlan({
-    topic: input.topic,
-    shotCount: effectiveShotCount,
-    subjectLock: input.subjectLock,
-  });
+  return {
+    ...buildFallbackCreatorPlan({
+      topic: input.topic,
+      shotCount: effectiveShotCount,
+      subjectLock: input.subjectLock,
+    }),
+    researchFacts: research.items,
+  };
 }

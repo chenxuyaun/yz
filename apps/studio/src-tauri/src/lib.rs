@@ -2390,6 +2390,44 @@ async fn web_search_creator(query: String) -> Result<serde_json::Value, String> 
         .map_err(|e| e.to_string())?
 }
 
+/// 调用本地/内网去 AI 味微调模型服务（默认 172.168.10.160:18760 ronghua 模型）对口播稿或文章进行去 AI 味精修。
+#[tauri::command]
+async fn creator_deslop_text(
+    text: String,
+    mode: Option<String>,
+    endpoint: Option<String>,
+) -> Result<serde_json::Value, String> {
+    let trimmed = text.trim().to_owned();
+    if trimmed.is_empty() {
+        return Err("待去 AI 味的文本不能为空".to_owned());
+    }
+    let mode_val = mode
+        .map(|m| m.trim().to_owned())
+        .filter(|m| !m.is_empty())
+        .unwrap_or_else(|| "short_video".to_owned());
+    let url = endpoint
+        .map(|u| u.trim().to_owned())
+        .filter(|u| !u.is_empty())
+        .or_else(|| std::env::var("YC_DESLOP_URL").ok().map(|u| u.trim().to_owned()).filter(|u| !u.is_empty()))
+        .unwrap_or_else(|| "http://172.168.10.160:18760/v1/deslop".to_owned());
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let resp = ureq::post(&url)
+            .timeout(std::time::Duration::from_secs(120))
+            .send_json(serde_json::json!({
+                "text": trimmed,
+                "mode": mode_val,
+            }))
+            .map_err(|e| format!("去 AI 味服务暂不可达（{url}）：{e}"))?;
+        let val: serde_json::Value = resp
+            .into_json()
+            .map_err(|e| format!("解析去 AI 味服务响应失败：{e}"))?;
+        Ok::<_, String>(val)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
 async fn push_wechat_draft(
     state: tauri::State<'_, AppState>,
@@ -4563,6 +4601,7 @@ pub fn run() {
             export_wechat_markdown,
             refresh_creator_hotspots,
             web_search_creator,
+            creator_deslop_text,
             baoyu_wechat_status,
             save_baoyu_wechat_credentials,
             push_wechat_draft,
