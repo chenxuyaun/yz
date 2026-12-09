@@ -1,9 +1,11 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import {
   BUILTIN_BROWSER_BOOKMARKS,
+  adaptGoalForCurrentPage,
   addCustomBookmark,
   classifyBrowserActionRiskLocal,
   deleteCustomBookmark,
+  describeCurrentPagePlatform,
   detectDialogueBrowserIntent,
   executePlannedBrowserAction,
   formatSnapshotForLlm,
@@ -212,5 +214,23 @@ describe("内置浏览器 AI 执行器、安全门禁与对话路由", () => {
       x: 998,
       y: 2,
     });
+  });
+
+  it("用户切到微信公众号后台时动态以当前页为准，并能从 targetUrl/text 中挽救导航网址", () => {
+    const info = describeCurrentPagePlatform("https://mp.weixin.qq.com/cgi-bin/home?t=home/index");
+    expect(info.isRealPage).toBe(true);
+    expect(info.label).toBe("微信公众号后台");
+
+    const adapted = adaptGoalForCurrentPage(
+      "将高颜值图文套图与正文填入小红书草稿箱（请人工核对后再发布）",
+      "https://mp.weixin.qq.com/cgi-bin/home?t=home/index",
+    );
+    expect(adapted).toContain("微信公众号后台");
+    expect(adapted).toContain("严禁跳转离开当前页面");
+
+    const rescued = parsePlannedBrowserAction(
+      '{"thought":"打开链接","summary":"打开公众号","action":"navigate","targetUrl":"https://mp.weixin.qq.com/"}',
+    );
+    expect(rescued.url).toBe("https://mp.weixin.qq.com/");
   });
 });

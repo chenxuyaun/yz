@@ -347,13 +347,23 @@ export function parsePlannedBrowserAction(rawContent: string): BrowserAgentActio
   const rawX = typeof parsed.x === "number" && Number.isFinite(parsed.x) ? parsed.x : undefined;
   const rawY = typeof parsed.y === "number" && Number.isFinite(parsed.y) ? parsed.y : undefined;
   const coordSpace = parsed.coordSpace === "viewport" ? "viewport" : "norm1000";
+  const rawUrl =
+    (typeof parsed.url === "string" && parsed.url.trim()) ||
+    (typeof (parsed as Record<string, unknown>).targetUrl === "string" &&
+      String((parsed as Record<string, unknown>).targetUrl).trim()) ||
+    (typeof (parsed as Record<string, unknown>).href === "string" &&
+      String((parsed as Record<string, unknown>).href).trim()) ||
+    (action === "navigate"
+      ? (typeof parsed.text === "string" ? parsed.text.match(/https?:\/\/[^\s"'<>）)]+/i)?.[0] : undefined) ||
+        (typeof parsed.summary === "string" ? parsed.summary.match(/https?:\/\/[^\s"'<>）)]+/i)?.[0] : undefined)
+      : undefined);
   return {
     action,
     refId: typeof parsed.refId === "string" ? parsed.refId.replace(/^@/, "").trim() : undefined,
     x: rawX,
     y: rawY,
     coordSpace: rawX !== undefined && rawY !== undefined ? coordSpace : undefined,
-    url: typeof parsed.url === "string" ? parsed.url.trim() : undefined,
+    url: rawUrl || undefined,
     text: typeof parsed.text === "string" ? parsed.text : undefined,
     clear: typeof parsed.clear === "boolean" ? parsed.clear : true,
     pressEnter: typeof parsed.pressEnter === "boolean" ? parsed.pressEnter : false,
@@ -452,6 +462,53 @@ export async function captureSetOfMarkScreenshot(
   }
 }
 
+/** 识别当前真实页面对应的平台名（支持公众号、小红书、抖音、B站、知乎、头条及任意外部网站）。 */
+export function describeCurrentPagePlatform(url: string): { isRealPage: boolean; host: string; label: string } {
+  const clean = (url || "").trim();
+  if (!clean || /^about:|^chrome:|^edge:|^data:/i.test(clean)) {
+    return { isRealPage: false, host: "", label: "空白页" };
+  }
+  try {
+    const host = new URL(clean).hostname.toLowerCase();
+    if (host.includes("mp.weixin.qq.com")) return { isRealPage: true, host, label: "微信公众号后台" };
+    if (host.includes("xiaohongshu.com")) return { isRealPage: true, host, label: "小红书创作平台" };
+    if (host.includes("douyin.com")) return { isRealPage: true, host, label: "抖音创作者中心" };
+    if (host.includes("bilibili.com")) return { isRealPage: true, host, label: "B站创作中心" };
+    if (host.includes("zhihu.com")) return { isRealPage: true, host, label: "知乎创作后台" };
+    if (host.includes("toutiao.com")) return { isRealPage: true, host, label: "头条号后台" };
+    return { isRealPage: true, host, label: host };
+  } catch {
+    return { isRealPage: false, host: "", label: "空白页" };
+  }
+}
+
+/**
+ * 动态目标适配：当用户在浏览器中主动关掉旧标签页、切到了另一个真实平台（例如从带入的小红书切到微信公众号后台）时，
+ * 自动以当前真实打开的页面为准，不再让旧目标里的“小红书”字样诱导模型强行跳走或报缺少导航网址。
+ */
+export function adaptGoalForCurrentPage(goal: string, currentUrl: string): string {
+  const cleanGoal = goal.trim();
+  const page = describeCurrentPagePlatform(currentUrl);
+  if (!page.isRealPage) return cleanGoal;
+
+  // 若用户目标里显式写了具体 https:// 网址且就是要求跳转，保留原意
+  const explicitUrlInGoal = cleanGoal.match(/https?:\/\/[^\s"'<>）)]+/i)?.[0];
+  if (explicitUrlInGoal) return cleanGoal;
+
+  const mentionedPlatform = PLATFORM_HINTS.find((p) => p.re.test(cleanGoal));
+  const isStaleOtherPlatform =
+    Boolean(mentionedPlatform) &&
+    !currentUrl.toLowerCase().includes(new URL(mentionedPlatform!.url).hostname.replace(/^www\./, ""));
+
+  if (!cleanGoal) {
+    return `直接在当前已打开的「${page.label}」页面，根据页面元素动态规划并填入标题、正文与配图到草稿区（请人工核对后再发布）。`;
+  }
+  if (isStaleOtherPlatform) {
+    return `用户当前已主动切换到「${page.label}（${currentUrl}）」。请忽略旧目标中的「${mentionedPlatform!.name}」，直接基于当前页面元素动态操作：将云章带入的标题、正文与配图填入当前「${page.label}」的创作/草稿编辑区（请人工核对后再发布），严禁跳转离开当前页面。`;
+  }
+  return `${cleanGoal}（当前已打开「${page.label}」，请直接在当前页面动态规划下一步，不要跳走离开当前网站）`;
+}
+
 export async function planNextBrowserAction(params: {
   goal: string;
   snapshot: BrowserPageSnapshot;
@@ -463,6 +520,8 @@ export async function planNextBrowserAction(params: {
   screenshotDataUrl?: string;
   onVisionFallback?: (reason: string) => void;
 }): Promise<BrowserAgentAction> {
+  const effectiveGoal = adaptGoalForCurrentPage(params.goal, params.snapshot.url);
+  const currentPageInfo = describeCurrentPagePlatform(params.snapshot.url);
   const historyLines = params.history
     .slice(-8)
     .map((h) => `第${h.stepNo}步 [${h.action}/${h.status}] ${h.summary} -> ${h.detail}`)
@@ -482,27 +541,30 @@ export async function planNextBrowserAction(params: {
 
   const useVision = Boolean(params.visionMode && params.screenshotDataUrl);
   const visionRule = useVision
-    ? `\n8. 【视觉 Set-of-Mark 模式已开启】附带截图上已用红框标出 e1..eN 编号。优先使用 refId；若画面中存在未标号的图标按钮、自定义弹窗关闭按钮或 Canvas 控件，可直接返回坐标点击："action":"click","x":500,"y":320（x/y 为 0-1000 归一化画面坐标，左上角 0,0，右下角 1000,1000）。`
+    ? `\n9. 【视觉 Set-of-Mark 模式已开启】附带截图上已用红框标出 e1..eN 编号。优先使用 refId；若画面中存在未标号的图标按钮、自定义弹窗关闭按钮或 Canvas 控件，可直接返回坐标点击："action":"click","x":500,"y":320（x/y 为 0-1000 归一化画面坐标，左上角 0,0，右下角 1000,1000）。`
     : "";
 
   const baseMessages: { role: string; content: string }[] = [
     {
       role: "system",
-      content: `你是云章内置浏览器的执行智能体。每次只规划【下一步】原子动作，必须直接输出一个简短合法的单行纯 JSON 对象（不要 \`\`\`json 代码块，不要额外解释，thought 不超过 20 字）：
-{"thought":"简短推理","summary":"一句话说明","action":"navigate|click|type|upload_files|scroll|wait|done|ask_human","refId":"e1","text":"{{DRAFT_TITLE}}","clear":true}
+      content: `你是云章内置浏览器的通用动态执行智能体，能够根据任意当前打开的网页（微信公众号后台、小红书、抖音、知乎、B站等）动态规划【下一步】原子动作。
+必须直接输出一个简短合法的单行纯 JSON 对象（不要 \`\`\`json 代码块，不要额外解释，thought 不超过 20 字）：
+{"thought":"简短推理","summary":"一句话说明","action":"navigate|click|type|upload_files|scroll|wait|done|ask_human","refId":"e1","url":"https://...","text":"{{DRAFT_TITLE}}","clear":true}
 硬性规则：
+0. 【严格以当前已打开页面为准】只要当前网址已经是真实网站页面（非空白页），必须直接观察当前页面的元素索引 [e1..eN] 与正文，规划当前页面上的 click / type / upload_files / scroll / ask_human 动作！例如在微信公众号后台（mp.weixin.qq.com）首页看到「贴图 / 图片消息 / 图文消息 / 新建群发 / 写新图文」入口就直接 click 进入编辑页。严禁无故调用 navigate 跳走！只有当前是空白页或用户明确给出网址要求跳转时才用 navigate，且必须填写完整的 "url":"https://..." 字段（绝不允许 url 为空）。
 1. 若页面出现扫码登录、短信登录或任何验证码/滑块/人机验证，必须立即返回 action="ask_human" 请用户在可见浏览器中亲自处理，严禁尝试绕过。
-2. 【严禁点击「上传图片」「上传视频」「选择文件」按钮！】上传本地素材时，绝对不要 click 这些按钮（会弹出系统文件框），直接对标记为 (FILE_INPUT) 的 <input type=file> 调用 action="upload_files"（无需填 files 字段，系统自动注入）！若要上传图片但当前页停在「上传视频」（FILE_INPUT 只含 mp4/mov），先 click 「上传图文」Tab，下一步直接调用 action="upload_files"。
+2. 【严禁点击「上传图片」「上传视频」「选择文件」按钮！】上传本地素材时，绝对不要 click 这些按钮（会弹出系统文件框），直接对标记为 (FILE_INPUT) 的 <input type=file> 调用 action="upload_files"（无需填 files 字段，系统自动注入）！若当前页没有可用的图片 FILE_INPUT（例如还在平台首页或「上传视频」Tab），先 click 对应图文/贴图创作入口进入编辑页，下一步再 upload_files。
 3. 填写带入的标题或正文时，直接返回 "text":"{{DRAFT_TITLE}}" 或 "text":"{{DRAFT_BODY}}"，系统会自动原样填入完整文案（零转义错误）。
 4. 若页面出现新手引导气泡（如「我知道了」），先 click 关闭后再继续。
-5. 向富文本正文框（TipTap/ProseMirror/Quill）追加内容时设置 "clear":false，系统自动把光标移至文末。
-6. 如用户目标含“发布/投稿/发表”，填完标题正文后直接规划 click 底部发布按钮（含 <xhs-publish-btn>），系统会在点击前自动弹出人工确认卡拦截。
-7. 已完成目标则返回 action="done"。${visionRule}`,
+5. 向富文本正文框（TipTap/ProseMirror/Quill/微信公众号编辑器）追加内容时设置 "clear":false，系统自动把光标移至文末。
+6. 如用户目标含“发布/投稿/发表”，填完标题正文后直接规划 click 底部发布按钮，系统会在点击前自动弹出人工确认卡拦截。
+7. 如当前页面明显不清晰或找不到对应元素，优先 scroll 或返回 action="ask_human" 清晰告知用户需要手动点哪一步。
+8. 已完成目标则返回 action="done"。${visionRule}`,
     },
     {
       role: "user",
       content: [
-        `用户目标：${params.goal}`,
+        `用户目标：${effectiveGoal}`,
         assetHints.length ? `\n云章带入的创作素材：\n${assetHints.join("\n")}` : "",
         historyLines ? `\n已执行步骤：\n${historyLines}` : "",
         `\n当前浏览器页面状态：\n${formatSnapshotForLlm(params.snapshot)}`,
@@ -533,8 +595,9 @@ export async function planNextBrowserAction(params: {
   }
 
   let lastRaw = "";
+  let retryReason = "";
   let sendVisionImage = useVision;
-  for (let attempt = 0; attempt < 2; attempt++) {
+  for (let attempt = 0; attempt < 3; attempt++) {
     const messages =
       attempt === 0
         ? baseMessages
@@ -544,6 +607,7 @@ export async function planNextBrowserAction(params: {
             {
               role: "user",
               content:
+                retryReason ||
                 "上一次返回不是合法完整 JSON。请只输出一个极简合法单行 JSON（以 { 开头以 } 结尾，不要代码块，text 可用 {{DRAFT_TITLE}} 或 {{DRAFT_BODY}}，upload_files 不要写文件路径）。",
             },
           ];
@@ -576,13 +640,36 @@ export async function planNextBrowserAction(params: {
     lastRaw = resp?.content || "";
     try {
       const planned = parsePlannedBrowserAction(lastRaw);
+      // 拦截缺 url 的 navigate，或试图擅自离开当前已打开真实平台的 navigate，立即让模型基于当前页重规划
+      if (planned.action === "navigate") {
+        const missingUrl = !planned.url || !/^https?:\/\//i.test(planned.url);
+        const leavingRealPageUnprompted =
+          currentPageInfo.isRealPage &&
+          !/https?:\/\//i.test(params.goal) &&
+          Boolean(planned.url && !planned.url.toLowerCase().includes(currentPageInfo.host));
+        if (missingUrl || leavingRealPageUnprompted) {
+          if (attempt < 2) {
+            retryReason = missingUrl
+              ? `你刚才返回了 action="navigate" 但缺少有效的 https:// url。当前页面已是「${currentPageInfo.label}（${params.snapshot.url}）」，请不要 navigate，直接观察当前页面的元素索引 [e1..eN] 规划下一步 click / type / upload_files / scroll / ask_human 动作！`
+              : `禁止调用 navigate 离开用户当前主动打开的「${currentPageInfo.label}（${params.snapshot.url}）」！请直接基于当前页面上的元素索引 [e1..eN] 规划下一步 click / type / upload_files / scroll / ask_human 动作！`;
+            continue;
+          }
+          // 连续重试仍无法在当前页找到动作，礼貌交给人工接管而不是报冰冷的“缺少导航网址”
+          return {
+            action: "ask_human",
+            thought: "当前页面需要人工进入具体编辑区",
+            summary: `当前页面（${currentPageInfo.label}）暂未识别到可直接点击的创作入口，请你在左侧页面先点进「写新图文 / 贴图 / 发布」编辑页后，再点「继续执行」。`,
+          };
+        }
+      }
       return resolveDraftPlaceholders(planned, {
         draftTitle: params.draftTitle,
         draftBody: params.draftBody,
         attachedFiles: params.attachedFiles,
       });
     } catch (err) {
-      if (attempt === 1) throw err;
+      retryReason = "";
+      if (attempt === 2) throw err;
     }
   }
   return resolveDraftPlaceholders(parsePlannedBrowserAction(lastRaw), {

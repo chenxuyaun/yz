@@ -387,10 +387,16 @@ export function LiveBrowserPage({
       setErrorMsg("AI 浏览器直接执行需要在云章桌面端运行。");
       return;
     }
-    if (!goal.trim()) {
+    const effectiveGoalInput =
+      goal.trim() ||
+      (draftTitle.trim() || draftBody.trim() || attachedFiles.length > 0
+        ? "将云章带入的标题、正文与本地图片填入当前已打开平台的创作/草稿区（请人工核对后再发布）"
+        : "");
+    if (!effectiveGoalInput) {
       setErrorMsg("请先输入想让 AI 在浏览器中执行的目标任务。");
       return;
     }
+    if (!goal.trim()) setGoal(effectiveGoalInput);
     stopFlagRef.current = false;
     setRunning(true);
     setErrorMsg("");
@@ -402,8 +408,9 @@ export function LiveBrowserPage({
     let pendingApproved = options?.approvedAction ?? null;
 
     try {
-      // 确保至少有一个激活标签页
+      // 确保至少有一个激活标签页，并同步当前实际激活页
       const st0 = await browserApi.state();
+      setBrowserState(st0);
       if (st0.tabs.length === 0) {
         const b = measureHostBounds();
         const opened = await browserApi.openTab({
@@ -421,6 +428,7 @@ export function LiveBrowserPage({
         setBusyMsg(`第 ${localHistory.length + 1} 步：正在感知当前页面元素…`);
         const snap = await browserApi.snapshot();
         setSnapshot(snap);
+        if (snap.url) setUrlInput(snap.url);
 
         let action: BrowserAgentAction;
         let approved = false;
@@ -453,7 +461,7 @@ export function LiveBrowserPage({
           }
           setBusyMsg(`第 ${localHistory.length + 1} 步：AI 正在规划下一步网页动作${somDataUrl ? "（视觉 + DOM）" : ""}…`);
           action = await planNextBrowserAction({
-            goal: goal.trim(),
+            goal: effectiveGoalInput,
             snapshot: snap,
             attachedFiles,
             draftTitle: draftTitle.trim() || undefined,

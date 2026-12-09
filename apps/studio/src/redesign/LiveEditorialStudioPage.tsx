@@ -530,7 +530,7 @@ export function LiveEditorialStudioPage({
       title: deck.postTitle,
       body: `${deck.postBody}\n\n${deck.postTags.map((t) => `#${t.replace(/^#/, "")}`).join(" ")}`.trim(),
       files,
-      goal: "将高颜值图文套图与正文填入小红书草稿箱（请人工核对后再发布）",
+      goal: "将高颜值图文套图与正文填入当前打开平台的草稿箱（请人工核对后再发布）",
       autoRun: false,
       sourceLabel: "图文工坊 · 高清套图",
       openTab: "agent",
