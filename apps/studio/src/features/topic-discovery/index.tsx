@@ -1,6 +1,7 @@
 import { useCallback, useMemo, useState } from "react";
 import { AlertCircle, CheckCircle2, Inbox, Loader2, RefreshCw } from "lucide-react";
 import { CategoryFilters } from "./components/CategoryFilters";
+import { CommentSequelDialog } from "./components/CommentSequelDialog";
 import { CreateTopicDialog } from "./components/CreateTopicDialog";
 import { PasteLinkDialog } from "./components/PasteLinkDialog";
 import { SourceTabs } from "./components/SourceTabs";
@@ -65,6 +66,7 @@ export function TopicDiscoveryPage({
 
   const [detailTopicId, setDetailTopicId] = useState<string | null>(null);
   const [pasteLinkOpen, setPasteLinkOpen] = useState(false);
+  const [commentSequelOpen, setCommentSequelOpen] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
@@ -136,6 +138,7 @@ export function TopicDiscoveryPage({
                 else showToast(res.error || "刷新实时热榜失败，请检查网络或桌面服务");
               });
             }}
+            onOpenCommentSequel={() => setCommentSequelOpen(true)}
             onOpenPasteLink={() => setPasteLinkOpen(true)}
             onOpenCreateTopic={() => setCreateOpen(true)}
           />
@@ -237,6 +240,15 @@ export function TopicDiscoveryPage({
         }}
         onMakeShortVideo={handleMakeShortVideo}
         onOpenSettings={onOpenSettings}
+      />
+
+      {/* 评论区痛点挖续篇弹窗 */}
+      <CommentSequelDialog
+        open={commentSequelOpen}
+        onClose={() => setCommentSequelOpen(false)}
+        onStartEditorial={(context) => {
+          onStartShortVideo(context);
+        }}
       />
 
       {/* 粘贴链接拆解弹窗 */}

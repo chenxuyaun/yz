@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
+import { buildFallbackCommentMining } from "../../features/topic-discovery/components/CommentSequelDialog";
 import { createStarterEditorialDeck } from "../editorial-studio/editorial-types";
 import {
   computeOpsDiagnostics,
@@ -262,5 +263,20 @@ describe("ops-analytics diagnostics, prompt feedback & explicit deck store", () 
 
     await deleteOpsRecord(refreshed.records[0].id);
     expect(await listOpsRecords()).toHaveLength(0);
+  });
+
+  it("extracts grounded reader questions and sequel proposals from pasted comment lines", () => {
+    const mined = buildFallbackCommentMining(
+      "黑龙江漠河零下40度实拍",
+      [
+        "1. 请问手机在零下40度怎么防止自动关机？",
+        "2. 普通人过去玩三天预算大概多少？",
+        "3. 看着好冷啊",
+      ].join("\n"),
+    );
+    expect(mined.painPoints[0]).toContain("自动关机");
+    expect(mined.painPoints[1]).toContain("预算");
+    expect(mined.sequels.length).toBeGreaterThanOrEqual(2);
+    expect(mined.sequels[0].title).toContain("自动关机");
   });
 });

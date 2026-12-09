@@ -1,7 +1,8 @@
-import { Link2, Plus, RefreshCw } from "lucide-react";
+import { Link2, MessageSquareText, Plus, RefreshCw } from "lucide-react";
 
 interface Props {
   onOpenPasteLink: () => void;
+  onOpenCommentSequel: () => void;
   onOpenCreateTopic: () => void;
   onRefreshLive: () => void;
   liveRefreshing?: boolean;
@@ -9,6 +10,7 @@ interface Props {
 
 export function TopicHeader({
   onOpenPasteLink,
+  onOpenCommentSequel,
   onOpenCreateTopic,
   onRefreshLive,
   liveRefreshing = false,
@@ -39,6 +41,14 @@ export function TopicHeader({
         >
           <RefreshCw className={`h-4 w-4 ${liveRefreshing ? "animate-spin" : ""}`} />
           {liveRefreshing ? "拉取实时热榜…" : "刷新实时热榜"}
+        </button>
+        <button
+          type="button"
+          onClick={onOpenCommentSequel}
+          className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-[#E5E2DB] bg-white px-4 text-[13px] font-medium text-[#17191D] shadow-[0_1px_2px_rgba(23,25,29,0.03)] transition-colors hover:border-[#FF7545]/50 hover:bg-[#FFF8F4]"
+        >
+          <MessageSquareText className="h-4 w-4 text-[#FF7545]" />
+          评论区挖续篇
         </button>
         <button
           type="button"

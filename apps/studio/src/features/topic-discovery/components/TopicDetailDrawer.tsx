@@ -348,7 +348,7 @@ export function TopicDetailDrawer({
         {/* 底部固定转化按钮 */}
         <div className="flex shrink-0 items-center justify-between gap-3 border-t border-[#E9E6E0] bg-[#FAF8F4] px-6 py-4">
           <div className="text-[12px] text-[#777B83]">
-            将携带完整选题上下文{analysis ? "与 AI 拆解结构" : ""}进入创作工坊
+            将携带完整选题上下文{analysis ? "与 AI 拆解结构" : ""}进入图文工坊
           </div>
           <button
             type="button"
@@ -358,7 +358,7 @@ export function TopicDetailDrawer({
             }}
             className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-xl bg-[#17191D] px-5 text-[13px] font-medium text-white hover:opacity-90"
           >
-            <span>去做短视频</span>
+            <span>去做图文</span>
             <ArrowRight className="h-4 w-4" />
           </button>
         </div>

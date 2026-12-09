@@ -55,6 +55,10 @@ import {
   type WechatCoverPairResult,
 } from "./editorial-studio/wechat-cover-composer";
 import {
+  buildWechatRichTextFromDeck,
+  copyWechatRichTextToClipboard,
+} from "./editorial-studio/wechat-richtext-builder";
+import {
   generateEditorialDeckFromAngle,
   proposeEditorialAngles,
   rewriteSingleEditorialPage,
@@ -112,6 +116,9 @@ export function LiveEditorialStudioPage({
   const [wechatShortTitle, setWechatShortTitle] = useState("");
   const [wechatPreview, setWechatPreview] = useState<WechatCoverPairResult | null>(null);
   const [exportingWechat, setExportingWechat] = useState(false);
+  const [wechatIncludeImageHints, setWechatIncludeImageHints] = useState(true);
+  const [wechatShowPreview, setWechatShowPreview] = useState(false);
+  const [copiedWechatRich, setCopiedWechatRich] = useState(false);
   const [batchImgProgress, setBatchImgProgress] = useState<{ done: number; total: number } | null>(null);
   const batchAbortRef = useRef<AbortController | null>(null);
 
@@ -334,6 +341,10 @@ export function LiveEditorialStudioPage({
   }, [favStyleIds, opsDiagnostics.topStyles]);
 
   const postComplianceHits = useMemo(() => scanEditorialPostCompliance(deck), [deck]);
+  const wechatRichText = useMemo(
+    () => buildWechatRichTextFromDeck(deck, { includeImagePlaceholders: wechatIncludeImageHints }),
+    [deck, wechatIncludeImageHints],
+  );
 
   // 打开公众号双封面标签时实时渲染 21:9 + 1:1 预览
   useEffect(() => {
@@ -543,6 +554,47 @@ export function LiveEditorialStudioPage({
     } catch {
       showToast("请手动全选复制文本框内容。");
     }
+  };
+
+  const handleCopyWechatRichText = async () => {
+    try {
+      const mode = await copyWechatRichTextToClipboard(
+        wechatRichText.html,
+        wechatRichText.plainText,
+      );
+      setCopiedWechatRich(true);
+      setTimeout(() => setCopiedWechatRich(false), 2000);
+      showToast(
+        mode === "plain-fallback"
+          ? "已复制公众号纯文本（当前环境不支持 HTML 剪贴板）。"
+          : "已复制公众号杂志富文本，切到微信公众平台编辑器 Ctrl+V 即可保留完整排版。",
+      );
+    } catch {
+      showToast("复制失败，请稍后重试。");
+    }
+  };
+
+  const handleSendWechatToBrowser = async () => {
+    if (!onSendToBrowser) return;
+    await copyWechatRichTextToClipboard(wechatRichText.html, wechatRichText.plainText).catch(() => {});
+    const coverFiles = await exportWechatCoverPairToPngs({
+      deck,
+      shortTitleOverride: wechatShortTitle || undefined,
+    })
+      .then((r) => r.filePaths.filter((p): p is string => Boolean(p)))
+      .catch(() => [] as string[]);
+    const allFiles = [...coverFiles, ...(deck.lastExportedFiles ?? [])];
+    onSendToBrowser({
+      targetUrl: "https://mp.weixin.qq.com/",
+      title: deck.postTitle || deck.topic,
+      body: wechatRichText.plainText,
+      files: allFiles,
+      goal: "在当前微信公众平台新建图文草稿，填入标题、正文与封面图（带样式富文本已同步复制到剪贴板，请人工核对后再发布）",
+      autoRun: false,
+      sourceLabel: "图文工坊 · 微信公众号排版与双封面",
+      openTab: "agent",
+      nonce: crypto.randomUUID(),
+    });
   };
 
   const handleSendToPublish = async () => {
@@ -908,7 +960,7 @@ export function LiveEditorialStudioPage({
                     copyTab === "wechat" ? "bg-[#17191D] text-white" : "text-[#525866] hover:text-[#17191D]"
                   }`}
                 >
-                  公众号 21:9 + 1:1 双封面
+                  微信公众号 · 排版与双封面
                 </button>
               </div>
               <button type="button" onClick={() => setOpenDrawer("none")} className="p-1 text-[#8C93A4] hover:text-[#17191D]">
@@ -1028,6 +1080,81 @@ export function LiveEditorialStudioPage({
               </div>
             ) : (
               <div className="space-y-3">
+                {/* 1. 微信公众号一键杂志富文本排版复制 & 草稿联动 */}
+                <div className="rounded-2xl border border-[#ECE8E0] bg-[#FAF8F4] p-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      <span className="text-[12.5px] font-bold text-[#17191D]">
+                        公众号杂志富文本（{wechatRichText.charCount} 字 · 100% 内联样式）
+                      </span>
+                      <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11.5px] text-[#525866]">
+                        <input
+                          type="checkbox"
+                          checked={wechatIncludeImageHints}
+                          onChange={(e) => setWechatIncludeImageHints(e.target.checked)}
+                          className="h-3.5 w-3.5 accent-[#17191D]"
+                        />
+                        含配图插位提示
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => setWechatShowPreview((v) => !v)}
+                        className="rounded-lg border border-[#E5E2DB] bg-white px-2.5 py-0.5 text-[11.5px] font-medium text-[#525866] hover:border-[#17191D] hover:text-[#17191D]"
+                      >
+                        {wechatShowPreview ? "收起排版预览" : "预览公众号排版"}
+                      </button>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => { void handleCopyWechatRichText(); }}
+                        className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#17191D] px-3.5 text-[12px] font-semibold text-white hover:opacity-90"
+                      >
+                        {copiedWechatRich ? (
+                          <Check className="h-3.5 w-3.5 text-emerald-400" />
+                        ) : (
+                          <Copy className="h-3.5 w-3.5" />
+                        )}
+                        <span>{copiedWechatRich ? "已复制富文本" : "一键复制公众号富文本"}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void handleCopyWechatRichText();
+                          void browserApi
+                            .openExternal("https://mp.weixin.qq.com/")
+                            .catch(() => window.open("https://mp.weixin.qq.com/", "_blank"));
+                        }}
+                        className="inline-flex h-8 items-center gap-1 rounded-lg border border-[#FFD9C7] bg-[#FFF8F4] px-3 text-[12px] font-medium text-[#D95525] hover:bg-[#FFF0E8]"
+                      >
+                        <ExternalLink className="h-3.5 w-3.5" />
+                        <span>打开公众号后台</span>
+                      </button>
+                      {onSendToBrowser && (
+                        <button
+                          type="button"
+                          onClick={() => { void handleSendWechatToBrowser(); }}
+                          className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#E5E2DB] bg-white px-3 text-[12px] font-medium text-[#17191D] hover:border-[#17191D]"
+                        >
+                          <Send className="h-3.5 w-3.5" />
+                          <span>内置浏览器填草稿</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {wechatShowPreview && (
+                    <div className="mt-3 max-h-[280px] overflow-y-auto rounded-xl border border-[#E5E2DB] bg-white px-5 py-4 shadow-inner">
+                      <div
+                        className="mx-auto max-w-[540px]"
+                        dangerouslySetInnerHTML={{ __html: wechatRichText.html }}
+                      />
+                    </div>
+                  )}
+                </div>
+
+                {/* 2. 微信公众号 21:9 头条封面 + 1:1 分享方图 */}
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="text-[12px] text-[#525866]">1:1 分享方图短标题（≤12字）：</span>
@@ -1042,7 +1169,7 @@ export function LiveEditorialStudioPage({
                     type="button"
                     disabled={exportingWechat}
                     onClick={() => { void handleExportWechatCovers(); }}
-                    className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#17191D] px-3.5 text-[12px] font-semibold text-white hover:opacity-90 disabled:opacity-45"
+                    className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#17191D] bg-white px-3.5 text-[12px] font-semibold text-[#17191D] hover:bg-[#17191D] hover:text-white disabled:opacity-45"
                   >
                     {exportingWechat ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
                     <span>导出 21:9 + 1:1 双封面 PNG</span>

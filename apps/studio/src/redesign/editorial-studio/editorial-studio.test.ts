@@ -23,6 +23,7 @@ import {
   fixEditorialPostCompliance,
   scanEditorialPostCompliance,
 } from "./wechat-cover-composer";
+import { buildWechatRichTextFromDeck } from "./wechat-richtext-builder";
 
 describe("Editorial Studio — Magazine & Swiss Social Card Engine", () => {
   it("ships 8 curated Editorial + Swiss themes and 6 complete layout recipes", () => {
@@ -207,5 +208,26 @@ POST_TAGS: 真实故事 人物纪实 深度观察
     expect(scanEditorialPostCompliance(fixed)).toHaveLength(0);
     expect(fixed.postTitle).not.toContain("全网第一");
     expect(fixed.postBody).not.toContain("加微信");
+  });
+
+  it("renders WeChat OA inline-CSS rich-text HTML without <style>/class/<pre> and escapes HTML safely", () => {
+    const deck = createStarterEditorialDeck();
+    deck.themeId = "midnight-ink";
+    deck.postTitle = "测试<script>标题";
+    deck.pages[0].title = "杂志标题 & 细节";
+
+    const richWithHints = buildWechatRichTextFromDeck(deck, { includeImagePlaceholders: true });
+    expect(richWithHints.html).toContain("<section style=");
+    expect(richWithHints.html).toContain("<table style=");
+    expect(richWithHints.html).not.toContain("<style");
+    expect(richWithHints.html).not.toContain("<pre");
+    expect(richWithHints.html).not.toContain("class=");
+    expect(richWithHints.html).not.toContain("<script>");
+    expect(richWithHints.html).toContain("杂志标题 &amp; 细节");
+    expect(richWithHints.html).toContain("配图位 P1");
+    expect(richWithHints.charCount).toBeGreaterThan(50);
+
+    const richNoHints = buildWechatRichTextFromDeck(deck, { includeImagePlaceholders: false });
+    expect(richNoHints.html).not.toContain("配图位 P1");
   });
 });

@@ -158,7 +158,7 @@ export function TopicCard({
         </button>
       </div>
 
-      {/* 5.4 底部双按钮：左暖米柔底「拆解痛点」+ 右纯黑实底「去做短视频 →」 */}
+      {/* 5.4 底部双按钮：左暖米柔底「拆解痛点」+ 右纯黑实底「去做图文 →」 */}
       <div className="mt-3.5 grid grid-cols-2 gap-2.5">
         <button
           type="button"
@@ -173,7 +173,7 @@ export function TopicCard({
           onClick={() => onMakeShortVideo(topic)}
           className="inline-flex h-9 items-center justify-center gap-1 rounded-[11px] bg-[#17191D] px-3 text-[12.5px] font-medium text-white transition-opacity hover:opacity-90"
         >
-          <span>去做短视频</span>
+          <span>去做图文</span>
           <ArrowRight className="h-3.5 w-3.5" strokeWidth={2} />
         </button>
       </div>

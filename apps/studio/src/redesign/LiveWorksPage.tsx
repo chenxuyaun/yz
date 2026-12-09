@@ -285,11 +285,11 @@ export function LiveWorksPage({
             <span className="rounded-full bg-white px-2.5 py-0.5 text-[11.5px] font-medium text-[#777B83] ring-1 ring-[#E9E6E0]">
               {loading && !snapshot
                 ? "正在整理…"
-                : `${creatorDrafts.length} 个短视频项目 · ${snapshot?.works.length ?? 0} 件历史素材`}
+                : `${editorialDecks.length} 套杂志图文 · ${snapshot?.works.length ?? 0} 件历史素材`}
             </span>
           </div>
           <p className="mt-1 text-[13px] text-[#777B83]">
-            统一管理创作工坊成片、分镜草稿与历史素材，支持回放、继续编辑或一键送去平台发布
+            统一管理杂志图文作品、运营复盘数据与历史素材，支持继续编辑、一键发布或记录真实战绩
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -326,7 +326,7 @@ export function LiveWorksPage({
             className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[#17191D] px-4 text-[12.5px] font-medium text-white transition hover:opacity-90"
           >
             <Plus className="h-4 w-4" strokeWidth={2} aria-hidden="true" />
-            新建短视频
+            新建图文
           </button>
         </div>
       </header>
@@ -698,7 +698,7 @@ export function LiveWorksPage({
                     className="mt-4 inline-flex items-center gap-2 rounded-xl bg-[#17191D] px-4 py-2 text-[12px] font-medium text-white transition hover:opacity-90"
                   >
                     <Plus className="h-4 w-4" strokeWidth={1.8} aria-hidden="true" />
-                    去 02 创作工坊制作短视频
+                    去 02 图文工坊创作新作品
                   </button>
                 )}
                 {snapshot?.works.length ? (
