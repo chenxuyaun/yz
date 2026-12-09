@@ -6,10 +6,13 @@ import {
   canTransitionStage,
   createBacklogTaskDraft,
   DEFAULT_DEMO_TOPIC,
+  deriveActivityState,
   isBlankDemoDraft,
   migrateLegacyDraftToTask,
   transitionTaskStage,
 } from "./task-machine";
+import { canAutomationActOnActivity } from "./contracts";
+import { runScriptHealReaction } from "./reactions-engine";
 import { computeChineseTextDiff } from "./text-diff";
 import { executeProviderChain } from "./provider-registry";
 import { buildCreationKanbanColumns } from "./kanban-model";
@@ -284,5 +287,56 @@ describe("Creation ADE Foundation — Milestone 1 (task-machine & text-diff)", (
     expect(badReport.overallScore).toBeLessThan(55);
     expect(badReport.flaggedWords).toEqual(expect.arrayContaining(["的背后是", "全网第一", "加微信", "绝绝子"]));
     expect(badReport.suggestions.length).toBeGreaterThan(0);
+  });
+
+  it("auto-heals low-scoring script via Reactions engine and escalates to blocked on maxRetries", async () => {
+    const weakDraft = "大家好，今天我们来聊聊这件事。这件事情的背后是情绪出口，全网第一，加微信领取！";
+    const healedDraft =
+      "凌晨 4 点，北京五环外的菜市场已经亮起 300 盏白炽灯。没有网红滤镜，只有摊主手里沾满泥土的冬笋和一笔笔现金账。很多人觉得实体菜场正在消失，但连续 6 个月蹲点记录后，我发现这里的复购率反而比线上生鲜高出两成。";
+
+    // Case 1: heals on attempt 1
+    const okRes = await runScriptHealReaction({
+      article: weakDraft,
+      activity: "active",
+      researchFacts: [{ title: "菜市场纪实", snippet: "复购率上升", source: "news" }],
+      healAttempt: async () => ({ text: healedDraft, providerId: "llm-heal" }),
+    });
+    expect(okRes.outcome).toBe("healed");
+    expect(okRes.attempts).toHaveLength(1);
+    expect(okRes.finalReport.overallScore).toBeGreaterThanOrEqual(85);
+    expect(okRes.blockedReason).toBeNull();
+
+    // Case 2: fails to improve -> circuit-breaker escalates to blocked after maxRetries=2
+    let calls = 0;
+    const escRes = await runScriptHealReaction({
+      article: weakDraft,
+      activity: "active",
+      policy: { autoHealScript: true, minPassingScore: 80, maxRetries: 2, lockHumanPublishGate: true },
+      healAttempt: async () => {
+        calls += 1;
+        return { text: weakDraft, providerId: "stub" };
+      },
+    });
+    expect(calls).toBe(2);
+    expect(escRes.outcome).toBe("escalated_blocked");
+    expect(escRes.blockedReason).toContain("已自动精修 2 次");
+
+    // Case 3: strictly refuses to act on blocked / waiting_input activity states
+    expect(canAutomationActOnActivity("blocked")).toBe(false);
+    expect(canAutomationActOnActivity("waiting_input")).toBe(false);
+    expect(canAutomationActOnActivity("active")).toBe(true);
+    let touched = false;
+    const guardRes = await runScriptHealReaction({
+      article: weakDraft,
+      activity: "blocked",
+      healAttempt: async () => {
+        touched = true;
+        return { text: healedDraft, providerId: "should-not-run" };
+      },
+    });
+    expect(touched).toBe(false);
+    expect(guardRes.outcome).toBe("skipped_blocked");
+    expect(deriveActivityState({ stage: "review_script", blockedReason: "质检未过" })).toBe("blocked");
+    expect(deriveActivityState({ stage: "review_script", blockedReason: null })).toBe("waiting_input");
   });
 });

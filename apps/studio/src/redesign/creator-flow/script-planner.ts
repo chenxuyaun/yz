@@ -643,6 +643,54 @@ export async function deslopArticleText(
 }
 
 /**
+ * Reactions 自愈专用改稿函数：把质检器发现的具体扣分项与禁词精准喂给模型定向修复；
+ * 若对话模型不可用，自动降级调用 160 去 AI 味与本地禁词替换。
+ */
+export async function repairArticleWithCriticFeedback(input: {
+  article: string;
+  suggestions: string[];
+  flaggedWords: string[];
+  director?: AiDirectorProfile;
+}): Promise<{ text: string; providerId: string }> {
+  const cleanIn = input.article.trim();
+  if (!cleanIn) return { text: cleanIn, providerId: "empty" };
+  const channelRulesBlock = formatChannelRulesForPrompt(loadChannelRules());
+  const sys = [
+    "你是短视频口播质检自愈编辑。请严格按以下质检问题定向改写正文，输出纯中文口播段落，不要 JSON、不要解释。",
+    channelRulesBlock,
+    input.flaggedWords.length > 0
+      ? `【必须彻底删除或替换为自然人话的禁词/套话】：${input.flaggedWords.join("、")}`
+      : "",
+    input.suggestions.length > 0
+      ? `【必须解决的质检问题】：\n${input.suggestions.map((s, i) => `${i + 1}. ${s}`).join("\n")}`
+      : "",
+    "要求：保留原文核心事实与时间/数字细节，不编造假数据，开头前 30 字用具体事实或反差直接切入。",
+  ]
+    .filter(Boolean)
+    .join("\n");
+
+  try {
+    const reply = await chatComplete(`请按质检要求定向精修下面这段口播稿：\n\n${cleanIn}`, sys);
+    let out = reply?.text?.replace(/^```[\s\S]*?\n|```$/g, "").trim() ?? "";
+    if (out.length >= Math.max(20, Math.floor(cleanIn.length * 0.45))) {
+      for (const word of input.flaggedWords) {
+        if (word) out = out.split(word).join("");
+      }
+      return { text: cleanLocalAiCliches(out), providerId: "llm-critic-heal" };
+    }
+  } catch {
+    // fall through to deslopArticleText
+  }
+
+  const fallback = await deslopArticleText(cleanIn, input.director);
+  let cleaned = fallback.text;
+  for (const word of input.flaggedWords) {
+    if (word) cleaned = cleaned.split(word).join("");
+  }
+  return { text: cleaned, providerId: `fallback-${fallback.engine}` };
+}
+
+/**
  * 第 4 步：严格基于已经去 AI 味并定稿的完整文章，按句拆分为快切分镜与写实画面提示词。
  */
 export async function splitArticleIntoCreatorPlan(input: {

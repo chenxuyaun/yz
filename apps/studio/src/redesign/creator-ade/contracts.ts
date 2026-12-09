@@ -15,6 +15,27 @@ export type CreationStage =
   | "ready_to_publish"
   | "published";
 
+/**
+ * 正交运行活动态（借鉴 OrchestratorInc/agent-orchestrator Lifecycle × Activity 双轴设计）。
+ * 严格安全红线：自动化引擎严禁向 `blocked` 或 `waiting_input` 注入跳过动作。
+ */
+export type ActivityState = "active" | "ready" | "waiting_input" | "blocked" | "idle";
+
+export const ACTIVITY_STATE_META: Record<
+  ActivityState,
+  { label: string; tone: "blue" | "slate" | "amber" | "rose" | "emerald" }
+> = {
+  active: { label: "自动运行中", tone: "blue" },
+  ready: { label: "就绪可跑", tone: "emerald" },
+  waiting_input: { label: "待你拍板", tone: "amber" },
+  blocked: { label: "熔断需介入", tone: "rose" },
+  idle: { label: "空闲", tone: "slate" },
+};
+
+export function canAutomationActOnActivity(activity: ActivityState): boolean {
+  return activity !== "blocked" && activity !== "waiting_input";
+}
+
 export type KanbanColumnId = "backlog" | "review_script" | "producing" | "ready";
 
 export interface StageMeta {
@@ -96,6 +117,10 @@ export interface CreationTask {
   summary?: string;
   primaryPlatform: CreatorPlatformId;
   stage: CreationStage;
+  /** 正交运行活动态（由真实事实动态推导，不手写死） */
+  activity?: ActivityState;
+  /** 当触发 Reactions 熔断或异常时的人类可读原因 */
+  blockedReason?: string | null;
   updatedAt: number;
   scriptReview?: ScriptReviewArtifact;
   shotCount: number;

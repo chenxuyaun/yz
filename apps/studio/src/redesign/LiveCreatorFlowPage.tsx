@@ -62,6 +62,7 @@ import {
   deslopArticleText,
   generateCreatorContentPlan,
   getVideoDurationTier,
+  repairArticleWithCriticFeedback,
   splitArticleIntoCreatorPlan,
   VIDEO_DURATION_TIERS,
   type CreatorContentPlan,
@@ -85,6 +86,11 @@ import {
   type CreationCheckpoint,
 } from "./creator-ade/checkpoint-store";
 import type { CreationStage } from "./creator-ade/contracts";
+import {
+  loadReactionPolicy,
+  runScriptHealReaction,
+  type ReactionPolicy,
+} from "./creator-ade/reactions-engine";
 import { ScriptDiffReviewPanel } from "./creator-ade/ScriptDiffReviewPanel";
 import { inferStageFromLegacyDraft } from "./creator-ade/task-machine";
 import { appendTraceEvent, createTraceEvent, type CreationTraceEvent } from "./creator-ade/trace-log";
@@ -220,6 +226,9 @@ export function LiveCreatorFlowPage({
   const [checkpoints, setCheckpoints] = useState<CreationCheckpoint[]>([]);
   const [traceEvents, setTraceEvents] = useState<CreationTraceEvent[]>([]);
   const [channelRules, setChannelRules] = useState<ChannelRulesProfile>(() => loadChannelRules());
+  const [reactionPolicy, setReactionPolicy] = useState<ReactionPolicy>(() => loadReactionPolicy());
+  const [blockedReason, setBlockedReason] = useState<string | null>(null);
+  const [healingArticle, setHealingArticle] = useState(false);
   const [drafts, setDrafts] = useState<CreatorFlowDraftRecord[]>([]);
   const [draftsOpen, setDraftsOpen] = useState(false);
   const [autoSaveLabel, setAutoSaveLabel] = useState<string>("");
@@ -356,6 +365,7 @@ export function LiveCreatorFlowPage({
     setAdeStage("backlog");
     setCheckpoints([]);
     setTraceEvents([]);
+    setBlockedReason(null);
     setTopic(cleanTitle);
     setTopicSummary(summaryParts.join(" · "));
     const mapped: "douyin" | "xhs" = incomingTopic.platform === "xiaohongshu" ? "xhs" : "douyin";
@@ -391,6 +401,7 @@ export function LiveCreatorFlowPage({
     setAdeStage(inferStageFromLegacyDraft(found));
     setCheckpoints(Array.isArray(found.checkpoints) ? found.checkpoints : []);
     setTraceEvents(Array.isArray(found.traceEvents) ? found.traceEvents : []);
+    setBlockedReason(found.blockedReason ?? null);
     setTopic(found.topic);
     setTopicSummary(found.plan.coverSubtitle || "");
     setPrimaryPlatform(found.primaryPlatform === "xhs" ? "xhs" : "douyin");
@@ -455,6 +466,7 @@ export function LiveCreatorFlowPage({
         adeStage,
         checkpoints,
         traceEvents,
+        blockedReason,
         plan,
         shotImages,
         shotVideos,
@@ -474,6 +486,7 @@ export function LiveCreatorFlowPage({
     adeStage,
     anchorFirstImage,
     anchorImagePath,
+    blockedReason,
     checkpoints,
     draftId,
     plan,
@@ -583,10 +596,62 @@ export function LiveCreatorFlowPage({
           setStatusNote(stage);
         },
       });
-      setPlan(next);
+      let finalPlan = next;
+      let nextBlockedReason: string | null = null;
+      if (reactionPolicy.autoHealScript && next.articleDraft?.trim()) {
+        setPlanningStage("⑤ 质检自愈检查…");
+        const healRes = await runScriptHealReaction({
+          article: next.articleDraft,
+          activity: "active",
+          researchFacts: next.researchFacts,
+          extraForbiddenWords: channelRules.forbiddenWords,
+          policy: reactionPolicy,
+          healAttempt: ({ article, report }) =>
+            repairArticleWithCriticFeedback({
+              article,
+              suggestions: report.suggestions,
+              flaggedWords: report.flaggedWords,
+              director: activeDirector,
+            }),
+        });
+        if (healRes.outcome === "healed") {
+          finalPlan = { ...next, articleDraft: healRes.article };
+          setTraceEvents((prev) =>
+            appendTraceEvent(
+              prev,
+              createTraceEvent({
+                phase: "Reactions 质检自愈",
+                slot: "deslop",
+                providerId: healRes.attempts[healRes.attempts.length - 1]?.providerId ?? "heal",
+                status: "ok",
+                durationMs: healRes.attempts.reduce((a, b) => a + b.durationMs, 0),
+                summary: `自动回炉 ${healRes.attempts.length} 次过关（${healRes.initialReport.overallScore} → ${healRes.finalReport.overallScore} 分）`,
+              }),
+            ),
+          );
+        } else if (healRes.outcome === "escalated_blocked") {
+          finalPlan = { ...next, articleDraft: healRes.article };
+          nextBlockedReason = healRes.blockedReason;
+          setTraceEvents((prev) =>
+            appendTraceEvent(
+              prev,
+              createTraceEvent({
+                phase: "Reactions 质检熔断",
+                slot: "deslop",
+                providerId: "circuit-breaker",
+                status: "fallback",
+                durationMs: healRes.attempts.reduce((a, b) => a + b.durationMs, 0),
+                summary: healRes.blockedReason ?? "质检未过，已升级人工审校",
+              }),
+            ),
+          );
+        }
+      }
+      setPlan(finalPlan);
+      setBlockedReason(nextBlockedReason);
       setAdeStage("review_script");
       setCheckpoints((prev) =>
-        appendCheckpoint(prev, createCheckpoint({ plan: next, stage: "review_script", trigger: "plan_generated" })),
+        appendCheckpoint(prev, createCheckpoint({ plan: finalPlan, stage: "review_script", trigger: "plan_generated" })),
       );
       setTraceEvents((prev) =>
         appendTraceEvent(
@@ -594,10 +659,10 @@ export function LiveCreatorFlowPage({
           createTraceEvent({
             phase: "4 步采编 Plan",
             slot: "writer",
-            providerId: next.source === "llm" ? (next.deslopEngine ?? "llm") : "local-fallback",
-            status: next.source === "llm" ? "ok" : "fallback",
+            providerId: finalPlan.source === "llm" ? (finalPlan.deslopEngine ?? "llm") : "local-fallback",
+            status: finalPlan.source === "llm" ? "ok" : "fallback",
             durationMs: Date.now() - planStart,
-            summary: `查证 ${next.researchFacts?.length ?? 0} 条 · 拆出 ${next.shots.length} 镜 · 去AI味(${next.deslopEngine ?? "rules"})`,
+            summary: `查证 ${finalPlan.researchFacts?.length ?? 0} 条 · 拆出 ${finalPlan.shots.length} 镜 · 去AI味(${finalPlan.deslopEngine ?? "rules"})`,
           }),
         ),
       );
@@ -627,7 +692,63 @@ export function LiveCreatorFlowPage({
       setPlanning(false);
       setPlanningStage("");
     }
-  }, [activeDirector, activeDurationTier.shotCount, durationTier, primaryPlatform, stylePack, subjectLock, topic, topicSummary]);
+  }, [activeDirector, activeDurationTier.shotCount, channelRules.forbiddenWords, durationTier, primaryPlatform, reactionPolicy, stylePack, subjectLock, topic, topicSummary]);
+
+  const handleRunCriticHeal = useCallback(async () => {
+    if (!plan || healingArticle) return;
+    const baseText = (plan.articleDraft || plan.shots.map((s) => s.caption.replace(/[【】]/g, "")).join("")).trim();
+    if (!baseText) return;
+    setHealingArticle(true);
+    setStatusNote("正在按 4 维质检诊断定向精修口播稿…");
+    try {
+      const healRes = await runScriptHealReaction({
+        article: baseText,
+        activity: "active",
+        researchFacts: plan.researchFacts,
+        extraForbiddenWords: channelRules.forbiddenWords,
+        policy: reactionPolicy,
+        healAttempt: ({ article, report }) =>
+          repairArticleWithCriticFeedback({
+            article,
+            suggestions: report.suggestions,
+            flaggedWords: report.flaggedWords,
+            director: activeDirector,
+          }),
+      });
+      setPlan((prev) => {
+        if (!prev) return prev;
+        const updated = { ...prev, articleDraft: healRes.article };
+        setCheckpoints((cps) =>
+          appendCheckpoint(cps, createCheckpoint({ plan: updated, stage: adeStage, trigger: "deslop_applied", label: "质检自愈精修快照" })),
+        );
+        return updated;
+      });
+      setBlockedReason(healRes.blockedReason);
+      setTraceEvents((prev) =>
+        appendTraceEvent(
+          prev,
+          createTraceEvent({
+            phase: "手动触发质检自愈",
+            slot: "deslop",
+            providerId: healRes.attempts[healRes.attempts.length - 1]?.providerId ?? "passed",
+            status: healRes.outcome === "escalated_blocked" ? "fallback" : "ok",
+            durationMs: healRes.attempts.reduce((a, b) => a + b.durationMs, 0),
+            summary:
+              healRes.outcome === "passed"
+                ? `当前文稿已达标（${healRes.finalReport.overallScore} 分）`
+                : `精修 ${healRes.attempts.length} 次（${healRes.initialReport.overallScore} → ${healRes.finalReport.overallScore} 分）`,
+          }),
+        ),
+      );
+      setStatusNote(
+        healRes.outcome === "escalated_blocked"
+          ? healRes.blockedReason ?? "精修后仍未完全达标，请手工微调。"
+          : `质检自愈完成（${healRes.initialReport.overallScore} → ${healRes.finalReport.overallScore} 分），满意后可点「批准定稿并拆镜」。`,
+      );
+    } finally {
+      setHealingArticle(false);
+    }
+  }, [activeDirector, adeStage, channelRules.forbiddenWords, healingArticle, plan, reactionPolicy]);
 
   const handleDeslopArticle = useCallback(async () => {
     if (!plan || desloppingArticle) return;
@@ -1232,6 +1353,7 @@ export function LiveCreatorFlowPage({
       adeStage,
       checkpoints,
       traceEvents,
+      blockedReason,
       plan,
       shotImages,
       shotVideos,
@@ -1356,6 +1478,8 @@ export function LiveCreatorFlowPage({
           <AdeWorkspaceToolbar
             channelRules={channelRules}
             onChangeChannelRules={setChannelRules}
+            reactionPolicy={reactionPolicy}
+            onChangeReactionPolicy={setReactionPolicy}
             traceEvents={traceEvents}
             onClearTrace={() => setTraceEvents([])}
           />
@@ -1844,8 +1968,10 @@ export function LiveCreatorFlowPage({
                       }
                       deslopEngine={plan.deslopEngine}
                       deslopping={desloppingArticle}
+                      healing={healingArticle}
                       resplitting={resplittingArticle}
                       planning={planning}
+                      blockedReason={blockedReason}
                       extraForbiddenWords={channelRules.forbiddenWords}
                       checkpoints={checkpoints}
                       onSaveCheckpoint={() => {
@@ -1866,10 +1992,15 @@ export function LiveCreatorFlowPage({
                         );
                         setPlan(restoreCheckpointToPlan(plan, cp));
                         setAdeStage(cp.stage);
+                        setBlockedReason(null);
                         setStatusNote(`已回滚到快照「${cp.label}」（回滚前版本已自动备份）。`);
                       }}
-                      onChangeArticle={(val) => setPlan({ ...plan, articleDraft: val })}
+                      onChangeArticle={(val) => {
+                        setPlan({ ...plan, articleDraft: val });
+                        if (blockedReason) setBlockedReason(null);
+                      }}
                       onRunDeslop={() => { void handleDeslopArticle(); }}
+                      onRunCriticHeal={() => { void handleRunCriticHeal(); }}
                       onApproveAndSplit={() => { void handleResplitFromArticle(); }}
                     />
 

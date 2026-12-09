@@ -1,6 +1,6 @@
 import type { CreatorFlowDraftRecord } from "../creator-flow/creator-flow-store";
 import type { CreatorPlatformId } from "../creator-flow/platform-presets";
-import type { CreationStage, CreationTask } from "./contracts";
+import type { ActivityState, CreationStage, CreationTask } from "./contracts";
 
 export const DEFAULT_DEMO_TOPIC = "普通人如何用 AI 提升工作效率？这 5 个技巧让你事半功倍";
 
@@ -94,10 +94,30 @@ export function inferStageFromLegacyDraft(draft: CreatorFlowDraftRecord): Creati
   return "backlog";
 }
 
+/**
+ * Observe -> Update -> Derive：根据真实业务阶段与熔断事实动态推导正交活动态。
+ */
+export function deriveActivityState(input: {
+  stage: CreationStage;
+  blockedReason?: string | null;
+  isRunning?: boolean;
+}): ActivityState {
+  if (input.isRunning) return "active";
+  if (input.blockedReason && input.blockedReason.trim()) return "blocked";
+  if (input.stage === "planning" || input.stage === "producing") return "active";
+  if (input.stage === "review_script" || input.stage === "review_media" || input.stage === "ready_to_publish") {
+    return "waiting_input";
+  }
+  if (input.stage === "backlog") return "ready";
+  return "idle";
+}
+
 export function migrateLegacyDraftToTask(draft: CreatorFlowDraftRecord): CreationTask {
   const imgEntries = Object.values(draft.shotImages ?? {}).filter(Boolean);
   const vidEntries = Object.values(draft.shotVideos ?? {}).filter(Boolean);
   const stage = inferStageFromLegacyDraft(draft);
+  const blockedReason = draft.blockedReason ?? null;
+  const activity = deriveActivityState({ stage, blockedReason });
   const articleFromShots = (draft.plan?.shots ?? [])
     .map((s) => s.caption.replace(/[【】]/g, "").trim())
     .filter(Boolean)
@@ -109,6 +129,8 @@ export function migrateLegacyDraftToTask(draft: CreatorFlowDraftRecord): Creatio
     summary: draft.plan?.coverSubtitle || "",
     primaryPlatform: draft.primaryPlatform,
     stage,
+    activity,
+    blockedReason,
     updatedAt: draft.updatedAt,
     scriptReview: desloppedArticle
       ? {

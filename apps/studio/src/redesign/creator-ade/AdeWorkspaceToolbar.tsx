@@ -1,15 +1,18 @@
 import { useMemo, useState } from "react";
-import { Activity, BookOpen, Check, ChevronDown, ChevronUp, RotateCcw, ShieldAlert } from "lucide-react";
+import { Activity, BookOpen, Check, ChevronDown, ChevronUp, RotateCcw, ShieldAlert, Zap } from "lucide-react";
 import {
   BUILTIN_CHANNEL_PRESETS,
   saveChannelRules,
   type ChannelRulesProfile,
 } from "./channel-rules";
+import { saveReactionPolicy, type ReactionPolicy } from "./reactions-engine";
 import { summarizeTraceEvents, type CreationTraceEvent } from "./trace-log";
 
 interface AdeWorkspaceToolbarProps {
   channelRules: ChannelRulesProfile;
   onChangeChannelRules: (next: ChannelRulesProfile) => void;
+  reactionPolicy: ReactionPolicy;
+  onChangeReactionPolicy: (next: ReactionPolicy) => void;
   traceEvents: CreationTraceEvent[];
   onClearTrace?: () => void;
 }
@@ -22,6 +25,8 @@ interface AdeWorkspaceToolbarProps {
 export function AdeWorkspaceToolbar({
   channelRules,
   onChangeChannelRules,
+  reactionPolicy,
+  onChangeReactionPolicy,
   traceEvents,
   onClearTrace,
 }: AdeWorkspaceToolbarProps) {
@@ -109,6 +114,25 @@ export function AdeWorkspaceToolbar({
               </span>
             )}
             {openPanel === "trace" ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              const next = saveReactionPolicy({ autoHealScript: !reactionPolicy.autoHealScript });
+              onChangeReactionPolicy(next);
+            }}
+            title="借鉴 agent-orchestrator Reactions：质检 < 75 分或含禁词时自动回炉精修（最多 2 次，超过熔断交由人工）"
+            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 font-medium transition-colors ${
+              reactionPolicy.autoHealScript
+                ? "border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
+                : "border-[#E5E2DB] bg-[#FAF8F4] text-[#8C93A4] hover:text-[#17191D]"
+            }`}
+          >
+            <Zap className="h-3.5 w-3.5" />
+            <span>
+              质检自愈：{reactionPolicy.autoHealScript ? `开 (≤${reactionPolicy.maxRetries}次)` : "关"}
+            </span>
           </button>
         </div>
 

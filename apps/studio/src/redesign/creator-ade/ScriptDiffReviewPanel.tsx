@@ -21,14 +21,17 @@ interface ScriptDiffReviewPanelProps {
   articleDraft: string;
   deslopEngine?: string;
   deslopping: boolean;
+  healing?: boolean;
   resplitting: boolean;
   planning: boolean;
+  blockedReason?: string | null;
   extraForbiddenWords?: string[];
   checkpoints?: CreationCheckpoint[];
   onSaveCheckpoint?: () => void;
   onRestoreCheckpoint?: (checkpoint: CreationCheckpoint) => void;
   onChangeArticle: (next: string) => void;
   onRunDeslop: () => void;
+  onRunCriticHeal?: () => void;
   onApproveAndSplit: () => void;
 }
 
@@ -51,14 +54,17 @@ export function ScriptDiffReviewPanel({
   articleDraft,
   deslopEngine,
   deslopping,
+  healing = false,
   resplitting,
   planning,
+  blockedReason,
   extraForbiddenWords,
   checkpoints = [],
   onSaveCheckpoint,
   onRestoreCheckpoint,
   onChangeArticle,
   onRunDeslop,
+  onRunCriticHeal,
   onApproveAndSplit,
 }: ScriptDiffReviewPanelProps) {
   const [showDiff, setShowDiff] = useState(true);
@@ -178,27 +184,48 @@ export function ScriptDiffReviewPanel({
         </div>
       </div>
 
+      {/* 熔断升级人工提醒条（agent-orchestrator blocked 状态隔离） */}
+      {blockedReason && (
+        <div className="mb-2 flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-[11.5px] text-rose-800">
+          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-600" />
+          <span>{blockedReason}</span>
+        </div>
+      )}
+
       {/* 实时 4 维自动质检条（Traycer Peer-Review 风格，零额外 API 费用） */}
       {articleDraft.trim().length > 0 && (
         <div className="mb-2 rounded-xl border border-[#ECE8E0] bg-white px-2.5 py-2">
-          <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-            <span className={`rounded-full px-2 py-0.5 font-semibold ring-1 ${gradeClass}`}>
-              质检 {critic.grade} 级 · {critic.overallScore}/100
-            </span>
-            {critic.dimensions.map((dim) => (
-              <span
-                key={dim.id}
-                className={`rounded-full px-2 py-0.5 text-[10.5px] ${
-                  dim.status === "good"
-                    ? "bg-emerald-50/80 text-emerald-700"
-                    : dim.status === "warn"
-                      ? "bg-amber-50 text-amber-800"
-                      : "bg-rose-50 text-rose-700"
-                }`}
-              >
-                {dim.label} {dim.score}/{dim.maxScore} · {dim.note}
+          <div className="flex flex-wrap items-center justify-between gap-1.5 text-[11px]">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className={`rounded-full px-2 py-0.5 font-semibold ring-1 ${gradeClass}`}>
+                质检 {critic.grade} 级 · {critic.overallScore}/100
               </span>
-            ))}
+              {critic.dimensions.map((dim) => (
+                <span
+                  key={dim.id}
+                  className={`rounded-full px-2 py-0.5 text-[10.5px] ${
+                    dim.status === "good"
+                      ? "bg-emerald-50/80 text-emerald-700"
+                      : dim.status === "warn"
+                        ? "bg-amber-50 text-amber-800"
+                        : "bg-rose-50 text-rose-700"
+                  }`}
+                >
+                  {dim.label} {dim.score}/{dim.maxScore} · {dim.note}
+                </span>
+              ))}
+            </div>
+            {onRunCriticHeal && (critic.overallScore < 85 || critic.flaggedWords.length > 0) && (
+              <button
+                type="button"
+                disabled={healing || deslopping || planning}
+                onClick={onRunCriticHeal}
+                className="inline-flex h-6 items-center gap-1 rounded-md border border-[#FF7545]/50 bg-[#FFF8F4] px-2 text-[10.5px] font-medium text-[#D95525] hover:bg-[#FFF0E8] disabled:opacity-45"
+              >
+                {healing ? <Loader2 className="h-3 w-3 animate-spin" /> : <Sparkles className="h-3 w-3" />}
+                <span>{healing ? "自愈精修中…" : "一键质检自愈"}</span>
+              </button>
+            )}
           </div>
           {critic.suggestions.length > 0 && (
             <div className="mt-1.5 flex items-start gap-1.5 text-[11px] text-amber-800">

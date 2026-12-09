@@ -38,6 +38,8 @@ export interface CreatorFlowDraftRecord {
   checkpoints?: CreationCheckpoint[];
   /** Creation ADE 结构化执行轨迹（槽位/耗时/降级审计） */
   traceEvents?: CreationTraceEvent[];
+  /** Reactions 自愈引擎熔断原因（非空时正交活动态自动派生为 blocked） */
+  blockedReason?: string | null;
 }
 
 const MAX_DRAFTS = 30;

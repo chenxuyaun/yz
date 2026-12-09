@@ -4,7 +4,7 @@ import type { CreatorFlowDraftRecord } from "../creator-flow/creator-flow-store"
 import { revealVideo } from "../../lib/api-video";
 import { saiosAssetUrl } from "../../saios/saios-api";
 import type { BatchPlanProgress } from "./batch-planner";
-import { CREATION_STAGE_META, type CreationStage } from "./contracts";
+import { ACTIVITY_STATE_META, CREATION_STAGE_META, type CreationStage } from "./contracts";
 import { buildCreationKanbanColumns } from "./kanban-model";
 import { computeRetroSummary, type PublishRetroRecord } from "./retro-model";
 
@@ -170,9 +170,37 @@ export function CreationKanbanBoard({
                                 {task.finalVideoDuration.toFixed(0)}s
                               </span>
                             ) : null}
+                            {(() => {
+                              const act =
+                                batchPlanning && batchPlanProgress?.currentTopic === task.topic
+                                  ? "active"
+                                  : task.activity ?? "idle";
+                              const meta = ACTIVITY_STATE_META[act];
+                              const cls =
+                                meta.tone === "rose"
+                                  ? "bg-rose-50 text-rose-700 ring-1 ring-rose-200"
+                                  : meta.tone === "amber"
+                                    ? "bg-amber-50 text-amber-800"
+                                    : meta.tone === "blue"
+                                      ? "bg-sky-50 text-sky-700 animate-pulse"
+                                      : meta.tone === "emerald"
+                                        ? "bg-emerald-50 text-emerald-700"
+                                        : "bg-slate-100 text-slate-600";
+                              return (
+                                <span className={`rounded-full px-1.5 py-0.5 text-[9.5px] font-medium ${cls}`}>
+                                  {meta.label}
+                                </span>
+                              );
+                            })()}
                           </div>
                         </div>
                       </div>
+
+                      {task.blockedReason && (
+                        <div className="rounded-lg border border-rose-200 bg-rose-50/80 px-2 py-1 text-[10.5px] text-rose-700">
+                          熔断：{task.blockedReason}
+                        </div>
+                      )}
 
                       {draft?.retro && !editingThisRetro && (
                         <div className="rounded-lg bg-emerald-50/70 px-2 py-1 text-[10.5px] text-emerald-800">
