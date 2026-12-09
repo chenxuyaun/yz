@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowUpRight,
   BookOpen,
@@ -33,6 +33,7 @@ import {
 import { loadCrossMediaWorkspace } from "../core/works/work-adapters";
 import { saiosAssetUrl } from "../saios/saios-api";
 import { CreationKanbanBoard } from "./creator-ade/CreationKanbanBoard";
+import { runBacklogBatchPlan, type BatchPlanProgress } from "./creator-ade/batch-planner";
 import {
   deleteCreatorFlowDraft,
   listCreatorFlowDrafts,
@@ -167,6 +168,9 @@ export function LiveWorksPage({
   const [snapshot, setSnapshot] = useState<CrossMediaWorkspaceSnapshot | null>(null);
   const [creatorDrafts, setCreatorDrafts] = useState<CreatorFlowDraftRecord[]>([]);
   const [draftViewMode, setDraftViewMode] = useState<"kanban" | "grid">("kanban");
+  const [batchPlanning, setBatchPlanning] = useState(false);
+  const [batchPlanProgress, setBatchPlanProgress] = useState<BatchPlanProgress | null>(null);
+  const cancelBatchPlanRef = useRef(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [query, setQuery] = useState("");
@@ -355,6 +359,28 @@ export function LiveWorksPage({
                 <CreationKanbanBoard
                   drafts={creatorDrafts}
                   query={query}
+                  batchPlanning={batchPlanning}
+                  batchPlanProgress={batchPlanProgress}
+                  onStartBatchPlan={() => {
+                    if (batchPlanning) return;
+                    cancelBatchPlanRef.current = false;
+                    setBatchPlanning(true);
+                    void runBacklogBatchPlan(creatorDrafts, {
+                      saveDraft: async (updated) => {
+                        const next = await saveCreatorFlowDraft(updated);
+                        setCreatorDrafts(next);
+                        return next;
+                      },
+                      shouldCancel: () => cancelBatchPlanRef.current,
+                      onProgress: (p) => setBatchPlanProgress(p),
+                    }).finally(() => {
+                      setBatchPlanning(false);
+                      setBatchPlanProgress(null);
+                    });
+                  }}
+                  onStopBatchPlan={() => {
+                    cancelBatchPlanRef.current = true;
+                  }}
                   onOpenDraft={onOpenCreatorDraft}
                   onPublishDraft={onPublishCreatorDraft}
                   onDeleteDraft={(id) => {
@@ -362,6 +388,9 @@ export function LiveWorksPage({
                   }}
                   onChangeStage={(draft, nextStage) => {
                     void saveCreatorFlowDraft({ ...draft, adeStage: nextStage }).then(setCreatorDrafts);
+                  }}
+                  onSaveRetro={(draft, retro) => {
+                    void saveCreatorFlowDraft({ ...draft, adeStage: "published", retro }).then(setCreatorDrafts);
                   }}
                 />
               ) : (

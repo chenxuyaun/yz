@@ -5,6 +5,7 @@ import { getAppInfo } from "../../lib/api-jobs";
 import { readText, writeText } from "../../lib/api-files";
 import { inTauri } from "../../lib/api-base";
 import type { CreationStage } from "../creator-ade/contracts";
+import type { PublishRetroRecord } from "../creator-ade/retro-model";
 import type { CreatorPlatformId } from "./platform-presets";
 import type { CreatorContentPlan } from "./script-planner";
 
@@ -29,6 +30,8 @@ export interface CreatorFlowDraftRecord {
   lastCoverPath?: string | null;
   lastVoiceoverPath?: string | null;
   viralScore?: number | null;
+  /** 发布后真实数据复盘记录（播放/点赞/收藏/笔记） */
+  retro?: PublishRetroRecord | null;
 }
 
 const MAX_DRAFTS = 30;

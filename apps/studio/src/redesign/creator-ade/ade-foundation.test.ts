@@ -13,6 +13,8 @@ import {
 import { computeChineseTextDiff } from "./text-diff";
 import { executeProviderChain } from "./provider-registry";
 import { buildCreationKanbanColumns } from "./kanban-model";
+import { runBacklogBatchPlan } from "./batch-planner";
+import { computeRetroSummary } from "./retro-model";
 import { computeExactAlignedDurations } from "../creator-flow/tts-voiceover";
 
 function makeLegacyDraft(overrides: Partial<CreatorFlowDraftRecord> = {}): CreatorFlowDraftRecord {
@@ -172,5 +174,37 @@ describe("Creation ADE Foundation — Milestone 1 (task-machine & text-diff)", (
       audioStart += audioSegs[i];
       videoStart += shotDurs[i] - overlap;
     }
+  });
+
+  it("batch-plans backlog tasks into review_script with per-item error isolation", async () => {
+    const t1 = createBacklogTaskDraft({ topic: "选题1：正常完成", now: 1000 });
+    const t2 = createBacklogTaskDraft({ topic: "选题2：模拟失败", now: 2000 });
+    const saved: CreatorFlowDraftRecord[] = [];
+    const res = await runBacklogBatchPlan([t1, t2], {
+      generatePlan: async (inp) => {
+        if (inp.topic.includes("失败")) throw new Error("upstream error");
+        return buildFallbackCreatorPlan({ topic: inp.topic, shotCount: 5 });
+      },
+      saveDraft: async (d) => {
+        saved.push(d);
+        return saved;
+      },
+    });
+    expect(res.succeeded).toBe(1);
+    expect(res.failed).toBe(1);
+    expect(saved).toHaveLength(1);
+    expect(saved[0].adeStage).toBe("review_script");
+  });
+
+  it("aggregates real publish retro metrics accurately", () => {
+    const summary = computeRetroSummary([
+      { views: 10000, likes: 420, favorites: 250, note: "开头钩子强", recordedAt: 1 },
+      { views: 5000, likes: 180, favorites: 50, note: "中段偏长", recordedAt: 2 },
+      null,
+    ]);
+    expect(summary.publishedCount).toBe(2);
+    expect(summary.totalViews).toBe(15000);
+    expect(summary.totalFavorites).toBe(300);
+    expect(summary.avgSaveRatePct).toBe(2.0);
   });
 });
