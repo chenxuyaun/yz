@@ -1,5 +1,14 @@
-import { useCallback, useMemo, useState } from "react";
-import { AlertCircle, CheckCircle2, Inbox, Loader2, RefreshCw } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { AlertCircle, BarChart3, CheckCircle2, Inbox, Loader2, RefreshCw } from "lucide-react";
+import { computeOpsDiagnostics } from "../../redesign/ops-analytics/ops-analytics-analyzer";
+import {
+  listOpsRecords,
+  OPS_ANALYTICS_UPDATED_EVENT,
+} from "../../redesign/ops-analytics/ops-analytics-store";
+import {
+  formatCompactCount,
+  type OpsAnalyticsRecord,
+} from "../../redesign/ops-analytics/ops-analytics-types";
 import { CategoryFilters } from "./components/CategoryFilters";
 import { CommentSequelDialog } from "./components/CommentSequelDialog";
 import { CreateTopicDialog } from "./components/CreateTopicDialog";
@@ -69,6 +78,18 @@ export function TopicDiscoveryPage({
   const [commentSequelOpen, setCommentSequelOpen] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const [opsRecords, setOpsRecords] = useState<OpsAnalyticsRecord[]>([]);
+
+  useEffect(() => {
+    const sync = () => {
+      void listOpsRecords().then(setOpsRecords);
+    };
+    sync();
+    window.addEventListener(OPS_ANALYTICS_UPDATED_EVENT, sync);
+    return () => window.removeEventListener(OPS_ANALYTICS_UPDATED_EVENT, sync);
+  }, []);
+
+  const opsDiagnostics = useMemo(() => computeOpsDiagnostics(opsRecords), [opsRecords]);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -142,6 +163,39 @@ export function TopicDiscoveryPage({
             onOpenPasteLink={() => setPasteLinkOpen(true)}
             onOpenCreateTopic={() => setCreateOpen(true)}
           />
+
+          {/* 本号实战风向标（有真实运营复盘数据时浮现，帮你在挑热榜前先看清自己账号吃什么题材） */}
+          {opsDiagnostics.totalRecords > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#FFD9C7] bg-[#FFF8F4] px-4 py-2.5 text-[12px]">
+              <div className="flex flex-wrap items-center gap-2 text-[#17191D]">
+                <BarChart3 className="h-4 w-4 shrink-0 text-[#FF7545]" />
+                <span className="font-semibold">本号实战风向标：</span>
+                {opsDiagnostics.wechat.count > 0 && (
+                  <span className="rounded-full bg-white px-2 py-0.5 text-[11px] font-medium text-emerald-700 ring-1 ring-emerald-200">
+                    公众号均阅 {formatCompactCount(opsDiagnostics.wechat.avgViews)}
+                  </span>
+                )}
+                {opsDiagnostics.xhs.count > 0 && (
+                  <span className="rounded-full bg-white px-2 py-0.5 text-[11px] font-medium text-rose-700 ring-1 ring-rose-200">
+                    小红书均看 {formatCompactCount(opsDiagnostics.xhs.avgViews)}
+                    {opsDiagnostics.xhs.primaryRatePct !== null
+                      ? ` · 点击 ${opsDiagnostics.xhs.primaryRatePct}%`
+                      : ""}
+                  </span>
+                )}
+                {opsDiagnostics.kindComparison[0] && (
+                  <span className="text-[#525866]">
+                    优先挑「<strong>{opsDiagnostics.kindComparison[0].label}</strong>」类选题
+                  </span>
+                )}
+              </div>
+              {opsDiagnostics.keyTakeaways[0] && (
+                <span className="text-[11.5px] text-[#C84A1E]">
+                  {opsDiagnostics.keyTakeaways[0]}
+                </span>
+              )}
+            </div>
+          )}
 
           {/* 4.2 来源导航 Tab */}
           <SourceTabs

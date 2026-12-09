@@ -379,14 +379,47 @@ async fn cdp_call_async(
 /// 兼容现代 SPA 与主流创作平台（小红书/抖音/B站/公众号/知乎）的自定义组件按钮（如 `<xhs-publish-btn>`）、
 /// 非语义 clickable Tab（如 `.creator-tab`）与富文本编辑器（TipTap/ProseMirror/Quill）。
 const SNAPSHOT_JS: &str = r#"(() => {
-  const isVisible = (el) => {
-    const style = window.getComputedStyle(el);
+  const collectDocs = () => {
+    const list = [{ doc: document, win: window, ox: 0, oy: 0 }];
+    const queue = [{ doc: document, ox: 0, oy: 0, depth: 0 }];
+    while (queue.length > 0 && list.length < 12) {
+      const cur = queue.shift();
+      if (!cur || cur.depth >= 2) continue;
+      const iframes = cur.doc.querySelectorAll('iframe');
+      for (const ifr of iframes) {
+        try {
+          const rect = ifr.getBoundingClientRect();
+          if (rect.width < 12 || rect.height < 12) continue;
+          const idoc = ifr.contentDocument;
+          const iwin = ifr.contentWindow;
+          if (!idoc || !iwin || !idoc.body) continue;
+          const ox = cur.ox + rect.left;
+          const oy = cur.oy + rect.top;
+          list.push({ doc: idoc, win: iwin, ox, oy });
+          queue.push({ doc: idoc, ox, oy, depth: cur.depth + 1 });
+        } catch (_e) {
+          // 跨域 iframe 自动跳过，绝不抛错
+        }
+      }
+    }
+    return list;
+  };
+
+  const docFrames = collectDocs();
+  const isVisible = (el, win, oy) => {
+    const style = win.getComputedStyle(el);
     if (!style || style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity) === 0) return false;
     const rect = el.getBoundingClientRect();
     if (el.tagName === 'INPUT' && el.type === 'file') return true;
-    return rect.width >= 4 && rect.height >= 4 && rect.bottom >= -100 && rect.top <= window.innerHeight + 600;
+    const absTop = rect.top + oy;
+    const absBottom = rect.bottom + oy;
+    return rect.width >= 4 && rect.height >= 4 && absBottom >= -100 && absTop <= window.innerHeight + 600;
   };
-  document.querySelectorAll('[data-yc-ref]').forEach((n) => n.removeAttribute('data-yc-ref'));
+
+  for (const frame of docFrames) {
+    frame.doc.querySelectorAll('[data-yc-ref]').forEach((n) => n.removeAttribute('data-yc-ref'));
+  }
+
   const semanticSelector = [
     'a[href]',
     'button',
@@ -402,10 +435,9 @@ const SNAPSHOT_JS: &str = r#"(() => {
     '.ProseMirror',
     '.ql-editor'
   ].join(',');
-  const candidateSet = new Set(Array.from(document.querySelectorAll(semanticSelector)));
 
-  // 补充扫描主流创作平台常见的自定义 Web Component 按钮与可点击 Tab/按钮
-  const platformActionRe = /^(上传图文|上传视频|写长文|发播客|发布|发布笔记|立即发布|确认发布|发表|群发|投稿|立即投稿|暂存离开|存草稿|保存草稿|我知道了|下一步|确认|取消|完成|关联|添加话题|话题|原创声明|收起侧边栏|#[^\s]{1,18})$/;
+  // 补充扫描主流创作平台（小红书 / 微信公众号 / 抖音 / B站）常见的自定义 Web Component 与可点击 Tab/按钮
+  const platformActionRe = /^(上传图文|上传视频|写长文|写新图文|写新文章|图文消息|图片消息|新的创作|发播客|发布|发布笔记|立即发布|确认发布|发表|群发|保存并群发|投稿|立即投稿|暂存离开|存草稿|保存草稿|保存为草稿|草稿箱|内容分析|数据统计|单篇群发|从图片库选择|本地上传|添加封面|选择封面|预览|原创|我知道了|下一步|确认|取消|完成|关联|添加话题|话题|原创声明|收起侧边栏|#[^\s]{1,18})$/;
   const customSelector = [
     '[class*="creator-tab"]',
     '[class*="publish-btn"]',
@@ -413,27 +445,9 @@ const SNAPSHOT_JS: &str = r#"(() => {
     '[class*="d-button"]',
     '[class*="upload-btn"]',
     '[class*="submit-btn"]',
-    '[class*="tab-item"]'
+    '[class*="tab-item"]',
+    '[class*="weui-desktop-btn"]'
   ].join(',');
-  document.querySelectorAll(customSelector).forEach((el) => candidateSet.add(el));
-
-  for (const el of document.querySelectorAll('*')) {
-    const tag = (el.tagName || '').toLowerCase();
-    // 捕获关闭 Shadow DOM 的自定义组件按钮（例如小红书 <xhs-publish-btn>）
-    if (tag.includes('-') && /(publish|submit|btn|button|post|send|upload|tab)/i.test(tag)) {
-      candidateSet.add(el);
-      continue;
-    }
-    if (tag === 'div' || tag === 'span' || tag === 'li') {
-      if (el.children.length > 3) continue;
-      const txt = (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
-      if (!txt || txt.length > 20) continue;
-      const style = window.getComputedStyle(el);
-      if (style && style.cursor === 'pointer' && platformActionRe.test(txt)) {
-        candidateSet.add(el);
-      }
-    }
-  }
 
   const inferCustomLabel = (tag) => {
     if (/publish/i.test(tag)) return '发布 (' + tag + ')';
@@ -445,73 +459,111 @@ const SNAPSHOT_JS: &str = r#"(() => {
   const elements = [];
   const seenKeys = new Set();
   let seq = 1;
-  for (const el of candidateSet) {
-    if (elements.length >= 110) break;
-    if (!isVisible(el)) continue;
-    const rect = el.getBoundingClientRect();
-    const tag = (el.tagName || '').toLowerCase();
-    const inputType = tag === 'input' ? (el.getAttribute('type') || 'text').toLowerCase() : '';
-    const isFileInput = tag === 'input' && inputType === 'file';
-    const isCustomBtn = tag.includes('-') && /(publish|submit|btn|button|post|send|upload|tab)/i.test(tag);
-    const isRichEditor = Boolean(el.isContentEditable) || el.classList.contains('ProseMirror') || el.classList.contains('tiptap') || el.classList.contains('ql-editor');
-    const dataPh = (
-      el.getAttribute('placeholder') ||
-      el.getAttribute('data-placeholder') ||
-      (isRichEditor ? (el.querySelector('[data-placeholder]')?.getAttribute('data-placeholder') || '') : '')
-    ).replace(/\s+/g, ' ').trim();
-    let label = (
-      el.getAttribute('aria-label') ||
-      el.getAttribute('title') ||
-      el.innerText ||
-      el.textContent ||
-      dataPh ||
-      el.getAttribute('name') ||
-      ''
-    ).replace(/\s+/g, ' ').trim().slice(0, 80);
-    if (!label && isCustomBtn) {
-      label = inferCustomLabel(tag);
-    }
-    if (isRichEditor) {
-      const hint = dataPh || '输入正文内容';
-      label = label ? ('正文富文本编辑框: ' + label.slice(0, 50)) : ('正文富文本编辑框 (' + hint.slice(0, 40) + ')');
-    }
-    if (isFileInput) {
-      const acc = (el.getAttribute('accept') || '').trim();
-      if (!label) label = acc ? ('文件上传框 ' + acc.slice(0, 40)) : '文件上传框';
-    }
-    if (!label && !isFileInput && tag !== 'input' && tag !== 'textarea' && !isRichEditor) continue;
 
-    const cx = Math.round(rect.left + rect.width / 2);
-    const cy = Math.round(rect.top + rect.height / 2);
-    // 同坐标重叠父子节点去重（文件框永不去重）
-    if (!isFileInput) {
-      const key = label + '@' + Math.round(cx / 12) + ',' + Math.round(cy / 12);
-      if (seenKeys.has(key)) continue;
-      seenKeys.add(key);
+  for (const frame of docFrames) {
+    const { doc, win, ox, oy } = frame;
+    const candidateSet = new Set(Array.from(doc.querySelectorAll(semanticSelector)));
+    doc.querySelectorAll(customSelector).forEach((el) => candidateSet.add(el));
+    // 兼容微信公众号 UEditor iframe 内部 <body class="view" contenteditable="true">
+    if (doc !== document && doc.body && (doc.body.isContentEditable || doc.designMode === 'on')) {
+      candidateSet.add(doc.body);
     }
 
-    const refId = 'e' + seq++;
-    el.setAttribute('data-yc-ref', refId);
-    elements.push({
-      refId,
-      tag,
-      role: el.getAttribute('role') || (isCustomBtn ? 'button' : (isRichEditor ? 'textbox' : '')),
-      inputType,
-      label,
-      placeholder: (dataPh || (isFileInput ? (el.getAttribute('accept') || '') : '')).slice(0, 60),
-      value: (tag === 'input' || tag === 'textarea' || tag === 'select')
-        ? (inputType === 'password' ? '***' : String(el.value || '').slice(0, 60))
-        : (el.isContentEditable ? String(el.innerText || '').trim().slice(0, 60) : ''),
-      href: tag === 'a' ? String(el.getAttribute('href') || '').slice(0, 140) : '',
-      x: cx,
-      y: cy,
-      width: Math.round(rect.width),
-      height: Math.round(rect.height),
-      isFileInput,
-      disabled: Boolean(el.disabled || el.getAttribute('aria-disabled') === 'true')
-    });
+    for (const el of doc.querySelectorAll('*')) {
+      const tag = (el.tagName || '').toLowerCase();
+      // 捕获关闭 Shadow DOM 的自定义组件按钮（例如小红书 <xhs-publish-btn>）
+      if (tag.includes('-') && /(publish|submit|btn|button|post|send|upload|tab)/i.test(tag)) {
+        candidateSet.add(el);
+        continue;
+      }
+      if (tag === 'div' || tag === 'span' || tag === 'li') {
+        if (el.children.length > 3) continue;
+        const txt = (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
+        if (!txt || txt.length > 20) continue;
+        const style = win.getComputedStyle(el);
+        if (style && style.cursor === 'pointer' && platformActionRe.test(txt)) {
+          candidateSet.add(el);
+        }
+      }
+    }
+
+    for (const el of candidateSet) {
+      if (elements.length >= 110) break;
+      if (!isVisible(el, win, oy)) continue;
+      const rect = el.getBoundingClientRect();
+      const tag = (el.tagName || '').toLowerCase();
+      const inputType = tag === 'input' ? (el.getAttribute('type') || 'text').toLowerCase() : '';
+      const isFileInput = tag === 'input' && inputType === 'file';
+      const isCustomBtn = tag.includes('-') && /(publish|submit|btn|button|post|send|upload|tab)/i.test(tag);
+      const isRichEditor =
+        Boolean(el.isContentEditable) ||
+        (tag === 'body' && doc.designMode === 'on') ||
+        el.classList.contains('ProseMirror') ||
+        el.classList.contains('tiptap') ||
+        el.classList.contains('ql-editor');
+      const dataPh = (
+        el.getAttribute('placeholder') ||
+        el.getAttribute('data-placeholder') ||
+        (isRichEditor ? (el.querySelector('[data-placeholder]')?.getAttribute('data-placeholder') || '') : '')
+      ).replace(/\s+/g, ' ').trim();
+      let label = (
+        el.getAttribute('aria-label') ||
+        el.getAttribute('title') ||
+        el.innerText ||
+        el.textContent ||
+        dataPh ||
+        el.getAttribute('name') ||
+        ''
+      ).replace(/\s+/g, ' ').trim().slice(0, 80);
+      if (!label && isCustomBtn) {
+        label = inferCustomLabel(tag);
+      }
+      if (isRichEditor) {
+        const hint = dataPh || (doc !== document ? '公众号富文本编辑区(iframe)' : '输入正文内容');
+        label = label ? ('正文富文本编辑框: ' + label.slice(0, 50)) : ('正文富文本编辑框 (' + hint.slice(0, 40) + ')');
+      }
+      if (isFileInput) {
+        const acc = (el.getAttribute('accept') || '').trim();
+        if (!label) label = acc ? ('文件上传框 ' + acc.slice(0, 40)) : '文件上传框';
+      }
+      if (!label && !isFileInput && tag !== 'input' && tag !== 'textarea' && !isRichEditor) continue;
+
+      const cx = Math.round(rect.left + ox + rect.width / 2);
+      const cy = Math.round(rect.top + oy + rect.height / 2);
+      // 同坐标重叠父子节点去重（文件框永不去重）
+      if (!isFileInput) {
+        const key = label + '@' + Math.round(cx / 12) + ',' + Math.round(cy / 12);
+        if (seenKeys.has(key)) continue;
+        seenKeys.add(key);
+      }
+
+      const refId = 'e' + seq++;
+      el.setAttribute('data-yc-ref', refId);
+      elements.push({
+        refId,
+        tag,
+        role: el.getAttribute('role') || (isCustomBtn ? 'button' : (isRichEditor ? 'textbox' : '')),
+        inputType,
+        label,
+        placeholder: (dataPh || (isFileInput ? (el.getAttribute('accept') || '') : '')).slice(0, 60),
+        value: (tag === 'input' || tag === 'textarea' || tag === 'select')
+          ? (inputType === 'password' ? '***' : String(el.value || '').slice(0, 60))
+          : (isRichEditor ? String(el.innerText || '').trim().slice(0, 60) : ''),
+        href: tag === 'a' ? String(el.getAttribute('href') || '').slice(0, 140) : '',
+        x: cx,
+        y: cy,
+        width: Math.round(rect.width),
+        height: Math.round(rect.height),
+        isFileInput,
+        disabled: Boolean(el.disabled || el.getAttribute('aria-disabled') === 'true')
+      });
+    }
   }
-  const rawBody = document.body ? (document.body.innerText || '') : '';
+
+  const rawTextParts = docFrames
+    .map((f) => (f.doc.body ? (f.doc.body.innerText || '') : ''))
+    .filter((s) => s.trim().length > 0);
+  const rawBody = rawTextParts.join('\n\n');
   const bodyText = rawBody
     .replace(/\r\n/g, '\n')
     .replace(/[ \f\v]+/g, ' ')
@@ -540,8 +592,24 @@ fn build_resolve_ref_js(ref_id: &str) -> String {
     let ref_json = serde_json::to_string(ref_id).unwrap_or_else(|_| "\"\"".to_owned());
     format!(
         r#"(() => {{
-  const el = document.querySelector('[data-yc-ref=' + {ref_json} + ']');
-  if (!el) return {{ found: false }};
+  const findRef = (rootDoc, ox, oy, depth) => {{
+    const direct = rootDoc.querySelector('[data-yc-ref=' + {ref_json} + ']');
+    if (direct) return {{ el: direct, ox, oy }};
+    if (depth >= 2) return null;
+    for (const ifr of rootDoc.querySelectorAll('iframe')) {{
+      try {{
+        const idoc = ifr.contentDocument;
+        if (!idoc) continue;
+        const r = ifr.getBoundingClientRect();
+        const found = findRef(idoc, ox + r.left, oy + r.top, depth + 1);
+        if (found) return found;
+      }} catch (_e) {{}}
+    }}
+    return null;
+  }};
+  const hit = findRef(document, 0, 0, 0);
+  if (!hit) return {{ found: false }};
+  const {{ el, ox, oy }} = hit;
   el.scrollIntoView({{ block: 'center', inline: 'center', behavior: 'instant' }});
   const rect = el.getBoundingClientRect();
   const tag = (el.tagName || '').toLowerCase();
@@ -550,9 +618,9 @@ fn build_resolve_ref_js(ref_id: &str) -> String {
   return {{
     found: true,
     tag,
-    isContentEditable: Boolean(el.isContentEditable),
-    x: rect.left + rect.width / 2 + xOffset,
-    y: rect.top + rect.height / 2,
+    isContentEditable: Boolean(el.isContentEditable) || (tag === 'body' && el.ownerDocument?.designMode === 'on'),
+    x: rect.left + ox + rect.width / 2 + xOffset,
+    y: rect.top + oy + rect.height / 2,
     width: rect.width,
     height: rect.height
   }};
@@ -564,23 +632,42 @@ fn build_focus_and_clear_js(ref_id: &str, clear: bool) -> String {
     let ref_json = serde_json::to_string(ref_id).unwrap_or_else(|_| "\"\"".to_owned());
     format!(
         r#"(() => {{
-  const el = document.querySelector('[data-yc-ref=' + {ref_json} + ']');
-  if (!el) return {{ found: false }};
+  const findRef = (rootDoc, ox, oy, depth) => {{
+    const direct = rootDoc.querySelector('[data-yc-ref=' + {ref_json} + ']');
+    if (direct) return {{ el: direct, ox, oy }};
+    if (depth >= 2) return null;
+    for (const ifr of rootDoc.querySelectorAll('iframe')) {{
+      try {{
+        const idoc = ifr.contentDocument;
+        if (!idoc) continue;
+        const r = ifr.getBoundingClientRect();
+        const found = findRef(idoc, ox + r.left, oy + r.top, depth + 1);
+        if (found) return found;
+      }} catch (_e) {{}}
+    }}
+    return null;
+  }};
+  const hit = findRef(document, 0, 0, 0);
+  if (!hit) return {{ found: false }};
+  const {{ el, ox, oy }} = hit;
+  const ownerDoc = el.ownerDocument || document;
+  const ownerWin = ownerDoc.defaultView || window;
   el.scrollIntoView({{ block: 'center', inline: 'center', behavior: 'instant' }});
-  const wasFocused = document.activeElement === el || el.contains(document.activeElement);
+  const wasFocused = ownerDoc.activeElement === el || el.contains(ownerDoc.activeElement);
   el.focus();
+  const isEditable = Boolean(el.isContentEditable) || ((el.tagName || '').toLowerCase() === 'body' && ownerDoc.designMode === 'on');
   if ({clear}) {{
     if ('value' in el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA')) {{
-      const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+      const proto = el.tagName === 'TEXTAREA' ? ownerWin.HTMLTextAreaElement.prototype : ownerWin.HTMLInputElement.prototype;
       const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
       if (setter) setter.call(el, '');
       else el.value = '';
       el.dispatchEvent(new Event('input', {{ bubbles: true }}));
       el.dispatchEvent(new Event('change', {{ bubbles: true }}));
-    }} else if (el.isContentEditable) {{
+    }} else if (isEditable) {{
       try {{
-        document.execCommand('selectAll', false, null);
-        document.execCommand('delete', false, null);
+        ownerDoc.execCommand('selectAll', false, null);
+        ownerDoc.execCommand('delete', false, null);
       }} catch (_e) {{}}
       if ((el.innerText || '').trim().length > 0) {{
         el.innerHTML = '';
@@ -588,18 +675,18 @@ fn build_focus_and_clear_js(ref_id: &str, clear: bool) -> String {
       el.dispatchEvent(new Event('input', {{ bubbles: true }}));
     }}
   }} else {{
-    // 追加模式：严禁跳到正文中间，强制将选区折叠到最末尾（兼容 TipTap/ProseMirror/Quill 与原生输入框）
+    // 追加模式：严禁跳到正文中间，强制将选区折叠到最末尾（兼容 TipTap/ProseMirror/Quill/UEditor iframe 与原生输入框）
     if ('value' in el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA')) {{
       const len = String(el.value || '').length;
       if (typeof el.setSelectionRange === 'function') {{
         el.setSelectionRange(len, len);
       }}
-    }} else if (el.isContentEditable) {{
+    }} else if (isEditable) {{
       try {{
-        const range = document.createRange();
+        const range = ownerDoc.createRange();
         range.selectNodeContents(el);
         range.collapse(false);
-        const sel = window.getSelection();
+        const sel = ownerWin.getSelection();
         if (sel) {{
           sel.removeAllRanges();
           sel.addRange(range);
@@ -611,9 +698,9 @@ fn build_focus_and_clear_js(ref_id: &str, clear: bool) -> String {
   return {{
     found: true,
     wasFocused,
-    isContentEditable: Boolean(el.isContentEditable),
-    x: rect.left + Math.min(32, rect.width / 2),
-    y: rect.top + Math.min(22, rect.height / 2)
+    isContentEditable: isEditable,
+    x: rect.left + ox + Math.min(32, rect.width / 2),
+    y: rect.top + oy + Math.min(22, rect.height / 2)
   }};
 }})()"#
     )

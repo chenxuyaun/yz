@@ -78,6 +78,12 @@ import {
   type EditorialDeck,
   type EditorialLayoutId,
 } from "./editorial-studio/editorial-types";
+import {
+  BUILTIN_CHANNEL_PRESETS,
+  loadChannelRules,
+  saveChannelRules,
+  type ChannelRulesProfile,
+} from "./creator-ade/channel-rules";
 import { computeOpsDiagnostics } from "./ops-analytics/ops-analytics-analyzer";
 import { listOpsRecords, OPS_ANALYTICS_UPDATED_EVENT } from "./ops-analytics/ops-analytics-store";
 import type { OpsAnalyticsRecord } from "./ops-analytics/ops-analytics-types";
@@ -130,6 +136,8 @@ export function LiveEditorialStudioPage({
   const [factSummary, setFactSummary] = useState("");
   const [opsRecords, setOpsRecords] = useState<OpsAnalyticsRecord[]>([]);
   const [useOpsFeedback, setUseOpsFeedback] = useState(true);
+  const [channelRules, setChannelRules] = useState<ChannelRulesProfile>(() => loadChannelRules());
+  const [editingChannelRules, setEditingChannelRules] = useState(false);
 
   useEffect(() => {
     const syncOps = () => {
@@ -807,8 +815,108 @@ export function LiveEditorialStudioPage({
               className="mt-2 w-full rounded-xl border border-[#ECE8E0] bg-[#FAF8F4] px-3 py-2 text-[12px] outline-none focus:border-[#17191D] focus:bg-white"
             />
 
-            {/* 运营复盘战绩自动反哺条 */}
-            <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#EFECE5] bg-[#FAF8F4] px-3 py-2 text-[11.5px]">
+            {/* 频道人设宪法 + 运营复盘战绩双引擎条 */}
+            <div className="mt-2 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#EFECE5] bg-[#FAF8F4] px-3 py-2 text-[11.5px]">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="rounded-md bg-[#17191D] px-2 py-0.5 text-[10.5px] font-semibold text-white">
+                    频道人设
+                  </span>
+                  <span className="font-medium text-[#17191D]">{channelRules.name}</span>
+                  <span className="hidden text-[#777B83] md:inline">
+                    · {channelRules.tone.slice(0, 26)}
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {BUILTIN_CHANNEL_PRESETS.map((preset) => (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      onClick={() => {
+                        const saved = saveChannelRules(preset);
+                        setChannelRules(saved);
+                        showToast(`已切换频道人设：${saved.name}`);
+                      }}
+                      className={`rounded-full px-2 py-0.5 text-[10.5px] font-medium transition ${
+                        channelRules.id === preset.id
+                          ? "bg-[#17191D] text-white"
+                          : "border border-[#E5E2DB] bg-white text-[#525866] hover:border-[#17191D]"
+                      }`}
+                    >
+                      {preset.name.split("·")[0].trim()}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    onClick={() => setEditingChannelRules((v) => !v)}
+                    className="rounded-full border border-[#E5E2DB] bg-white px-2.5 py-0.5 text-[10.5px] font-medium text-[#D95525] hover:border-[#FF7545]"
+                  >
+                    {editingChannelRules ? "收起人设" : "自定义人设"}
+                  </button>
+                </div>
+              </div>
+
+              {editingChannelRules && (
+                <div className="grid grid-cols-1 gap-2 rounded-xl border border-[#E5E2DB] bg-white p-3 text-[11.5px] sm:grid-cols-2">
+                  <label className="space-y-1">
+                    <span className="text-[11px] font-medium text-[#525866]">频道定位名</span>
+                    <input
+                      value={channelRules.name}
+                      onChange={(e) =>
+                        setChannelRules((prev) =>
+                          saveChannelRules({ ...prev, id: "custom", name: e.target.value }),
+                        )
+                      }
+                      className="h-8 w-full rounded-lg border border-[#E5E2DB] bg-[#FAF8F4] px-2.5 text-[12px]"
+                    />
+                  </label>
+                  <label className="space-y-1">
+                    <span className="text-[11px] font-medium text-[#525866]">目标读者</span>
+                    <input
+                      value={channelRules.audience}
+                      onChange={(e) =>
+                        setChannelRules((prev) =>
+                          saveChannelRules({ ...prev, id: "custom", audience: e.target.value }),
+                        )
+                      }
+                      className="h-8 w-full rounded-lg border border-[#E5E2DB] bg-[#FAF8F4] px-2.5 text-[12px]"
+                    />
+                  </label>
+                  <label className="space-y-1">
+                    <span className="text-[11px] font-medium text-[#525866]">文风口吻</span>
+                    <input
+                      value={channelRules.tone}
+                      onChange={(e) =>
+                        setChannelRules((prev) =>
+                          saveChannelRules({ ...prev, id: "custom", tone: e.target.value }),
+                        )
+                      }
+                      className="h-8 w-full rounded-lg border border-[#E5E2DB] bg-[#FAF8F4] px-2.5 text-[12px]"
+                    />
+                  </label>
+                  <label className="space-y-1">
+                    <span className="text-[11px] font-medium text-[#525866]">禁用词（空格或顿号分隔）</span>
+                    <input
+                      value={channelRules.forbiddenWords.join("、")}
+                      onChange={(e) =>
+                        setChannelRules((prev) =>
+                          saveChannelRules({
+                            ...prev,
+                            id: "custom",
+                            forbiddenWords: e.target.value
+                              .split(/[\s,，、]+/)
+                              .map((w) => w.trim())
+                              .filter(Boolean),
+                          }),
+                        )
+                      }
+                      className="h-8 w-full rounded-lg border border-[#E5E2DB] bg-[#FAF8F4] px-2.5 text-[12px]"
+                    />
+                  </label>
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#EFECE5] bg-[#FAF8F4] px-3 py-2 text-[11.5px]">
               {opsDiagnostics.totalRecords > 0 ? (
                 <>
                   <label className="flex cursor-pointer items-center gap-2 text-[#17191D]">
@@ -848,6 +956,7 @@ export function LiveEditorialStudioPage({
                   尚无运营复盘数据 · 打开「04 平台发布」点「读取当前页数据」或去「03 作品资产 → 运营复盘」导入后，构思时将自动参考你的真实战绩
                 </span>
               )}
+              </div>
             </div>
 
             {angles.length > 0 && (
