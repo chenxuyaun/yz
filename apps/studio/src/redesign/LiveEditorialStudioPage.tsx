@@ -218,7 +218,7 @@ export function LiveEditorialStudioPage({
     setBuildingDeck(true);
     showToast(`正在按「${angle.tag}」生成 6 页杂志图文…`);
     try {
-      const created = await generateEditorialDeckFromAngle({
+      const { deck: created, usedFallback } = await generateEditorialDeckFromAngle({
         topic: ideaInput.trim() || angle.coverTitle.replace(/\n/g, ""),
         angle,
         extraContext: extraMaterial,
@@ -231,7 +231,11 @@ export function LiveEditorialStudioPage({
       const saved = await saveEditorialDeck(created);
       setSavedDecks(saved);
       onDecksChangedRef.current?.();
-      showToast("6 页杂志图文已生成，点击任意一页即可直接微调。");
+      showToast(
+        usedFallback
+          ? "对话模型返回超时，已基于查证事实生成基础专题页（可点右侧局部重写润色）。"
+          : `${created.pages.length} 页杂志图文已生成，点击任意一页即可直接微调。`,
+      );
     } finally {
       setBuildingDeck(false);
     }
@@ -282,6 +286,7 @@ export function LiveEditorialStudioPage({
       const res = await generateEditorialPageWithHandrawStyle({
         page: currentPage,
         deckTopic: deck.topic,
+        pageIndex: activeIndex,
         styleId: activeHandrawStyle.id,
         layoutId: deck.handrawLayoutId,
         colorId: deck.handrawColorId,
@@ -334,6 +339,7 @@ export function LiveEditorialStudioPage({
           const res = await generateEditorialPageWithHandrawStyle({
             page: targetPage,
             deckTopic: deck.topic,
+            pageIndex: i,
             styleId: activeHandrawStyle.id,
             layoutId: deck.handrawLayoutId,
             colorId: deck.handrawColorId,

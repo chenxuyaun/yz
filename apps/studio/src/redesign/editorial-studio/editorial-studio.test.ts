@@ -6,7 +6,12 @@ import {
   EDITORIAL_THEMES,
   getEditorialTheme,
 } from "./editorial-types";
-import { buildFallbackAngles, sanitizeEditorialText } from "./editorial-planner";
+import {
+  buildFallbackAngles,
+  detectEditorialContentKind,
+  parseStructuredEditorialBlocks,
+  sanitizeEditorialText,
+} from "./editorial-planner";
 import {
   compileEditorialPageHandrawPrompt,
   convertPageLayoutPreservingContent,
@@ -75,15 +80,73 @@ describe("Editorial Studio — Magazine & Swiss Social Card Engine", () => {
     expect(illusPrompt.prompt).toContain("漠河");
     expect(illusPrompt.prompt).toContain("仅用于参考画风");
 
-    // Graphic-text mode includes title + graphic-text integration
+    // Graphic-text mode includes title + graphic-text integration, AND never dumps tutorial checklist onto news cover!
     const fullCardPrompt = compileEditorialPageHandrawPrompt({
       page: cover,
       deckTopic: "黑龙江漠河-40℃冻冒烟了",
+      pageIndex: 0,
       styleId: styles[0].id,
       mode: "graphic-text",
       hasStyleReferenceImage: true,
     });
     expect(fullCardPrompt.prompt).toContain("零下40℃的雾");
     expect(fullCardPrompt.prompt).toContain("图文一体");
+    expect(fullCardPrompt.prompt).not.toContain("冰雾形成");
+    expect(fullCardPrompt.negativePrompt).toContain("教程步骤");
+  });
+
+  it("classifies news vs practical topics and parses delimiter-based editorial blocks reliably without JSON fragility", () => {
+    expect(detectEditorialContentKind("美众院议员集体为遇害中国厨师默哀")).toBe("story-news");
+    expect(detectEditorialContentKind("普通人如何做好小红书图文排版攻略")).toBe("practical-guide");
+
+    const newsAngles = buildFallbackAngles("美众院议员集体为遇害中国厨师默哀");
+    expect(JSON.stringify(newsAngles)).not.toContain("照抄");
+    expect(JSON.stringify(newsAngles)).not.toContain("避坑");
+
+    const rawBlocks = `
+=== PAGE 1 ===
+LAYOUT: cover
+KICKER: VOL.01 · 一分钟默哀
+TITLE: 众议院全体起立\\n为一位中国厨师
+SUBTITLE: 42岁、纽约地铁、一名普通厨师的名字被写进国会记录。
+SCENE: 肃穆的国会大厅里，众人静立低头默哀，一束暖光洒在空荡的木桌上
+FOOTER: 左滑阅读完整纪实 →
+
+=== PAGE 2 ===
+LAYOUT: evidence
+KICKER: PART 02 · 现场一幕
+TITLE: 当地时间12月8日的静默
+SUBTITLE: 议员们放下手头议程，起立默哀整整一分钟。
+SCENE: 国会大厅的逆光群像剪影与柔和微光
+- 议程暂停：现场记录下全体起立的瞬间
+- 社区回声：华裔社区与同行纷纷发声悼念
+FOOTER: 据公开报道整理
+
+=== PAGE 3 ===
+LAYOUT: quote
+KICKER: FINALE · 尾声
+TITLE: 「一个普通劳动者的名字，值得被认真记住。」
+SUBTITLE: 公共记忆的温度，在于不让任何一个无辜生命被轻描淡写。
+BODY: 愿他在远方安息，也愿每一份勤恳生活都能被温柔保护。
+SCENE: 纽约清晨微光中的街角小餐馆与一盏暖灯
+FOOTER: 云章纪实手记
+
+=== POST ===
+POST_TITLE: 众议院全体起立，为一位42岁中国厨师默哀
+POST_BODY: 放下情绪转述，用 3 页静谧手绘记下这一幕。
+POST_TAGS: 真实故事 人物纪实 深度观察
+`;
+
+    const parsed = parseStructuredEditorialBlocks(rawBlocks, {
+      topic: "美众院议员集体为遇害中国厨师默哀",
+      angle: newsAngles[0],
+    });
+    expect(parsed).not.toBeNull();
+    expect(parsed?.pages).toHaveLength(3);
+    expect(parsed?.pages[0].title).toContain("众议院全体起立");
+    expect(parsed?.pages[0].imagePrompt).toContain("国会大厅");
+    expect(parsed?.postTitle).toContain("中国厨师默哀");
+    expect(JSON.stringify(parsed)).not.toContain("先避坑");
+    expect(JSON.stringify(parsed)).not.toContain("照着做的");
   });
 });

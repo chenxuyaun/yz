@@ -15,6 +15,7 @@ import { saiosRpc } from "../../saios/saios-api";
 import { generateHandrawImage } from "../handraw/handraw-api";
 import { buildHandrawPrompt } from "../handraw/handraw-engine";
 import { defaultRecipeConfig } from "../handraw/handraw-store";
+import { detectEditorialContentKind } from "./editorial-planner";
 import type {
   EditorialCardPage,
   EditorialLayoutId,
@@ -98,6 +99,7 @@ export type EditorialHandrawMode = "illustration" | "graphic-text";
 export function compileEditorialPageHandrawPrompt(input: {
   page: EditorialCardPage;
   deckTopic: string;
+  pageIndex?: number;
   styleId: string;
   layoutId?: string;
   colorId?: string;
@@ -106,33 +108,77 @@ export function compileEditorialPageHandrawPrompt(input: {
 }): { prompt: string; negativePrompt: string; style: HandrawStyleResource } {
   const style = resolveHandrawStyle(input.styleId);
   const { page, deckTopic, mode } = input;
+  const contentKind = detectEditorialContentKind(deckTopic, page.kicker);
+  const isCover = input.pageIndex === 0 || page.layout === "cover";
 
-  const bulletSummary = [
-    ...(page.items ?? []).slice(0, 4).map((it) => `${it.title}（${it.detail}）`),
-    ...(page.comparisons ?? []).slice(0, 3).map((c) => `误区：${c.left} vs 正解：${c.right}`),
-    ...(page.metrics ?? []).slice(0, 3).map((m) => `${m.label} ${m.valueText}`),
-  ]
-    .filter(Boolean)
-    .join("；");
+  // 严格按当前页实际结构提取精炼文字，绝不把旧版式残留的 items/comparisons/metrics 全混在一页里！
+  let conciseCopyBlock = "";
+  if (isCover) {
+    // 封面只留主标题 + 1 句副标，绝不把清单或百分比塞进封面画成教程
+    conciseCopyBlock = "";
+  } else if (page.layout === "comparison" && page.comparisons?.length) {
+    conciseCopyBlock = page.comparisons
+      .slice(0, 3)
+      .map((c) => `${page.leftHeading || "视角A"}：${c.left} ｜ ${page.rightHeading || "视角B"}：${c.right}`)
+      .join("；");
+  } else if (page.layout === "data" && page.metrics?.length) {
+    conciseCopyBlock = [
+      page.bigStat ? `核心数字：${page.bigStat}（${page.bigStatLabel || ""}）` : "",
+      ...page.metrics.slice(0, 3).map((m) => `${m.label} ${m.valueText}`),
+    ]
+      .filter(Boolean)
+      .join("；");
+  } else if (page.layout === "quote") {
+    conciseCopyBlock = page.body || "";
+  } else if (page.items?.length) {
+    conciseCopyBlock = page.items
+      .slice(0, 3)
+      .map((it) => `${it.title}：${it.detail}`)
+      .join("；");
+  } else if (page.comparisons?.length) {
+    conciseCopyBlock = page.comparisons
+      .slice(0, 2)
+      .map((c) => `${c.left} → ${c.right}`)
+      .join("；");
+  } else if (page.body) {
+    conciseCopyBlock = page.body;
+  }
+
+  const sceneCue = page.imagePrompt?.trim()
+    ? `核心视觉场景：${page.imagePrompt.trim()}`
+    : `核心视觉场景：紧扣「${deckTopic}」与「${page.title.replace(/\n/g, " ")}」的具象人物/环境故事画面`;
+
+  const cardRole =
+    isCover
+      ? contentKind === "story-news"
+        ? "杂志特稿 3:4 竖版手绘封面海报（大幅电影感主插画占画幅 70% 以上，只排版醒目主标题和 1 句简短导语，留白呼吸，严禁画成教程清单、步骤框、百分比进度条或打勾符号）"
+        : "杂志感 3:4 竖版手绘封面海报（主视觉插画 + 简洁大标题与副标，留白干净）"
+      : contentKind === "story-news"
+        ? "杂志纪实 3:4 竖版手绘插画叙事页（以富有叙事感与情感温度的大幅手绘场景为主体占 65% 以上，少量克制文字自然融入留白，严禁画成教程步骤、避坑指南、对错打勾表、进度条或流程图）"
+        : "杂志感 3:4 竖版手绘信息图卡片（图文一体、层次清晰、留白透气）";
 
   const themeDescription =
     mode === "graphic-text"
       ? [
-          `小红书 3:4 竖版手绘信息图卡片，主题：${deckTopic}`,
-          `画面大标题：「${page.title.replace(/\n/g, " ")}」`,
+          cardRole,
+          sceneCue,
+          `画面主标题：「${page.title.replace(/\n/g, " ")}」`,
           page.subtitle ? `副标题：${page.subtitle}` : "",
-          bulletSummary ? `核心图文要点：${bulletSummary}` : "",
-          page.body ? `结尾金句：${page.body}` : "",
+          conciseCopyBlock ? `少量画面正文：${conciseCopyBlock}` : "",
         ]
           .filter(Boolean)
           .join("。")
       : [
-          page.imagePrompt?.trim() || `${deckTopic}：${page.title.replace(/\n/g, " ")}`,
-          page.subtitle ? `场景氛围：${page.subtitle}` : "",
-          "构图干净克制，主体明确，画面中不要出现任何文字、字母或水印",
+          sceneCue,
+          page.subtitle ? `情绪氛围：${page.subtitle}` : "",
+          "纯手绘叙事插画，主体明确、构图克制高级，画面中不要出现任何文字、字母、数字或水印",
         ]
           .filter(Boolean)
           .join("。");
+
+  // 纪实新闻或封面未手动指定图型时，不强塞社媒干货卡图型，让杂志海报构图自然呼吸
+  const defaultLayoutForGraphicText =
+    contentKind === "story-news" || isCover ? FREE_LAYOUT_ID : "SC-001";
 
   const built = buildHandrawPrompt({
     theme: themeDescription,
@@ -140,12 +186,12 @@ export function compileEditorialPageHandrawPrompt(input: {
     config: {
       ...defaultRecipeConfig(),
       styleId: style.id,
-      layoutId: input.layoutId?.trim() || (mode === "graphic-text" ? "SC-001" : FREE_LAYOUT_ID),
+      layoutId: input.layoutId?.trim() || (mode === "graphic-text" ? defaultLayoutForGraphicText : FREE_LAYOUT_ID),
       colorIds: input.colorId?.trim() ? [input.colorId.trim()] : [],
       ratio: mode === "graphic-text" ? "3:4" : "4:3",
       mode: mode === "graphic-text" ? "graphic-text" : "pure-image",
       useReferenceIsolation: input.hasStyleReferenceImage,
-      whitespace: "均衡透气",
+      whitespace: contentKind === "story-news" ? "大面积留白" : "均衡透气",
       text: mode === "graphic-text" ? page.title.replace(/\n/g, " ") : "",
       language: "zh",
     },
@@ -165,7 +211,9 @@ export function compileEditorialPageHandrawPrompt(input: {
     prompt: finalPrompt,
     negativePrompt:
       mode === "graphic-text"
-        ? "水印, 二维码, 错别字, 畸变, 模糊低清, 廉价塑料质感"
+        ? contentKind === "story-news"
+          ? "教程步骤, 避坑清单, 流程图, 进度条, 百分比柱状图, 打勾复选框, 密密麻麻的小字, 水印, 错别字, 畸变"
+          : "水印, 二维码, 错别字, 畸变, 模糊低清, 廉价塑料质感"
         : "文字, 字母, 数字, 水印, 签名, 畸变, 廉价塑料3D",
     style,
   };
@@ -177,6 +225,7 @@ export function compileEditorialPageHandrawPrompt(input: {
 export async function generateEditorialPageWithHandrawStyle(input: {
   page: EditorialCardPage;
   deckTopic: string;
+  pageIndex?: number;
   styleId: string;
   layoutId?: string;
   colorId?: string;
@@ -189,6 +238,7 @@ export async function generateEditorialPageWithHandrawStyle(input: {
   const compiled = compileEditorialPageHandrawPrompt({
     page: input.page,
     deckTopic: input.deckTopic,
+    pageIndex: input.pageIndex,
     styleId: input.styleId,
     layoutId: input.layoutId,
     colorId: input.colorId,
