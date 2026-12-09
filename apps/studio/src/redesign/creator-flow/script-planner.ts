@@ -60,6 +60,8 @@ export interface CreatorContentPlan {
   source: "llm" | "fallback";
   /** 第 1 步联网查证到的真实事实条目（供核对，防编造） */
   researchFacts?: TopicResearchItem[];
+  /** 第 2 步大模型初稿（去 AI 味之前，供 Diff 审校面板高亮对比） */
+  rawArticleDraft?: string;
   /** 第 2/3 步生成的完整口播原稿/去 AI 味定稿（用户可先改文章再拆镜） */
   articleDraft?: string;
   /** 去 AI 味改写引擎标识（ronghua-160 | llm-deslop | local） */
@@ -599,6 +601,7 @@ export async function deslopArticleText(
 export async function splitArticleIntoCreatorPlan(input: {
   topic: string;
   article: string;
+  rawArticle?: string;
   research?: TopicResearchPacket;
   primaryPlatform: CreatorPlatformId;
   platforms: CreatorPlatformId[];
@@ -650,6 +653,7 @@ export async function splitArticleIntoCreatorPlan(input: {
         return {
           ...parsed,
           researchFacts: input.research?.items ?? [],
+          rawArticleDraft: input.rawArticle?.trim() || input.article.trim(),
           articleDraft: input.article.trim(),
           deslopEngine: input.deslopEngine,
         };
@@ -687,6 +691,7 @@ export async function splitArticleIntoCreatorPlan(input: {
   return {
     ...fallback,
     researchFacts: input.research?.items ?? [],
+    rawArticleDraft: input.rawArticle?.trim() || input.article.trim(),
     articleDraft: input.article.trim(),
     deslopEngine: input.deslopEngine,
   };
@@ -741,6 +746,7 @@ export async function generateCreatorContentPlan(input: {
     return splitArticleIntoCreatorPlan({
       topic: input.topic,
       article: deslopped.text,
+      rawArticle: rawArticle,
       research,
       primaryPlatform: input.primaryPlatform,
       platforms: input.platforms,

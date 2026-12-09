@@ -75,6 +75,7 @@ import {
   SHOT_SCALE_META,
 } from "./creator-flow/style-packs";
 import { AI_DIRECTORS, getAiDirectorById } from "./creator-flow/ai-directors";
+import { ScriptDiffReviewPanel } from "./creator-ade/ScriptDiffReviewPanel";
 import { synthesizeCreatorVoiceover } from "./creator-flow/tts-voiceover";
 import { scoreCreatorPlan } from "./creator-flow/viral-scorer";
 
@@ -614,6 +615,7 @@ export function LiveCreatorFlowPage({
       const next = await splitArticleIntoCreatorPlan({
         topic: topic.trim() || plan.topic,
         article,
+        rawArticle: plan.rawArticleDraft || article,
         research: {
           query: topic.trim() || plan.topic,
           source: "cached",
@@ -1725,68 +1727,20 @@ export function LiveCreatorFlowPage({
                   </div>
                 ) : (
                   <>
-                    <div className="mb-4 rounded-2xl border border-[#EFECE6] bg-[#FAF8F4] p-3.5">
-                        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-                          <div className="flex items-center gap-2">
-                            <span className="text-[12.5px] font-semibold text-[#17191D]">
-                              ① 查证事实 &amp; ②③ 完整口播定稿（先改文章，再拆镜）
-                            </span>
-                            {plan.researchFacts && plan.researchFacts.length > 0 && (
-                              <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10.5px] font-medium text-emerald-700 ring-1 ring-emerald-200">
-                                已联网查证 {plan.researchFacts.length} 条资料
-                              </span>
-                            )}
-                            {plan.deslopEngine && (
-                              <span className="rounded-full bg-[#FFF0E8] px-2 py-0.5 text-[10.5px] font-medium text-[#D95525] ring-1 ring-[#FFD9C7]">
-                                {plan.deslopEngine === "ronghua-160"
-                                  ? "160 服务器去 AI 味"
-                                  : plan.deslopEngine === "llm-deslop"
-                                    ? "深度去 AI 味"
-                                    : "反套话清理"}
-                              </span>
-                            )}
-                          </div>
-                          <div className="flex items-center gap-1.5">
-                            <button
-                              type="button"
-                              disabled={desloppingArticle || planning}
-                              onClick={() => { void handleDeslopArticle(); }}
-                              className="inline-flex h-7 items-center gap-1 rounded-lg border border-[#E5E2DB] bg-white px-2.5 text-[11px] font-medium text-[#17191D] hover:border-[#FF7545] hover:text-[#FF7545] disabled:opacity-45"
-                            >
-                              {desloppingArticle ? <Loader2 className="h-3 w-3 animate-spin" /> : <Sparkles className="h-3 w-3 text-[#FF7545]" />}
-                              <span>{desloppingArticle ? "去 AI 味中…" : "160 去 AI 味精修"}</span>
-                            </button>
-                            <button
-                              type="button"
-                              disabled={resplittingArticle || planning}
-                              onClick={() => { void handleResplitFromArticle(); }}
-                              className="inline-flex h-7 items-center gap-1 rounded-lg bg-[#17191D] px-2.5 text-[11px] font-medium text-white hover:opacity-90 disabled:opacity-45"
-                            >
-                              {resplittingArticle ? <Loader2 className="h-3 w-3 animate-spin" /> : <ArrowRight className="h-3 w-3" />}
-                              <span>{resplittingArticle ? "拆镜中…" : "按定稿重新拆镜"}</span>
-                            </button>
-                          </div>
-                        </div>
-
-                        {plan.researchFacts && plan.researchFacts.length > 0 && (
-                          <div className="mb-2 max-h-20 space-y-1 overflow-y-auto rounded-xl border border-[#ECE8E0] bg-white/80 px-2.5 py-1.5 text-[11px] text-[#525866]">
-                            {plan.researchFacts.slice(0, 4).map((f, fi) => (
-                              <div key={fi} className="truncate">
-                                <span className="mr-1 font-semibold text-[#17191D]">[{fi + 1}]</span>
-                                {f.title}{f.snippet ? ` — ${f.snippet}` : ""}
-                              </div>
-                            ))}
-                          </div>
-                        )}
-
-                        <textarea
-                          rows={4}
-                          value={plan.articleDraft ?? plan.shots.map((s) => s.caption.replace(/[【】]/g, "")).join(" ")}
-                          onChange={(e) => setPlan({ ...plan, articleDraft: e.target.value })}
-                          placeholder="这里显示基于查证资料写出的完整口播正文，你可以先像改文章一样改顺口、点「160 去 AI 味精修」，满意后再点「按定稿重新拆镜」…"
-                          className="w-full rounded-xl border border-[#E5E2DB] bg-white px-3 py-2 text-[12.5px] leading-relaxed text-[#17191D] outline-none focus:border-[#FF7545]"
-                        />
-                    </div>
+                    <ScriptDiffReviewPanel
+                      researchFacts={plan.researchFacts ?? []}
+                      rawArticle={plan.rawArticleDraft ?? plan.articleDraft ?? ""}
+                      articleDraft={
+                        plan.articleDraft ?? plan.shots.map((s) => s.caption.replace(/[【】]/g, "")).join(" ")
+                      }
+                      deslopEngine={plan.deslopEngine}
+                      deslopping={desloppingArticle}
+                      resplitting={resplittingArticle}
+                      planning={planning}
+                      onChangeArticle={(val) => setPlan({ ...plan, articleDraft: val })}
+                      onRunDeslop={() => { void handleDeslopArticle(); }}
+                      onApproveAndSplit={() => { void handleResplitFromArticle(); }}
+                    />
 
                     <div className="space-y-2.5">
                     {plan.shots.map((shot, idx) => {

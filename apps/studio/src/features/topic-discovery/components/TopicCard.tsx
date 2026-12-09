@@ -1,5 +1,7 @@
 import { useState } from "react";
-import { ArrowRight, Flame, Heart, Lightbulb, Star, Users, Zap } from "lucide-react";
+import { ArrowRight, Check, Flame, Heart, Lightbulb, Plus, Star, Users, Zap } from "lucide-react";
+import { saveCreatorFlowDraft } from "../../../redesign/creator-flow/creator-flow-store";
+import { createBacklogTaskDraft } from "../../../redesign/creator-ade/task-machine";
 import type { Topic } from "../types/topic";
 import { formatFavoriteRatio, formatMetricCount } from "../utils/formatMetrics";
 
@@ -43,6 +45,7 @@ export function TopicCard({
 }: Props) {
   const ratioLabel = formatFavoriteRatio(topic.favoriteRatio);
   const [imgFailed, setImgFailed] = useState(false);
+  const [queuedKanban, setQueuedKanban] = useState(false);
 
   return (
     <article className="group flex flex-col justify-between rounded-[18px] border border-[#EDEAE4] bg-white p-4 shadow-[0_2px_10px_rgba(23,25,29,0.025)] transition-all duration-150 hover:-translate-y-0.5 hover:border-[#DFDBD2] hover:shadow-[0_10px_28px_rgba(23,25,29,0.06)]">
@@ -132,6 +135,27 @@ export function TopicCard({
           <Users className="h-3.5 w-3.5 text-[#777B83]" strokeWidth={1.7} />
           <span className="font-medium text-[#2A2D34]">{formatMetricCount(topic.authorFollowers)}</span>
         </span>
+        <button
+          type="button"
+          disabled={queuedKanban}
+          onClick={() => {
+            const draft = createBacklogTaskDraft({
+              topic: topic.title,
+              summary: topic.summary,
+              primaryPlatform: topic.platform === "xiaohongshu" ? "xhs" : "douyin",
+            });
+            void saveCreatorFlowDraft(draft).then(() => setQueuedKanban(true));
+          }}
+          title="加入 03 作品资产「待采编」看板，稍后批量处理"
+          className={`ml-auto inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-[11px] font-medium transition-colors ${
+            queuedKanban
+              ? "bg-emerald-50 text-emerald-700"
+              : "text-[#777B83] hover:bg-[#F5F2EC] hover:text-[#17191D]"
+          }`}
+        >
+          {queuedKanban ? <Check className="h-3 w-3" /> : <Plus className="h-3 w-3" />}
+          <span>{queuedKanban ? "已入看板" : "入看板"}</span>
+        </button>
       </div>
 
       {/* 5.4 底部双按钮：左暖米柔底「拆解痛点」+ 右纯黑实底「去做短视频 →」 */}

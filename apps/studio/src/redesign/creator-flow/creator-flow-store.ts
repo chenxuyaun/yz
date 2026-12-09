@@ -4,6 +4,7 @@
 import { getAppInfo } from "../../lib/api-jobs";
 import { readText, writeText } from "../../lib/api-files";
 import { inTauri } from "../../lib/api-base";
+import type { CreationStage } from "../creator-ade/contracts";
 import type { CreatorPlatformId } from "./platform-presets";
 import type { CreatorContentPlan } from "./script-planner";
 
@@ -16,6 +17,8 @@ export interface CreatorFlowDraftRecord {
   stylePackId: string;
   subjectLock: string;
   anchorFirstImage: boolean;
+  /** Creation ADE 显式状态机阶段（缺省时由 migrateLegacyDraftToTask 自动推断） */
+  adeStage?: CreationStage;
   plan: CreatorContentPlan;
   shotImages: Record<string, string>;
   /** 已成功生成的单镜图生视频（I2V）MP4 路径，重启或后续镜头超时也不丢失 */

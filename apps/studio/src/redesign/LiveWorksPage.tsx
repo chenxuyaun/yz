@@ -32,6 +32,7 @@ import {
 } from "../core/works/project-work.model";
 import { loadCrossMediaWorkspace } from "../core/works/work-adapters";
 import { saiosAssetUrl } from "../saios/saios-api";
+import { CreationKanbanBoard } from "./creator-ade/CreationKanbanBoard";
 import {
   deleteCreatorFlowDraft,
   listCreatorFlowDrafts,
@@ -164,6 +165,7 @@ export function LiveWorksPage({
 }: Props) {
   const [snapshot, setSnapshot] = useState<CrossMediaWorkspaceSnapshot | null>(null);
   const [creatorDrafts, setCreatorDrafts] = useState<CreatorFlowDraftRecord[]>([]);
+  const [draftViewMode, setDraftViewMode] = useState<"kanban" | "grid">("kanban");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [query, setQuery] = useState("");
@@ -314,10 +316,50 @@ export function LiveWorksPage({
 
           {creatorDrafts.length > 0 && (
             <div className="space-y-3">
-              <div className="flex items-center justify-between">
-                <h2 className="text-[15px] font-semibold text-[#17191D]">创作工坊成片与草稿（{creatorDrafts.length}）</h2>
-                <span className="text-[12px] text-[#777B83]">支持直接回放、打开本地成片、回到工坊继续修改，或一键送去平台发布</span>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-[15px] font-semibold text-[#17191D]">
+                    创作 ADE 生产看板与草稿（{creatorDrafts.length}）
+                  </h2>
+                  <p className="text-[11.5px] text-[#777B83]">
+                    按「待采编 → 待审文稿 → 画面制作 → 待发版」管理多条选题，随时回到对应闸门继续推进
+                  </p>
+                </div>
+                <div className="inline-flex items-center rounded-xl border border-[#E5E2DB] bg-[#FAF8F4] p-0.5 text-[11.5px]">
+                  <button
+                    type="button"
+                    onClick={() => setDraftViewMode("kanban")}
+                    className={`rounded-lg px-2.5 py-1 font-medium transition ${
+                      draftViewMode === "kanban"
+                        ? "bg-white text-[#17191D] shadow-xs"
+                        : "text-[#777B83] hover:text-[#17191D]"
+                    }`}
+                  >
+                    看板视图
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDraftViewMode("grid")}
+                    className={`rounded-lg px-2.5 py-1 font-medium transition ${
+                      draftViewMode === "grid"
+                        ? "bg-white text-[#17191D] shadow-xs"
+                        : "text-[#777B83] hover:text-[#17191D]"
+                    }`}
+                  >
+                    卡片视图
+                  </button>
+                </div>
               </div>
+              {draftViewMode === "kanban" ? (
+                <CreationKanbanBoard
+                  drafts={creatorDrafts}
+                  onOpenDraft={onOpenCreatorDraft}
+                  onPublishDraft={onPublishCreatorDraft}
+                  onDeleteDraft={(id) => {
+                    void deleteCreatorFlowDraft(id).then(setCreatorDrafts);
+                  }}
+                />
+              ) : (
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
                 {creatorDrafts.map((draft) => {
                   const firstImg = draft.lastCoverPath || Object.values(draft.shotImages ?? {})[0] || "";
@@ -415,6 +457,7 @@ export function LiveWorksPage({
                   );
                 })}
               </div>
+              )}
             </div>
           )}
 
