@@ -30,9 +30,25 @@ describe("creator-flow style packs & script planner", () => {
       shotIndex: 1,
       totalShots: 4,
       hasAnchorImage: true,
+      shotScale: "character-close",
+      includeSubject: true,
     });
     expect(second.prompt).toContain("reference image");
     expect(second.prompt).toContain("Scene (2/4)");
+    expect(second.prompt).toContain("28岁短发女生穿米色针织衫");
+
+    const macro = buildStyleLockedPrompt({
+      scenePrompt: "Sweeping aerial sunrise over snow-covered Beijing avenues",
+      stylePack: pack,
+      subjectLock: "28岁短发女生穿米色针织衫",
+      shotIndex: 0,
+      totalShots: 10,
+      hasAnchorImage: false,
+      shotScale: "aerial-wide",
+      includeSubject: false,
+    });
+    expect(macro.prompt).toContain("aerial drone wide-angle");
+    expect(macro.prompt).not.toContain("28岁短发女生穿米色针织衫");
   });
 
   it("parses fenced LLM JSON and normalizes durations and motions", () => {

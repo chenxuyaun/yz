@@ -72,6 +72,7 @@ import {
   buildStyleLockedPrompt,
   CREATOR_STYLE_PACKS,
   getStylePackById,
+  SHOT_SCALE_META,
 } from "./creator-flow/style-packs";
 import { AI_DIRECTORS, getAiDirectorById } from "./creator-flow/ai-directors";
 import { synthesizeCreatorVoiceover } from "./creator-flow/tts-voiceover";
@@ -708,13 +709,18 @@ export function LiveCreatorFlowPage({
       }
 
       const activeAnchor = anchorFirstImage ? (overrideAnchor ?? anchorImagePath) : null;
+      const scaleMeta = shot.shotScale ? SHOT_SCALE_META[shot.shotScale] : null;
+      const shouldBindSubject = shot.includeSubject ?? (scaleMeta ? scaleMeta.defaultIncludeSubject : true);
+      const useAnchorForShot = Boolean(activeAnchor && shotIndex > 0 && shouldBindSubject);
       const locked = buildStyleLockedPrompt({
         scenePrompt: shot.visualPrompt,
         stylePack,
         subjectLock: subjectLock || plan?.subjectLock,
         shotIndex,
         totalShots,
-        hasAnchorImage: Boolean(activeAnchor && shotIndex > 0),
+        hasAnchorImage: useAnchorForShot,
+        shotScale: shot.shotScale,
+        includeSubject: shouldBindSubject,
       });
 
       setShotMedia((prev) => ({ ...prev, [shot.id]: { ...prev[shot.id], status: "running", error: undefined } }));
@@ -726,7 +732,7 @@ export function LiveCreatorFlowPage({
           ratio: primaryPreset.imageRatio,
           longEdge: primaryPreset.imageLongEdge,
           count: 1,
-          sourceImage: activeAnchor && shotIndex > 0 ? activeAnchor : null,
+          sourceImage: useAnchorForShot ? activeAnchor : null,
         });
         const jobId = ids?.[0];
         if (!jobId) {
@@ -1851,6 +1857,15 @@ export function LiveCreatorFlowPage({
                                 <div className="absolute inset-0 grid place-items-center bg-black/45">
                                   <Loader2 className="h-4 w-4 animate-spin text-white" />
                                 </div>
+                              )}
+                              {shot.shotScale && SHOT_SCALE_META[shot.shotScale] && (
+                                <span
+                                  className={`absolute left-0.5 top-0.5 rounded px-1 text-[8px] font-semibold text-white ${
+                                    shot.shotScale === "character-close" ? "bg-[#FF7545]/90" : "bg-[#17191D]/75"
+                                  }`}
+                                >
+                                  {SHOT_SCALE_META[shot.shotScale].label}
+                                </span>
                               )}
                               {isAnchor && (
                                 <span className="absolute bottom-0.5 left-0.5 rounded bg-[#FF7545] px-1 text-[8px] font-bold text-white">

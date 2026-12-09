@@ -290,13 +290,58 @@ export function getStylePackById(id: string): CreatorStylePack {
   return CREATOR_STYLE_PACKS.find((item) => item.id === id) ?? CREATOR_STYLE_PACKS[0];
 }
 
+export type ShotScale =
+  | "aerial-wide"
+  | "city-wide"
+  | "env-medium"
+  | "symbolic-detail"
+  | "character-close";
+
+export const SHOT_SCALE_META: Record<
+  ShotScale,
+  { label: string; cameraDirective: string; defaultIncludeSubject: boolean }
+> = {
+  "aerial-wide": {
+    label: "航拍远景",
+    cameraDirective:
+      "sweeping aerial drone wide-angle establishing shot, vast spatial scale, monumental cityscape or landscape horizon, deep atmospheric perspective, no single close-up face",
+    defaultIncludeSubject: false,
+  },
+  "city-wide": {
+    label: "城市全景",
+    cameraDirective:
+      "expansive 24mm wide-angle panoramic scene, rich environmental depth, authentic architecture and bustling public space, documentary wide framing",
+    defaultIncludeSubject: false,
+  },
+  "env-medium": {
+    label: "环境群像",
+    cameraDirective:
+      "candid 35mm documentary environmental medium-wide shot, real-life atmosphere, layered foreground and background activity, natural human scale in context",
+    defaultIncludeSubject: false,
+  },
+  "symbolic-detail": {
+    label: "意象空镜",
+    cameraDirective:
+      "poetic visual metaphor still-life or architectural detail shot, dramatic light and shadow interplay, strong symbolic composition, clean negative space, no portrait",
+    defaultIncludeSubject: false,
+  },
+  "character-close": {
+    label: "人物近景",
+    cameraDirective:
+      "intimate 50mm candid medium close-up capturing authentic human emotion and natural gesture in real surroundings",
+    defaultIncludeSubject: true,
+  },
+};
+
 export interface StyleLockedPromptResult {
   prompt: string;
   negativePrompt: string;
 }
 
 /**
- * 将单镜画面描述与全局 StyleProfile、主体锚定强绑定，防止连续出图时画风/主角漂移。
+ * 将单镜画面描述与全局 StyleProfile、景别尺度（宏观/群像/空镜/人物）精准结合：
+ * - 仅当 includeSubject=true（人物近景）时强绑定主角外观与人脸参考；
+ * - 宏观大远景、城市全景、环境群像、意象空镜解绑人物锁定，只锁色调与胶片质感，彻底释放大场景构图能力。
  */
 export function buildStyleLockedPrompt(input: {
   scenePrompt: string;
@@ -305,12 +350,20 @@ export function buildStyleLockedPrompt(input: {
   shotIndex: number;
   totalShots: number;
   hasAnchorImage?: boolean;
+  shotScale?: ShotScale;
+  includeSubject?: boolean;
 }): StyleLockedPromptResult {
   const parts: string[] = [];
   const cleanScene = input.scenePrompt.trim();
   const cleanSubject = (input.subjectLock ?? "").trim();
+  const scaleMeta = input.shotScale ? SHOT_SCALE_META[input.shotScale] : null;
+  const shouldBindSubject =
+    input.includeSubject ?? (scaleMeta ? scaleMeta.defaultIncludeSubject : true);
 
-  if (cleanSubject) {
+  if (scaleMeta) {
+    parts.push(`Camera scale & framing: ${scaleMeta.cameraDirective}`);
+  }
+  if (cleanSubject && shouldBindSubject) {
     parts.push(`Consistent main subject: ${cleanSubject}`);
   }
   if (cleanScene) {
@@ -318,9 +371,15 @@ export function buildStyleLockedPrompt(input: {
   }
   parts.push(`Locked visual style (${input.stylePack.profile.styleName}): ${input.stylePack.stylePrompt}`);
   if (input.hasAnchorImage && input.shotIndex > 0) {
-    parts.push(
-      "Strictly maintain the exact same color palette, lighting mood, brushwork/lens texture, and character appearance as the reference image.",
-    );
+    if (shouldBindSubject) {
+      parts.push(
+        "Strictly maintain the exact same color palette, lighting mood, brushwork/lens texture, and character appearance as the reference image.",
+      );
+    } else {
+      parts.push(
+        `Maintain cohesive color palette (${input.stylePack.profile.colorPalette}) and film texture with the series, while keeping full wide/macro compositional freedom.`,
+      );
+    }
   }
   parts.push("No embedded text, no letters, no watermark in the image.");
 

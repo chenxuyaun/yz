@@ -4,7 +4,7 @@ import type { VideoMotion } from "../../lib/api-video";
 import type { AiDirectorProfile } from "./ai-directors";
 import type { CreatorPlatformId } from "./platform-presets";
 import { getPlatformPreset } from "./platform-presets";
-import type { CreatorStylePack } from "./style-packs";
+import { SHOT_SCALE_META, type CreatorStylePack, type ShotScale } from "./style-packs";
 
 export interface TopicResearchItem {
   title: string;
@@ -32,6 +32,10 @@ export interface CreatorShotPlan {
   durationSec: number;
   /** 短视频动感运镜 */
   motion: VideoMotion;
+  /** 景别尺度：航拍远景 / 城市全景 / 环境群像 / 意象空镜 / 人物近景 */
+  shotScale?: ShotScale;
+  /** 该镜是否需要主角出镜（仅人物近景为 true，宏观/群像/空镜为 false，彻底告别全片大头照） */
+  includeSubject?: boolean;
 }
 
 export interface PlatformCopyPack {
@@ -109,6 +113,36 @@ export function getVideoDurationTier(id: VideoDurationTierId): VideoDurationTier
 }
 
 const DEFAULT_MOTIONS: VideoMotion[] = ["punch", "in", "kenburns", "out", "left", "right"];
+
+/** 全片宏观景别弧线：航拍开篇 → 城市全景 → 环境群像 → 人物情绪 → 意象空镜 → 宏大收尾 */
+const DEFAULT_SHOT_SCALES: ShotScale[] = [
+  "aerial-wide",
+  "city-wide",
+  "env-medium",
+  "character-close",
+  "symbolic-detail",
+  "env-medium",
+  "symbolic-detail",
+  "character-close",
+  "city-wide",
+  "aerial-wide",
+  "env-medium",
+  "aerial-wide",
+];
+
+function normalizeShotScale(value: unknown, index: number): ShotScale {
+  const raw = typeof value === "string" ? value.trim() : "";
+  if (
+    raw === "aerial-wide" ||
+    raw === "city-wide" ||
+    raw === "env-medium" ||
+    raw === "symbolic-detail" ||
+    raw === "character-close"
+  ) {
+    return raw;
+  }
+  return DEFAULT_SHOT_SCALES[index % DEFAULT_SHOT_SCALES.length];
+}
 
 function clampDuration(value: unknown, fallback: number): number {
   const n = typeof value === "number" ? value : Number(value);
@@ -199,6 +233,11 @@ export function parseCreatorPlanResponse(
     .slice(0, 12)
     .map((item, index) => {
       const row = (item && typeof item === "object" ? item : {}) as Record<string, unknown>;
+      const shotScale = normalizeShotScale(row.shotScale, index);
+      const includeSubject =
+        typeof row.includeSubject === "boolean"
+          ? row.includeSubject
+          : SHOT_SCALE_META[shotScale].defaultIncludeSubject;
       return {
         id: `shot-${index + 1}`,
         visualPrompt: String(row.visualPrompt ?? "").trim() || `${topic} 的第 ${index + 1} 个具体视觉画面，主体清晰，景别明确`,
@@ -206,6 +245,8 @@ export function parseCreatorPlanResponse(
         cardHeading: String(row.cardHeading ?? "").trim().slice(0, 18) || `要点 0${index + 1}`,
         durationSec: clampDuration(row.durationSec, index === 0 ? 4.0 : 4.6),
         motion: normalizeMotion(row.motion, index),
+        shotScale,
+        includeSubject,
       };
     })
     .filter((shot) => Boolean(shot.visualPrompt));
@@ -474,14 +515,15 @@ export async function draftGroundedArticle(input: {
     tier.id === "fast15" ? "100–140 字" : tier.id === "deep55" ? "260–340 字" : "180–250 字";
   const director = input.director;
   const systemPrompt = [
-    director ? director.scriptSystemDirective : "你是经验丰富的短视频纪实撰稿人与口播编导。",
+    director ? director.scriptSystemDirective : "你是具备宏观视野与纪实深度的纪录片/专题片总撰稿。",
     "任务：先写一篇完整的中文口播文稿（纯正文段落，不要输出 JSON、不要写镜头编号、不要写【】标记、不要加小标题）。",
     `篇幅严格控制在 ${targetChars}（按 4.5 字/秒折合 ${tier.rangeLabel}）。`,
-    "硬性采编纪律：",
-    "1. 只使用下面【查证事实】中真实存在的时间、地点、数字和细节；资料里没有的数字（如几千万人、百分之多少）严禁编造。",
-    "2. 像真实记者或朋友面对面聊天一样自然讲述，有具体细节、具体场景、具体观察，克制收尾。",
-    "3. 严禁使用 AI 套话：严禁出现“的背后是 / 情绪出口 / 真正改变的是 / 值得注意的是 / 不得不说 / 归根结底 / 赋能 / 闭环 / 建议收藏 / 赶紧抄作业 / 你以为…其实…”。",
-    director?.bannedCliches?.length ? `4. 导演额外禁词：${director.bannedCliches.join("、")}。` : "",
+    "硬性采编与宏观立意纪律：",
+    "1. 【绝不偏题】紧扣选题核心事实，先交代发生了什么，再跳高一层讲清楚它背后的城市/行业/时代/普通人生活变化，拒绝写成肤浅的“拍照打卡攻略”或东拉西扯。",
+    "2. 【事实核验】只使用下面【查证事实】中真实存在的时间、地点、数字和细节；资料里没有的数字（如几千万人、百分之多少）严禁编造。",
+    "3. 【宏观到微观的叙事纵深】开头从大视野切入，中段落到2–3个真实具体的时代/生活细节，结尾克制留白，不要喊口号。",
+    "4. 【彻底去 AI 味】严禁出现“的背后是 / 情绪出口 / 真正改变的是 / 值得注意的是 / 不得不说 / 归根结底 / 赋能 / 闭环 / 建议收藏 / 赶紧抄作业 / 你以为…其实…”。",
+    director?.bannedCliches?.length ? `5. 导演额外禁词：${director.bannedCliches.join("、")}。` : "",
   ]
     .filter(Boolean)
     .join("\n");
@@ -575,13 +617,17 @@ export async function splitArticleIntoCreatorPlan(input: {
   const perShotSec = Math.round((tier.targetTotalSec / Math.max(1, effectiveShotCount)) * 10) / 10;
 
   const systemPrompt = [
-    "你是专业的短视频分镜拆解导演。",
-    "任务：把用户已经定稿的【口播正文】严格按语义拆分成指定数量的短视频分镜，并为每一镜配一条具体的英文写实画面描述（visualPrompt）。",
+    "你是具备电影级宏观视觉调度能力的纪录片/视觉总导演。",
+    "任务：把用户已经定稿的【口播正文】严格按语义拆分成指定数量的短视频分镜，并为每一镜设计具备宏观景别起伏与视觉隐喻的英文画面描述（visualPrompt）。",
     "硬性要求：",
-    "1. 每镜 caption 必须忠实来自定稿正文（只在极少数核心词上加 1 个【】高亮），严禁把干净人话改回 AI 套话、严禁编造原文没有的数字！",
-    `2. shots 必须正好输出 ${effectiveShotCount} 条，单镜推荐时长约 ${perShotSec} 秒，首镜 motion 为 ${director?.defaultMotion ?? "punch"}，其余从 in/out/kenburns/left/right 中选。`,
-    "3. 只输出一个紧凑合法 JSON（不要 Markdown 代码块和多余解释）：",
-    `{"titles":["自然克制标题1","反常识标题2","实拍感标题3"],"hookText":"简短开篇主题(≤14字)","subjectLock":"贯穿全片的统一主角/视觉元素","shots":[{"visualPrompt":"concise English concrete scene matching this sentence (12-22 words)","caption":"忠于定稿正文的这一句口播","cardHeading":"小标题(≤8字)","durationSec":${perShotSec},"motion":"punch"}]}`,
+    "1. 【忠于定稿】每镜 caption 必须忠实来自定稿正文（只在极少数核心词上加 1 个【】高亮），严禁把干净人话改回 AI 套话、严禁编造原文没有的数字！",
+    "2. 【宏观视觉统筹（核心！）】严禁全片都画同一个人物大头照或呆板“看字画画”！必须为每镜指定 shotScale 和 includeSubject：",
+    "   - shotScale 只能取：aerial-wide（航拍大远景）/ city-wide（城市全景）/ env-medium（环境群像）/ symbolic-detail（意象空镜）/ character-close（人物近景）",
+    "   - 第 1 镜和最后 1 镜必须是宏大建立镜（aerial-wide 或 city-wide，includeSubject=false），交代城市/时代/空间尺度；",
+    "   - 全片 character-close（includeSubject=true）最多只占 2–3 镜，其余镜头必须是广阔城景、真实人群、建筑空间或富有诗意的视觉隐喻空镜（includeSubject=false），visualPrompt 中绝不要硬塞同一个主角！",
+    `3. shots 必须正好输出 ${effectiveShotCount} 条，单镜推荐时长约 ${perShotSec} 秒，首镜 motion 为 ${director?.defaultMotion ?? "punch"}，其余从 in/out/kenburns/left/right 中选。`,
+    "4. 只输出一个紧凑合法 JSON（不要 Markdown 代码块和多余解释）：",
+    `{"titles":["自然克制标题1","反常识标题2","实拍感标题3"],"hookText":"简短开篇主题(≤14字)","subjectLock":"仅在人物近景镜使用的克制人物形象","shots":[{"visualPrompt":"cinematic English scene matching this shotScale and documentary metaphor (15-26 words)","caption":"忠于定稿正文的这一句口播","cardHeading":"小标题(≤8字)","durationSec":${perShotSec},"motion":"punch","shotScale":"aerial-wide","includeSubject":false}]}`,
   ].join("\n");
 
   const userPrompt = [
