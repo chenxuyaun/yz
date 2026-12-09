@@ -9,8 +9,15 @@ import path from "node:path";
 import { execSync } from "node:child_process";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
-const SRC_REPO = path.join(ROOT, "explame", "handraw-client");
-const REF_DIR = path.join(SRC_REPO, "internal", "resources", "builtin", "references");
+const srcArgIdx = process.argv.indexOf("--src");
+const SRC_REPO =
+  srcArgIdx >= 0 && process.argv[srcArgIdx + 1]
+    ? path.resolve(process.argv[srcArgIdx + 1])
+    : path.join(ROOT, "explame", "handraw-client");
+const REF_DIR = fs.existsSync(path.join(SRC_REPO, "skills", "handdraw-style-prompter", "references"))
+  ? path.join(SRC_REPO, "skills", "handdraw-style-prompter", "references")
+  : path.join(SRC_REPO, "internal", "resources", "builtin", "references");
+const SRC_IMAGES_DIR = path.join(SRC_REPO, "images");
 const PUBLIC_HANDRAW_IMAGES = path.join(ROOT, "apps", "studio", "public", "handraw", "v1", "images");
 const OUT_FILE = path.join(
   ROOT,
@@ -59,7 +66,32 @@ function parseLayoutMarkdown(mdText) {
   return { zh: raw, en: raw };
 }
 
+function copyDirRecursive(src, dst) {
+  if (!fs.existsSync(src)) return 0;
+  fs.mkdirSync(dst, { recursive: true });
+  let count = 0;
+  for (const entry of fs.readdirSync(src, { withFileTypes: true })) {
+    const s = path.join(src, entry.name);
+    const d = path.join(dst, entry.name);
+    if (entry.isDirectory()) {
+      count += copyDirRecursive(s, d);
+    } else if (entry.isFile()) {
+      fs.copyFileSync(s, d);
+      count += 1;
+    }
+  }
+  return count;
+}
+
 function main() {
+  // 同步最新样图目录（individual / layouts / colors / tones）到 public/handraw/v1/images
+  let copiedImages = 0;
+  for (const sub of ["individual", "layouts", "colors", "tones"]) {
+    copiedImages += copyDirRecursive(
+      path.join(SRC_IMAGES_DIR, sub),
+      path.join(PUBLIC_HANDRAW_IMAGES, sub),
+    );
+  }
   const commit = execSync("git rev-parse HEAD", { cwd: SRC_REPO, encoding: "utf8" }).trim();
   const commitDate = execSync("git show -s --format=%cs HEAD", { cwd: SRC_REPO, encoding: "utf8" }).trim();
   const versionObj = JSON.parse(fs.readFileSync(path.join(REF_DIR, "version.json"), "utf8"));
@@ -251,6 +283,7 @@ export const HANDRAW_TONES: HandrawToneResource[] = ${JSON.stringify(tones, null
         outFile: OUT_FILE,
         packVersion,
         commit: commit.slice(0, 12),
+        copiedImages,
         styles: styles.length,
         styleLocalImages: `${styleImgHit}/${styles.length}`,
         layouts: layouts.length,

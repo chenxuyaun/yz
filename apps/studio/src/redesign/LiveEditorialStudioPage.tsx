@@ -14,7 +14,6 @@ import {
   Loader2,
   Palette,
   Plus,
-  Search,
   Send,
   Sparkles,
   Trash2,
@@ -28,7 +27,6 @@ import { revealVideo } from "../lib/api-video";
 import {
   HANDRAW_STYLES,
   handrawImageSrc,
-  searchHandrawStyles,
 } from "../saios/pages/toolkit/handraw/handraw-resources";
 import type { BrowserHandoffPayload } from "./browser/browser-types";
 import { EditorialCardPoster } from "./editorial-studio/EditorialCardPoster";
@@ -40,6 +38,7 @@ import {
   resolveHandrawStyle,
   type EditorialHandrawMode,
 } from "./editorial-studio/editorial-handraw-bridge";
+import { HandrawStyleGalleryDrawer } from "./editorial-studio/HandrawStyleGalleryDrawer";
 import {
   generateEditorialDeckFromAngle,
   proposeEditorialAngles,
@@ -90,7 +89,6 @@ export function LiveEditorialStudioPage({
 
   // 顶部清爽抽屉：新建构思（3 角度拍板）/ 我的图文 / 小红书正文 / Handraw 全套画风库
   const [openDrawer, setOpenDrawer] = useState<"none" | "new" | "decks" | "copy" | "handraw">("none");
-  const [handrawQuery, setHandrawQuery] = useState("");
   const [batchImgProgress, setBatchImgProgress] = useState<{ done: number; total: number } | null>(null);
   const batchAbortRef = useRef<AbortController | null>(null);
 
@@ -285,6 +283,8 @@ export function LiveEditorialStudioPage({
         page: currentPage,
         deckTopic: deck.topic,
         styleId: activeHandrawStyle.id,
+        layoutId: deck.handrawLayoutId,
+        colorId: deck.handrawColorId,
         mode,
         onStatus: (s) => showToast(`${activeHandrawStyle.id} ${modeLabel}：${s}`),
       });
@@ -335,6 +335,8 @@ export function LiveEditorialStudioPage({
             page: targetPage,
             deckTopic: deck.topic,
             styleId: activeHandrawStyle.id,
+            layoutId: deck.handrawLayoutId,
+            colorId: deck.handrawColorId,
             mode,
             signal: ctrl.signal,
           });
@@ -803,93 +805,30 @@ export function LiveEditorialStudioPage({
         </section>
       )}
 
-      {/* 可折叠抽屉 4：Handraw 手绘参考画风库（直接看样图选画风） */}
+      {/* 可折叠抽屉 4：全量 Handraw 样式库（372 画风 + 170 图型 + 36 配色） */}
       {openDrawer === "handraw" && (
-        <section className="shrink-0 border-b border-[#E5E1D8] bg-white px-6 py-4 shadow-xs">
-          <div className="mx-auto max-w-6xl">
-            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h2 className="text-[13.5px] font-bold text-[#17191D]">
-                  选择 Handraw 参考画风（生图时直接把样图作为视觉参考，只学笔触材质不抄内容）
-                </h2>
-                <p className="text-[11.5px] text-[#777B83]">
-                  当前已选：{activeHandrawStyle.id} · {activeHandrawStyle.enName}（{activeHandrawStyle.category}）
-                </p>
-              </div>
-              <div className="flex items-center gap-2">
-                <label className="relative">
-                  <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-[#8C93A4]" />
-                  <input
-                    value={handrawQuery}
-                    onChange={(e) => setHandrawQuery(e.target.value)}
-                    placeholder={`搜索全部 ${HANDRAW_STYLES.length} 套画风（如 水彩 / 线条 / 社论）`}
-                    className="h-8 w-64 rounded-lg border border-[#E5E2DB] bg-[#FAF8F4] pl-8 pr-2.5 text-[11.5px] outline-none focus:border-[#17191D] focus:bg-white"
-                  />
-                </label>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setOpenDrawer("none");
-                    void handleBatchGenerateHandrawForDeck("graphic-text");
-                  }}
-                  className="inline-flex h-8 items-center gap-1 rounded-lg bg-[#17191D] px-3 text-[11.5px] font-semibold text-white hover:opacity-90"
-                >
-                  <Sparkles className="h-3.5 w-3.5 text-[#FF7545]" />
-                  <span>按此画风全套手绘整图直出</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setOpenDrawer("none")}
-                  className="rounded-lg p-1 text-[#8C93A4] hover:bg-[#F3F1EC] hover:text-[#17191D]"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              </div>
-            </div>
-
-            <div className="grid max-h-[260px] grid-cols-2 gap-2.5 overflow-y-auto pr-1 sm:grid-cols-4 md:grid-cols-6">
-              {(handrawQuery.trim()
-                ? searchHandrawStyles({ query: handrawQuery, limit: 24 })
-                : HANDRAW_STYLES.slice(0, 24)
-              ).map((style) => {
-                const selected = activeHandrawStyle.id === style.id;
-                return (
-                  <button
-                    key={style.id}
-                    type="button"
-                    onClick={() => {
-                      updateDeck((p) => ({ ...p, handrawStyleId: style.id }));
-                      showToast(`已切换参考画风：${style.id} ${style.enName}`);
-                    }}
-                    className={`group flex flex-col overflow-hidden rounded-xl border text-left transition-all ${
-                      selected
-                        ? "border-[#17191D] ring-2 ring-[#17191D]"
-                        : "border-[#E5E2DB] hover:border-[#17191D]"
-                    }`}
-                  >
-                    <div className="h-24 w-full overflow-hidden bg-[#FAF8F4]">
-                      <img
-                        src={handrawImageSrc(style.image)}
-                        alt={style.id}
-                        loading="lazy"
-                        className="h-full w-full object-cover transition-transform group-hover:scale-105"
-                      />
-                    </div>
-                    <div className="p-2">
-                      <div className="flex items-center justify-between text-[10.5px]">
-                        <span className="font-mono font-bold text-[#17191D]">{style.id}</span>
-                        <span className="truncate text-[#8C93A4]">{style.category}</span>
-                      </div>
-                      <div className="mt-0.5 truncate text-[11px] font-medium text-[#383E4A]">
-                        {style.enName}
-                      </div>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        </section>
+        <HandrawStyleGalleryDrawer
+          activeStyleId={activeHandrawStyle.id}
+          activeLayoutId={deck.handrawLayoutId}
+          activeColorId={deck.handrawColorId}
+          onSelectStyle={(styleId, label) => {
+            updateDeck((p) => ({ ...p, handrawStyleId: styleId }));
+            showToast(`已切换参考画风：${label}`);
+          }}
+          onSelectLayout={(layoutId, label) => {
+            updateDeck((p) => ({ ...p, handrawLayoutId: layoutId }));
+            showToast(`已切换图型版式：${label}`);
+          }}
+          onSelectColor={(colorId, label) => {
+            updateDeck((p) => ({ ...p, handrawColorId: colorId }));
+            showToast(`已切换主题配色：${label}`);
+          }}
+          onBatchFullGraphicText={() => {
+            setOpenDrawer("none");
+            void handleBatchGenerateHandrawForDeck("graphic-text");
+          }}
+          onClose={() => setOpenDrawer("none")}
+        />
       )}
 
       {/* 核心 3 栏所见即所得作品区 */}

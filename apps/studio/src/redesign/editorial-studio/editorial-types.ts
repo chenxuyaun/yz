@@ -243,6 +243,10 @@ export interface EditorialDeck {
   themeId: EditorialThemeId;
   /** 选中的 Handraw 参考画风编号（如 FE-006 / FA-002），生图时直接把其样图作为视觉参考 */
   handrawStyleId?: string;
+  /** 可选：选中的 Handraw 图型编号（170 套 SC/IG/SB/EC/IP 版式） */
+  handrawLayoutId?: string;
+  /** 可选：选中的 Handraw 经典单色主题（36 套 C-01..C-36） */
+  handrawColorId?: string;
   issueLabel: string;
   authorMark: string;
   pages: EditorialCardPage[];

@@ -99,6 +99,8 @@ export function compileEditorialPageHandrawPrompt(input: {
   page: EditorialCardPage;
   deckTopic: string;
   styleId: string;
+  layoutId?: string;
+  colorId?: string;
   mode: EditorialHandrawMode;
   hasStyleReferenceImage: boolean;
 }): { prompt: string; negativePrompt: string; style: HandrawStyleResource } {
@@ -138,7 +140,8 @@ export function compileEditorialPageHandrawPrompt(input: {
     config: {
       ...defaultRecipeConfig(),
       styleId: style.id,
-      layoutId: mode === "graphic-text" ? "SC-001" : FREE_LAYOUT_ID,
+      layoutId: input.layoutId?.trim() || (mode === "graphic-text" ? "SC-001" : FREE_LAYOUT_ID),
+      colorIds: input.colorId?.trim() ? [input.colorId.trim()] : [],
       ratio: mode === "graphic-text" ? "3:4" : "4:3",
       mode: mode === "graphic-text" ? "graphic-text" : "pure-image",
       useReferenceIsolation: input.hasStyleReferenceImage,
@@ -175,6 +178,8 @@ export async function generateEditorialPageWithHandrawStyle(input: {
   page: EditorialCardPage;
   deckTopic: string;
   styleId: string;
+  layoutId?: string;
+  colorId?: string;
   mode: EditorialHandrawMode;
   signal?: AbortSignal;
   onStatus?: (text: string) => void;
@@ -185,6 +190,8 @@ export async function generateEditorialPageWithHandrawStyle(input: {
     page: input.page,
     deckTopic: input.deckTopic,
     styleId: input.styleId,
+    layoutId: input.layoutId,
+    colorId: input.colorId,
     mode: input.mode,
     hasStyleReferenceImage: Boolean(refPath),
   });

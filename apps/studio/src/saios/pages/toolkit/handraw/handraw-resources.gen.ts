@@ -1,12 +1,12 @@
 // 由 scripts/sync-handraw-client-pack.mjs 生成：来源 explame/handraw-client（MIT + 署名要求，作者 yang0）
 // 仓库：https://github.com/yang0/handraw-client （镜像：https://gitee.com/yang02010/handraw-client）
-// 版本：pack v2.0.0 · git 53cc32d46f7e7027b96dc7e1b6e23dac04af4ead（2026-11-28）；生成日期 2026-11-29。请勿手改，重跑脚本再生成。
+// 版本：pack v1.9.13 · git 12f4e489b4e4d425c62d601921e815b9d0f45b23（2026-11-26）；生成日期 2026-12-09。请勿手改，重跑脚本再生成。
 export const HANDRAW_SOURCE_VERSION = {
   kind: "git",
-  packVersion: "2.0.0",
-  commit: "53cc32d46f7e7027b96dc7e1b6e23dac04af4ead",
-  date: "2026-11-28",
-  generatedAt: "2026-11-29",
+  packVersion: "1.9.13",
+  commit: "12f4e489b4e4d425c62d601921e815b9d0f45b23",
+  date: "2026-11-26",
+  generatedAt: "2026-12-09",
 } as const;
 
 export interface HandrawStyleResource {
@@ -435,8 +435,20 @@ export const HANDRAW_STYLE_ALIASES: Record<string, string> = {
 
 export const HANDRAW_STYLES: HandrawStyleResource[] = [
  {
-  "id": "FA-002",
+  "id": "FA-001",
   "num": 1,
+  "groupCode": "FA",
+  "category": "国际社论幽默",
+  "categoryEn": "Editorial & Humor Doodle",
+  "enName": "Playful Deadpan Doodle",
+  "reference": "Gemma Correll",
+  "image": "images/individual/FA/FA-001.webp",
+  "featuresZh": "松散黑线、怪萌人物、少量点色、白底、日常吐槽与尴尬幽默；人物轮廓优先于细节堆砌，脸型、头身比例与手脚形状要形成清楚而独立的视觉语言；表情偏冷脸、尴尬或突然夸张，姿态要有明确喜剧节奏，避免统一的可爱微笑。",
+  "featuresEn": "松散黑线、怪萌人物、少量点色、白底、日常吐槽与尴尬幽默；人物轮廓优先于细节堆砌，脸型、头身比例与手脚形状要形成清楚而独立的视觉语言；表情偏冷脸、尴尬或突然夸张，姿态要有明确喜剧节奏，避免统一的可爱微笑。"
+ },
+ {
+  "id": "FA-002",
+  "num": 2,
   "groupCode": "FA",
   "category": "国际社论幽默",
   "categoryEn": "Editorial & Humor Doodle",
@@ -447,8 +459,44 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
   "featuresEn": "极简线描、连续线、概念隐喻、人与空间一体化、智性幽默。"
  },
  {
+  "id": "FA-003",
+  "num": 3,
+  "groupCode": "FA",
+  "category": "国际社论幽默",
+  "categoryEn": "Editorial & Humor Doodle",
+  "enName": "Fine-Line Urban Miniature",
+  "reference": "Jean-Jacques Sempé",
+  "image": "images/individual/FA/FA-003.webp",
+  "featuresZh": "极细钢笔线、小人物大空间、大量留白、温柔法式都市幽默。",
+  "featuresEn": "极细钢笔线、小人物大空间、大量留白、温柔法式都市幽默。"
+ },
+ {
+  "id": "FA-004",
+  "num": 4,
+  "groupCode": "FA",
+  "category": "国际社论幽默",
+  "categoryEn": "Editorial & Humor Doodle",
+  "enName": "Awkward Minimal Ink Cartoon",
+  "reference": "James Thurber",
+  "image": "images/individual/FA/FA-004.webp",
+  "featuresZh": "故意笨拙的极简线条、比例失衡、几笔成形、冷幽默。",
+  "featuresEn": "故意笨拙的极简线条、比例失衡、几笔成形、冷幽默。"
+ },
+ {
+  "id": "FA-005",
+  "num": 5,
+  "groupCode": "FA",
+  "category": "国际社论幽默",
+  "categoryEn": "Editorial & Humor Doodle",
+  "enName": "Childlike Free-Line Humor",
+  "reference": "Shel Silverstein",
+  "image": "images/individual/FA/FA-005.webp",
+  "featuresZh": "极简黑线、儿童式自由造型、荒诞动作、低细节。",
+  "featuresEn": "极简黑线、儿童式自由造型、荒诞动作、低细节。"
+ },
+ {
   "id": "FA-006",
-  "num": 2,
+  "num": 6,
   "groupCode": "FA",
   "category": "国际社论幽默",
   "categoryEn": "Editorial & Humor Doodle",
@@ -459,8 +507,140 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
   "featuresEn": "黑白钢笔、密集排线、维多利亚气息、古怪冷峻黑色幽默。"
  },
  {
+  "id": "FA-007",
+  "num": 7,
+  "groupCode": "FA",
+  "category": "国际社论幽默",
+  "categoryEn": "Editorial & Humor Doodle",
+  "enName": "Frenetic Scratch-Ink Caricature",
+  "reference": "Ronald Searle",
+  "image": "images/individual/FA/FA-007.webp",
+  "featuresZh": "狂躁钢笔、断裂墨线、细长人体、尖锐夸张、动态极强。",
+  "featuresEn": "狂躁钢笔、断裂墨线、细长人体、尖锐夸张、动态极强。"
+ },
+ {
+  "id": "FA-008",
+  "num": 8,
+  "groupCode": "FA",
+  "category": "国际社论幽默",
+  "categoryEn": "Editorial & Humor Doodle",
+  "enName": "Nervous Urban Notebook Cartoon",
+  "reference": "Roz Chast",
+  "image": "images/individual/FA/FA-008.webp",
+  "featuresZh": "神经质手绘、歪斜线条、手写文字、都市焦虑式喜剧；人物轮廓优先于细节堆砌，脸型、头身比例与手脚形状要形成清楚而独立的视觉语言；表情与肢体动作要服从该风格的人格机制，避免回落为统一的标准Q版表情。",
+  "featuresEn": "神经质手绘、歪斜线条、手写文字、都市焦虑式喜剧；人物轮廓优先于细节堆砌，脸型、头身比例与手脚形状要形成清楚而独立的视觉语言；表情与肢体动作要服从该风格的人格机制，避免回落为统一的标准Q版表情。"
+ },
+ {
+  "id": "FA-009",
+  "num": 9,
+  "groupCode": "FA",
+  "category": "国际社论幽默",
+  "categoryEn": "Editorial & Humor Doodle",
+  "enName": "Raw Zine Diary Cartoon",
+  "reference": "Lynda Barry",
+  "image": "images/individual/FA/FA-009.webp",
+  "featuresZh": "粗糙手帐、Zine 感、手写字、原始情绪、反精致；人物轮廓优先于细节堆砌，脸型、头身比例与手脚形状要形成清楚而独立的视觉语言；保留纸纹、颗粒、套印或手工媒介的不完美，强化独立出版物的触感。",
+  "featuresEn": "粗糙手帐、Zine 感、手写字、原始情绪、反精致；人物轮廓优先于细节堆砌，脸型、头身比例与手脚形状要形成清楚而独立的视觉语言；保留纸纹、颗粒、套印或手工媒介的不完美，强化独立出版物的触感。"
+ },
+ {
+  "id": "FA-010",
+  "num": 10,
+  "groupCode": "FA",
+  "category": "国际社论幽默",
+  "categoryEn": "Editorial & Humor Doodle",
+  "enName": "Geometric Literary Deadpan",
+  "reference": "Tom Gauld",
+  "image": "images/individual/FA/FA-010.webp",
+  "featuresZh": "极小几何人物、极简场景、文学/科技梗、冷面幽默；脸部与服装主动做减法，依靠清楚轮廓、眼口和少量关键形状建立人物辨识度；表情偏冷脸、尴尬或突然夸张，姿态要有明确喜剧节奏，避免统一的可爱微笑。",
+  "featuresEn": "极小几何人物、极简场景、文学/科技梗、冷面幽默；脸部与服装主动做减法，依靠清楚轮廓、眼口和少量关键形状建立人物辨识度；表情偏冷脸、尴尬或突然夸张，姿态要有明确喜剧节奏，避免统一的可爱微笑。"
+ },
+ {
+  "id": "FA-011",
+  "num": 11,
+  "groupCode": "FA",
+  "category": "国际社论幽默",
+  "categoryEn": "Editorial & Humor Doodle",
+  "enName": "Deliberately Bad Absurd Doodle",
+  "reference": "David Shrigley",
+  "image": "images/individual/FA/FA-011.webp",
+  "featuresZh": "故意画坏、粗糙黑线、幼稚造型、荒诞文字、强 meme 感；人物轮廓优先于细节堆砌，脸型、头身比例与手脚形状要形成清楚而独立的视觉语言；表情偏冷脸、尴尬或突然夸张，姿态要有明确喜剧节奏，避免统一的可爱微笑。",
+  "featuresEn": "故意画坏、粗糙黑线、幼稚造型、荒诞文字、强 meme 感；人物轮廓优先于细节堆砌，脸型、头身比例与手脚形状要形成清楚而独立的视觉语言；表情偏冷脸、尴尬或突然夸张，姿态要有明确喜剧节奏，避免统一的可爱微笑。"
+ },
+ {
+  "id": "FA-012",
+  "num": 12,
+  "groupCode": "FA",
+  "category": "国际社论幽默",
+  "categoryEn": "Editorial & Humor Doodle",
+  "enName": "Minimal Visual-Pun Editorial",
+  "reference": "Christoph Niemann",
+  "image": "images/individual/FA/FA-012.webp",
+  "featuresZh": "极简概念设计、物体重解释、视觉双关、脑洞型构图；脸部与服装主动做减法，依靠清楚轮廓、眼口和少量关键形状建立人物辨识度；表情与肢体动作要服从该风格的人格机制，避免回落为统一的标准Q版表情。",
+  "featuresEn": "极简概念设计、物体重解释、视觉双关、脑洞型构图；脸部与服装主动做减法，依靠清楚轮廓、眼口和少量关键形状建立人物辨识度；表情与肢体动作要服从该风格的人格机制，避免回落为统一的标准Q版表情。"
+ },
+ {
+  "id": "FA-013",
+  "num": 13,
+  "groupCode": "FA",
+  "category": "国际社论幽默",
+  "categoryEn": "Editorial & Humor Doodle",
+  "enName": "Bold Flat Everyday Satire",
+  "reference": "Jean Jullien",
+  "image": "images/individual/FA/FA-013.webp",
+  "featuresZh": "粗黑轮廓、扁平色块、现代人物、互联网生活讽刺；以醒目外轮廓和大形组织人物，五官少而有力，动作通过肩胯与手脚方向直接传达；表情偏冷脸、尴尬或突然夸张，姿态要有明确喜剧节奏，避免统一的可爱微笑。",
+  "featuresEn": "粗黑轮廓、扁平色块、现代人物、互联网生活讽刺；以醒目外轮廓和大形组织人物，五官少而有力，动作通过肩胯与手脚方向直接传达；表情偏冷脸、尴尬或突然夸张，姿态要有明确喜剧节奏，避免统一的可爱微笑。"
+ },
+ {
+  "id": "FA-014",
+  "num": 14,
+  "groupCode": "FA",
+  "category": "国际社论幽默",
+  "categoryEn": "Editorial & Humor Doodle",
+  "enName": "Handwritten British Anti-Inspiration Cartoon",
+  "reference": "Mr Bingo",
+  "image": "images/individual/FA/FA-014.webp",
+  "featuresZh": "随手钢笔、手写字、恶趣味、英式反鸡汤幽默；保留明显手绘笔压、停顿与轻微不齐整感，让轮廓产生真实纸上绘制的节奏；表情偏冷脸、尴尬或突然夸张，姿态要有明确喜剧节奏，避免统一的可爱微笑。",
+  "featuresEn": "随手钢笔、手写字、恶趣味、英式反鸡汤幽默；保留明显手绘笔压、停顿与轻微不齐整感，让轮廓产生真实纸上绘制的节奏；表情偏冷脸、尴尬或突然夸张，姿态要有明确喜剧节奏，避免统一的可爱微笑。"
+ },
+ {
+  "id": "FA-015",
+  "num": 15,
+  "groupCode": "FA",
+  "category": "国际社论幽默",
+  "categoryEn": "Editorial & Humor Doodle",
+  "enName": "Soft Relationship Editorial Line Art",
+  "reference": "Brian Rea",
+  "image": "images/individual/FA/FA-015.webp",
+  "featuresZh": "极简人物线稿、人与关系、柔和色块、生活型社论；脸部与服装主动做减法，依靠清楚轮廓、眼口和少量关键形状建立人物辨识度；配色控制在柔和低刺激色域，用少量点色区分层次，背景保持轻和干净。",
+  "featuresEn": "极简人物线稿、人与关系、柔和色块、生活型社论；脸部与服装主动做减法，依靠清楚轮廓、眼口和少量关键形状建立人物辨识度；配色控制在柔和低刺激色域，用少量点色区分层次，背景保持轻和干净。"
+ },
+ {
+  "id": "FA-016",
+  "num": 16,
+  "groupCode": "FA",
+  "category": "国际社论幽默",
+  "categoryEn": "Editorial & Humor Doodle",
+  "enName": "Raw Emotional Internet Doodle",
+  "reference": "Rubyetc",
+  "image": "images/individual/FA/FA-016.webp",
+  "featuresZh": "粗糙黑线、极简人体、心理情绪、自嘲式互联网漫画；脸部与服装主动做减法，依靠清楚轮廓、眼口和少量关键形状建立人物辨识度；保留纸纹、颗粒、套印或手工媒介的不完美，强化独立出版物的触感。",
+  "featuresEn": "粗糙黑线、极简人体、心理情绪、自嘲式互联网漫画；脸部与服装主动做减法，依靠清楚轮廓、眼口和少量关键形状建立人物辨识度；保留纸纹、颗粒、套印或手工媒介的不完美，强化独立出版物的触感。"
+ },
+ {
+  "id": "FA-017",
+  "num": 17,
+  "groupCode": "FA",
+  "category": "国际社论幽默",
+  "categoryEn": "Editorial & Humor Doodle",
+  "enName": "Black-and-White Reaction Diary Cartoon",
+  "reference": "Sarah Andersen",
+  "image": "images/individual/FA/FA-017.webp",
+  "featuresZh": "黑白简线、圆眼反应表情、松散黑发、日常衣着；人物常与小动物或生活物件并置，依靠简单轮廓和大面积留白塑造轻松的生活漫画感。",
+  "featuresEn": "黑白简线、圆眼反应表情、松散黑发、日常衣着；人物常与小动物或生活物件并置，依靠简单轮廓和大面积留白塑造轻松的生活漫画感。"
+ },
+ {
   "id": "FA-018",
-  "num": 3,
+  "num": 18,
   "groupCode": "FA",
   "category": "国际社论幽默",
   "categoryEn": "Editorial & Humor Doodle",
@@ -471,8 +651,68 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
   "featuresEn": "极简圆头人物、面无表情、简单动物、灰蓝与米色小色块；人物和动物以干净轮廓置于白底中，靠冷淡姿态和微小关系制造荒诞幽默。"
  },
  {
+  "id": "FA-019",
+  "num": 19,
+  "groupCode": "FA",
+  "category": "国际社论幽默",
+  "categoryEn": "Editorial & Humor Doodle",
+  "enName": "Explosive Webcomic Exaggeration",
+  "reference": "The Oatmeal / Matthew Inman",
+  "image": "images/individual/FA/FA-019.webp",
+  "featuresZh": "粗黑线、夸张圆眼、张大嘴、头发和四肢大幅甩动；人物常与动物同框，以强烈动作、巨大表情和少量灰黑色块形成爆发式网络漫画效果。",
+  "featuresEn": "粗黑线、夸张圆眼、张大嘴、头发和四肢大幅甩动；人物常与动物同框，以强烈动作、巨大表情和少量灰黑色块形成爆发式网络漫画效果。"
+ },
+ {
+  "id": "FA-020",
+  "num": 20,
+  "groupCode": "FA",
+  "category": "国际社论幽默",
+  "categoryEn": "Editorial & Humor Doodle",
+  "enName": "Low-Fi Frenzy Cartoon",
+  "reference": "Allie Brosh",
+  "image": "images/individual/FA/FA-020.webp",
+  "featuresZh": "粗糙鼠绘感、黑色乱发、极端大眼大嘴、粉色大色块、单人失控动作；保留低保真数字涂画的不规整轮廓和直接粗粝的互联网幽默。",
+  "featuresEn": "粗糙鼠绘感、黑色乱发、极端大眼大嘴、粉色大色块、单人失控动作；保留低保真数字涂画的不规整轮廓和直接粗粝的互联网幽默。"
+ },
+ {
+  "id": "FA-021",
+  "num": 21,
+  "groupCode": "FA",
+  "category": "国际社论幽默",
+  "categoryEn": "Editorial & Humor Doodle",
+  "enName": "Watercolor Handwritten Life Notes",
+  "reference": "Mari Andrew",
+  "image": "images/individual/FA/FA-021.webp",
+  "featuresZh": "极简女性人物、细黑线、细长四肢、柔和水彩点染；以红色心形等单一物件承载生活情绪，画面保持白底、留白和轻微纸张质感。",
+  "featuresEn": "极简女性人物、细黑线、细长四肢、柔和水彩点染；以红色心形等单一物件承载生活情绪，画面保持白底、留白和轻微纸张质感。"
+ },
+ {
+  "id": "FA-022",
+  "num": 22,
+  "groupCode": "FA",
+  "category": "国际社论幽默",
+  "categoryEn": "Editorial & Humor Doodle",
+  "enName": "Flat Everyday Women Lifestyle",
+  "reference": "Sally Nixon",
+  "image": "images/individual/FA/FA-022.webp",
+  "featuresZh": "蓬松手绘线稿、质朴低饱和粉彩色块平涂、松弛生活速写感、克制留白与温暖呼吸感。",
+  "featuresEn": "蓬松手绘线稿、质朴低饱和粉彩色块平涂、松弛生活速写感、克制留白与温暖呼吸感。"
+ },
+ {
+  "id": "FA-023",
+  "num": 23,
+  "groupCode": "FA",
+  "category": "国际社论幽默",
+  "categoryEn": "Editorial & Humor Doodle",
+  "enName": "Warm Minimal Female Line Cartoon",
+  "reference": "Agathe Sorlet",
+  "image": "images/individual/FA/FA-023.webp",
+  "featuresZh": "极简黑色钢笔细线、克制几何平涂、少量高饱和暖色点睛、大面积纯净留白背景、亲密松弛的图形速写感。",
+  "featuresEn": "极简黑色钢笔细线、克制几何平涂、少量高饱和暖色点睛、大面积纯净留白背景、亲密松弛的图形速写感。"
+ },
+ {
   "id": "FA-024",
-  "num": 4,
+  "num": 24,
   "groupCode": "FA",
   "category": "国际社论幽默",
   "categoryEn": "Editorial & Humor Doodle",
@@ -483,8 +723,104 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
   "featuresEn": "夸张大头、松散黑色短线、冷面人物、横条纹上衣、灰黑与浅色块；人物比例故意不协调，依靠简化脸部和粗略纹理形成时尚而疏离的幽默感。"
  },
  {
+  "id": "FA-025",
+  "num": 25,
+  "groupCode": "FA",
+  "category": "国际社论幽默",
+  "categoryEn": "Editorial & Humor Doodle",
+  "enName": "One-Panel Absurd Social Cartoon",
+  "reference": "Gary Larson",
+  "image": "images/individual/FA/FA-025.webp",
+  "featuresZh": "单格漫画、极简黑线、细长人物与动物并置、荒诞社会情境；人物和动物以克制的姿态和少量灰绿色块呈现一本正经的反逻辑幽默。",
+  "featuresEn": "单格漫画、极简黑线、细长人物与动物并置、荒诞社会情境；人物和动物以克制的姿态和少量灰绿色块呈现一本正经的反逻辑幽默。"
+ },
+ {
+  "id": "FA-026",
+  "num": 26,
+  "groupCode": "FA",
+  "category": "国际社论幽默",
+  "categoryEn": "Editorial & Humor Doodle",
+  "enName": "Dense Silent Physical Comedy",
+  "reference": "Sergio Aragonés",
+  "image": "images/individual/FA/FA-026.webp",
+  "featuresZh": "密集小动物和小人物、粗黑线、夸张鼻子与张嘴大笑、四肢向外伸展；画面充满无字肢体喜剧和拥挤的动作信息。",
+  "featuresEn": "密集小动物和小人物、粗黑线、夸张鼻子与张嘴大笑、四肢向外伸展；画面充满无字肢体喜剧和拥挤的动作信息。"
+ },
+ {
+  "id": "FA-027",
+  "num": 27,
+  "groupCode": "FA",
+  "category": "国际社论幽默",
+  "categoryEn": "Editorial & Humor Doodle",
+  "enName": "Underground Crosshatched Grotesque Cartoon",
+  "reference": "R. Crumb",
+  "image": "images/individual/FA/FA-027.webp",
+  "featuresZh": "黑色密排线、粗重轮廓、坐姿人物、夸张而不修饰的人体比例；皮肤、头发和衣物依靠密集交叉排线塑造，带有地下漫画的粗粝与怪诞。",
+  "featuresEn": "黑色密排线、粗重轮廓、坐姿人物、夸张而不修饰的人体比例；皮肤、头发和衣物依靠密集交叉排线塑造，带有地下漫画的粗粝与怪诞。"
+ },
+ {
+  "id": "FA-028",
+  "num": 28,
+  "groupCode": "FA",
+  "category": "国际社论幽默",
+  "categoryEn": "Editorial & Humor Doodle",
+  "enName": "Retro Detached American Comic",
+  "reference": "Daniel Clowes",
+  "image": "images/individual/FA/FA-028.webp",
+  "featuresZh": "黑色齐肩直发、方形眼镜、条纹上衣与绿色外套、冷静平涂色块；人物正面站立、表情疏离，画面具有复古美式成人漫画的克制感。",
+  "featuresEn": "黑色齐肩直发、方形眼镜、条纹上衣与绿色外套、冷静平涂色块；人物正面站立、表情疏离，画面具有复古美式成人漫画的克制感。"
+ },
+ {
+  "id": "FA-029",
+  "num": 29,
+  "groupCode": "FA",
+  "category": "国际社论幽默",
+  "categoryEn": "Editorial & Humor Doodle",
+  "enName": "Geometric Diagrammatic Narrative",
+  "reference": "Chris Ware",
+  "image": "images/individual/FA/FA-029.webp",
+  "featuresZh": "几何精密线条、孤立小人物、公交站牌与城市方块、信息图式留白；人物和环境由规整矩形与细线组成，色彩克制，叙事像一张安静的城市图表。",
+  "featuresEn": "几何精密线条、孤立小人物、公交站牌与城市方块、信息图式留白；人物和环境由规整矩形与细线组成，色彩克制，叙事像一张安静的城市图表。"
+ },
+ {
+  "id": "FA-030",
+  "num": 30,
+  "groupCode": "FA",
+  "category": "国际社论幽默",
+  "categoryEn": "Editorial & Humor Doodle",
+  "enName": "Clean Urban Solitude Comic",
+  "reference": "Adrian Tomine",
+  "image": "images/individual/FA/FA-030.webp",
+  "featuresZh": "清晰细线、年轻亚洲女性半身像、深色外套、低饱和肤色与黑发；人物侧身回望，表情安静克制，背景留白，呈现都市观察和轻微疏离。",
+  "featuresEn": "清晰细线、年轻亚洲女性半身像、深色外套、低饱和肤色与黑发；人物侧身回望，表情安静克制，背景留白，呈现都市观察和轻微疏离。"
+ },
+ {
+  "id": "FA-031",
+  "num": 31,
+  "groupCode": "FA",
+  "category": "国际社论幽默",
+  "categoryEn": "Editorial & Humor Doodle",
+  "enName": "High-Contrast Black-White Memoir Cartoon",
+  "reference": "Marjane Satrapi",
+  "image": "images/individual/FA/FA-031.webp",
+  "featuresZh": "黑白高对比、粗黑剪影、盘坐女性、简化五官、大片纯黑服装；人物姿态直接而静止，依靠白色脸部和黑色轮廓形成克制的回忆录漫画感。",
+  "featuresEn": "黑白高对比、粗黑剪影、盘坐女性、简化五官、大片纯黑服装；人物姿态直接而静止，依靠白色脸部和黑色轮廓形成克制的回忆录漫画感。"
+ },
+ {
+  "id": "FA-032",
+  "num": 32,
+  "groupCode": "FA",
+  "category": "国际社论幽默",
+  "categoryEn": "Editorial & Humor Doodle",
+  "enName": "Loose French Improvised Ink",
+  "reference": "Joann Sfar",
+  "image": "images/individual/FA/FA-032.webp",
+  "featuresZh": "松散即兴法式墨线、轻微抖动与手绘停顿笔触、少量暖色水彩晕染点缀、俏皮略带怪诞的插画张力。",
+  "featuresEn": "松散即兴法式墨线、轻微抖动与手绘停顿笔触、少量暖色水彩晕染点缀、俏皮略带怪诞的插画张力。"
+ },
+ {
   "id": "FA-033",
-  "num": 5,
+  "num": 33,
   "groupCode": "FA",
   "category": "国际社论幽默",
   "categoryEn": "Editorial & Humor Doodle",
@@ -495,8 +831,32 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
   "featuresEn": "极简报纸漫画线、圆头小人物、低动作高人格、细微表情。"
  },
  {
+  "id": "FA-034",
+  "num": 34,
+  "groupCode": "FA",
+  "category": "国际社论幽默",
+  "categoryEn": "Editorial & Humor Doodle",
+  "enName": "Elastic Sunday Strip",
+  "reference": "Bill Watterson",
+  "image": "images/individual/FA/FA-034.webp",
+  "featuresZh": "松散弹性墨线、夸张儿童表情、强肢体动作、少量透明水彩；保留明显手绘笔压、停顿与轻微不齐整感，让轮廓产生真实纸上绘制的节奏；上色保留透明叠染、柔软边缘和纸纹，允许轻微颜色不均与留白。",
+  "featuresEn": "松散弹性墨线、夸张儿童表情、强肢体动作、少量透明水彩；保留明显手绘笔压、停顿与轻微不齐整感，让轮廓产生真实纸上绘制的节奏；上色保留透明叠染、柔软边缘和纸纹，允许轻微颜色不均与留白。"
+ },
+ {
+  "id": "FA-035",
+  "num": 35,
+  "groupCode": "FA",
+  "category": "国际社论幽默",
+  "categoryEn": "Editorial & Humor Doodle",
+  "enName": "Bold Pop Satire Cartoon",
+  "reference": "Matt Groening",
+  "image": "images/individual/FA/FA-035.webp",
+  "featuresZh": "粗黑轮廓、圆凸大眼、扁平人物、极少阴影、成人讽刺；以醒目外轮廓和大形组织人物，五官少而有力，动作通过肩胯与手脚方向直接传达；配色使用少量高纯度撞色和平涂，让人物剪影和服装保持强图形对比。",
+  "featuresEn": "粗黑轮廓、圆凸大眼、扁平人物、极少阴影、成人讽刺；以醒目外轮廓和大形组织人物，五官少而有力，动作通过肩胯与手脚方向直接传达；配色使用少量高纯度撞色和平涂，让人物剪影和服装保持强图形对比。"
+ },
+ {
   "id": "FA-036",
-  "num": 6,
+  "num": 36,
   "groupCode": "FA",
   "category": "国际社论幽默",
   "categoryEn": "Editorial & Humor Doodle",
@@ -508,7 +868,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FA-037",
-  "num": 7,
+  "num": 37,
   "groupCode": "FA",
   "category": "国际社论幽默",
   "categoryEn": "Editorial & Humor Doodle",
@@ -520,7 +880,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FA-038",
-  "num": 8,
+  "num": 38,
   "groupCode": "FA",
   "category": "国际社论幽默",
   "categoryEn": "Editorial & Humor Doodle",
@@ -532,7 +892,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FA-039",
-  "num": 9,
+  "num": 39,
   "groupCode": "FA",
   "category": "国际社论幽默",
   "categoryEn": "Editorial & Humor Doodle",
@@ -544,7 +904,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FA-040",
-  "num": 10,
+  "num": 40,
   "groupCode": "FA",
   "category": "国际社论幽默",
   "categoryEn": "Editorial & Humor Doodle",
@@ -555,8 +915,32 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
   "featuresEn": "极简2D手绘简笔画表现，强调概括造型、轻柔线条、低细节、天真趣味"
  },
  {
+  "id": "FB-001",
+  "num": 41,
+  "groupCode": "FB",
+  "category": "经典绘本叙事",
+  "categoryEn": "Picture Book & Watercolor",
+  "enName": "Loose Ink-and-Wash Storybook",
+  "reference": "Quentin Blake",
+  "image": "images/individual/FB/FB-001.webp",
+  "featuresZh": "抖动墨线、松散水彩、四肢夸张、动作极灵、快速速写感。",
+  "featuresEn": "抖动墨线、松散水彩、四肢夸张、动作极灵、快速速写感。"
+ },
+ {
+  "id": "FB-002",
+  "num": 42,
+  "groupCode": "FB",
+  "category": "经典绘本叙事",
+  "categoryEn": "Picture Book & Watercolor",
+  "enName": "Nordic Fine-Line Whimsy",
+  "reference": "Tove Jansson",
+  "image": "images/individual/FB/FB-002.webp",
+  "featuresZh": "北欧墨线、细密但轻盈、奇异人物、温柔孤独、大留白。",
+  "featuresEn": "北欧墨线、细密但轻盈、奇异人物、温柔孤独、大留白。"
+ },
+ {
   "id": "FB-003",
-  "num": 11,
+  "num": 43,
   "groupCode": "FB",
   "category": "经典绘本叙事",
   "categoryEn": "Picture Book & Watercolor",
@@ -567,8 +951,20 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
   "featuresEn": "拟人动物社会、职业角色、圆润轮廓、丰富生活动作。"
  },
  {
+  "id": "FB-004",
+  "num": 44,
+  "groupCode": "FB",
+  "category": "经典绘本叙事",
+  "categoryEn": "Picture Book & Watercolor",
+  "enName": "Warm Vintage Line-and-Wash",
+  "reference": "Arnold Lobel",
+  "image": "images/individual/FB/FB-004.webp",
+  "featuresZh": "古典细线、水彩旧书感、安静角色、温暖生活气息。",
+  "featuresEn": "古典细线、水彩旧书感、安静角色、温暖生活气息。"
+ },
+ {
   "id": "FB-005",
-  "num": 12,
+  "num": 45,
   "groupCode": "FB",
   "category": "经典绘本叙事",
   "categoryEn": "Picture Book & Watercolor",
@@ -580,7 +976,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FB-006",
-  "num": 13,
+  "num": 46,
   "groupCode": "FB",
   "category": "经典绘本叙事",
   "categoryEn": "Picture Book & Watercolor",
@@ -592,7 +988,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FB-007",
-  "num": 14,
+  "num": 47,
   "groupCode": "FB",
   "category": "经典绘本叙事",
   "categoryEn": "Picture Book & Watercolor",
@@ -604,7 +1000,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FB-008",
-  "num": 15,
+  "num": 48,
   "groupCode": "FB",
   "category": "经典绘本叙事",
   "categoryEn": "Picture Book & Watercolor",
@@ -615,8 +1011,116 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
   "featuresEn": "钢笔速写、淡水彩、古典角色、优雅而轻松。"
  },
  {
+  "id": "FB-009",
+  "num": 49,
+  "groupCode": "FB",
+  "category": "经典绘本叙事",
+  "categoryEn": "Picture Book & Watercolor",
+  "enName": "British Avant-Garde Dip Pen & Watercolor Picture Book",
+  "reference": "英国独立先锋绘本水彩钢笔 / Satoshi Kitamura",
+  "image": "images/individual/FB/FB-009.webp",
+  "featuresZh": "英国独立先锋绘本水彩钢笔插画（非低幼甜美卡通，无腮红，无眼神高光），极细且锋利的玻璃蘸水笔黑墨勾线，带有生涩的手绘抖动、锐利折角与局部细密交叉排线阴影（cross-hatching），通透浓郁的手工水彩罩染，明显粗糙水彩纸肌理，受保罗·克利启发的扁平几何化折角造型，古怪冷幽默的荒诞感，夸张倾斜的广角畸变透视，四周不规则留白。",
+  "featuresEn": "英国独立先锋绘本水彩钢笔插画（非低幼甜美卡通，无腮红，无眼神高光），极细且锋利的玻璃蘸水笔黑墨勾线，带有生涩的手绘抖动、锐利折角与局部细密交叉排线阴影（cross-hatching），通透浓郁的手工水彩罩染，明显粗糙水彩纸肌理，受保罗·克利启发的扁平几何化折角造型，古怪冷幽默的荒诞感，夸张倾斜的广角畸变透视，四周不规则留白。"
+ },
+ {
+  "id": "FB-010",
+  "num": 50,
+  "groupCode": "FB",
+  "category": "经典绘本叙事",
+  "categoryEn": "Picture Book & Watercolor",
+  "enName": "Minimal Poetic Picturebook Doodle",
+  "reference": "Oliver Jeffers",
+  "image": "images/individual/FB/FB-010.webp",
+  "featuresZh": "极简人物、手写感、松散涂色、诗意荒诞；脸部与服装主动做减法，依靠清楚轮廓、眼口和少量关键形状建立人物辨识度；表情偏冷脸、尴尬或突然夸张，姿态要有明确喜剧节奏，避免统一的可爱微笑。",
+  "featuresEn": "极简人物、手写感、松散涂色、诗意荒诞；脸部与服装主动做减法，依靠清楚轮廓、眼口和少量关键形状建立人物辨识度；表情偏冷脸、尴尬或突然夸张，姿态要有明确喜剧节奏，避免统一的可爱微笑。"
+ },
+ {
+  "id": "FB-011",
+  "num": 51,
+  "groupCode": "FB",
+  "category": "经典绘本叙事",
+  "categoryEn": "Picture Book & Watercolor",
+  "enName": "Bold Geometric Picturebook",
+  "reference": "Chris Haughton",
+  "image": "images/individual/FB/FB-011.webp",
+  "featuresZh": "几何块面、极简轮廓、高饱和色、强剪影；脸部与服装主动做减法，依靠清楚轮廓、眼口和少量关键形状建立人物辨识度；配色使用少量高纯度撞色和平涂，让人物剪影和服装保持强图形对比。",
+  "featuresEn": "几何块面、极简轮廓、高饱和色、强剪影；脸部与服装主动做减法，依靠清楚轮廓、眼口和少量关键形状建立人物辨识度；配色使用少量高纯度撞色和平涂，让人物剪影和服装保持强图形对比。"
+ },
+ {
+  "id": "FB-012",
+  "num": 52,
+  "groupCode": "FB",
+  "category": "经典绘本叙事",
+  "categoryEn": "Picture Book & Watercolor",
+  "enName": "Muted Deadpan Picturebook",
+  "reference": "Jon Klassen",
+  "image": "images/individual/FB/FB-012.webp",
+  "featuresZh": "极简动物、半闭眼、低饱和、Deadpan 冷幽默；脸部与服装主动做减法，依靠清楚轮廓、眼口和少量关键形状建立人物辨识度；配色控制在柔和低刺激色域，用少量点色区分层次，背景保持轻和干净。",
+  "featuresEn": "极简动物、半闭眼、低饱和、Deadpan 冷幽默；脸部与服装主动做减法，依靠清楚轮廓、眼口和少量关键形状建立人物辨识度；配色控制在柔和低刺激色域，用少量点色区分层次，背景保持轻和干净。"
+ },
+ {
+  "id": "FB-013",
+  "num": 53,
+  "groupCode": "FB",
+  "category": "经典绘本叙事",
+  "categoryEn": "Picture Book & Watercolor",
+  "enName": "Folk-Line Decorative Storybook",
+  "reference": "Carson Ellis",
+  "image": "images/individual/FB/FB-013.webp",
+  "featuresZh": "民俗线描、复古配色、植物纹样、奇异群像；人物轮廓优先于细节堆砌，脸型、头身比例与手脚形状要形成清楚而独立的视觉语言；表情与肢体动作要服从该风格的人格机制，避免回落为统一的标准Q版表情。",
+  "featuresEn": "民俗线描、复古配色、植物纹样、奇异群像；人物轮廓优先于细节堆砌，脸型、头身比例与手脚形状要形成清楚而独立的视觉语言；表情与肢体动作要服从该风格的人格机制，避免回落为统一的标准Q版表情。"
+ },
+ {
+  "id": "FB-014",
+  "num": 54,
+  "groupCode": "FB",
+  "category": "经典绘本叙事",
+  "categoryEn": "Picture Book & Watercolor",
+  "enName": "Dreamlike Surreal Storybook",
+  "reference": "Shaun Tan",
+  "image": "images/individual/FB/FB-014.webp",
+  "featuresZh": "柔和手绘笔触、轻微超现实人物、低饱和梦境配色、安静叙事气质；人物轮廓简洁清楚，比例略诗意变形，表情克制偏沉静，留出白底与空间感，避免过于指向单一作者的独特怪脸机制。",
+  "featuresEn": "柔和手绘笔触、轻微超现实人物、低饱和梦境配色、安静叙事气质；人物轮廓简洁清楚，比例略诗意变形，表情克制偏沉静，留出白底与空间感，避免过于指向单一作者的独特怪脸机制。"
+ },
+ {
+  "id": "FB-015",
+  "num": 55,
+  "groupCode": "FB",
+  "category": "经典绘本叙事",
+  "categoryEn": "Picture Book & Watercolor",
+  "enName": "Layered Vintage Storybook Collage",
+  "reference": "Lane Smith",
+  "image": "images/individual/FB/FB-015.webp",
+  "featuresZh": "分层拼贴质感、复古纸张肌理、手工剪贴与印刷颗粒感并存；人物由大形与贴纸般色块构成，造型怪趣但易读，配色温暖克制，强调材料感与旧书气息，避免复现某个固定童书角色。",
+  "featuresEn": "分层拼贴质感、复古纸张肌理、手工剪贴与印刷颗粒感并存；人物由大形与贴纸般色块构成，造型怪趣但易读，配色温暖克制，强调材料感与旧书气息，避免复现某个固定童书角色。"
+ },
+ {
+  "id": "FB-016",
+  "num": 56,
+  "groupCode": "FB",
+  "category": "经典绘本叙事",
+  "categoryEn": "Picture Book & Watercolor",
+  "enName": "Expressive Character Sketch Cartoon",
+  "reference": "Peter de Sève",
+  "image": "images/individual/FB/FB-016.webp",
+  "featuresZh": "速写式手绘线条、夸张但亲切的人物表演、清楚外轮廓与鲜明性格；脸部结构简化，眉眼嘴主导情绪，动作有动画草图般弹性和节奏，适合做高人格角色，避免过度逼近具体作者角色设计。",
+  "featuresEn": "速写式手绘线条、夸张但亲切的人物表演、清楚外轮廓与鲜明性格；脸部结构简化，眉眼嘴主导情绪，动作有动画草图般弹性和节奏，适合做高人格角色，避免过度逼近具体作者角色设计。"
+ },
+ {
+  "id": "FB-017",
+  "num": 57,
+  "groupCode": "FB",
+  "category": "经典绘本叙事",
+  "categoryEn": "Picture Book & Watercolor",
+  "enName": "Dreamlike Clean-Line Sci-Fi Figure",
+  "reference": "Jean Giraud / Moebius",
+  "image": "images/individual/FB/FB-017.webp",
+  "featuresZh": "干净细线、轻科技感人物、简洁未来服装与梦境般留白；线条清晰克制，配色偏浅淡蓝灰或柔和中性色，人物修长、姿态安静，强调现代科幻插图气质而非某个具体世界观。",
+  "featuresEn": "干净细线、轻科技感人物、简洁未来服装与梦境般留白；线条清晰克制，配色偏浅淡蓝灰或柔和中性色，人物修长、姿态安静，强调现代科幻插图气质而非某个具体世界观。"
+ },
+ {
   "id": "FB-018",
-  "num": 16,
+  "num": 58,
   "groupCode": "FB",
   "category": "经典绘本叙事",
   "categoryEn": "Picture Book & Watercolor",
@@ -627,8 +1131,20 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
   "featuresEn": "欧洲清线漫画语言、整洁闭合轮廓、平涂配色、人物可读性极高；造型简洁、动作明确，脸部结构控制在少量特征之内，带轻冒险叙事感，避免直接滑向某个经典固定角色。"
  },
  {
+  "id": "FB-019",
+  "num": 59,
+  "groupCode": "FB",
+  "category": "经典绘本叙事",
+  "categoryEn": "Picture Book & Watercolor",
+  "enName": "Geometric European Clear-Line Figure",
+  "reference": "Joost Swarte",
+  "image": "images/individual/FB/FB-019.webp",
+  "featuresZh": "几何化清线人物、现代主义图形秩序、简洁建筑感服装与姿态；以圆方弧线组织角色，平涂色块干净，表情直接而克制，整体更偏欧洲平面设计人物感，避免过强的单一作者指纹。",
+  "featuresEn": "几何化清线人物、现代主义图形秩序、简洁建筑感服装与姿态；以圆方弧线组织角色，平涂色块干净，表情直接而克制，整体更偏欧洲平面设计人物感，避免过强的单一作者指纹。"
+ },
+ {
   "id": "FB-020",
-  "num": 17,
+  "num": 60,
   "groupCode": "FB",
   "category": "经典绘本叙事",
   "categoryEn": "Picture Book & Watercolor",
@@ -640,7 +1156,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FB-021",
-  "num": 18,
+  "num": 61,
   "groupCode": "FB",
   "category": "经典绘本叙事",
   "categoryEn": "Picture Book & Watercolor",
@@ -652,7 +1168,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FB-022",
-  "num": 19,
+  "num": 62,
   "groupCode": "FB",
   "category": "经典绘本叙事",
   "categoryEn": "Picture Book & Watercolor",
@@ -664,7 +1180,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FB-023",
-  "num": 20,
+  "num": 63,
   "groupCode": "FB",
   "category": "经典绘本叙事",
   "categoryEn": "Picture Book & Watercolor",
@@ -676,7 +1192,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FB-024",
-  "num": 21,
+  "num": 64,
   "groupCode": "FB",
   "category": "经典绘本叙事",
   "categoryEn": "Picture Book & Watercolor",
@@ -688,7 +1204,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FB-025",
-  "num": 22,
+  "num": 65,
   "groupCode": "FB",
   "category": "经典绘本叙事",
   "categoryEn": "Picture Book & Watercolor",
@@ -700,7 +1216,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FB-026",
-  "num": 23,
+  "num": 66,
   "groupCode": "FB",
   "category": "经典绘本叙事",
   "categoryEn": "Picture Book & Watercolor",
@@ -712,7 +1228,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FB-027",
-  "num": 24,
+  "num": 67,
   "groupCode": "FB",
   "category": "经典绘本叙事",
   "categoryEn": "Picture Book & Watercolor",
@@ -724,7 +1240,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FB-028",
-  "num": 25,
+  "num": 68,
   "groupCode": "FB",
   "category": "经典绘本叙事",
   "categoryEn": "Picture Book & Watercolor",
@@ -736,7 +1252,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FB-029",
-  "num": 26,
+  "num": 69,
   "groupCode": "FB",
   "category": "经典绘本叙事",
   "categoryEn": "Picture Book & Watercolor",
@@ -748,7 +1264,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FB-030",
-  "num": 27,
+  "num": 70,
   "groupCode": "FB",
   "category": "经典绘本叙事",
   "categoryEn": "Picture Book & Watercolor",
@@ -759,8 +1275,20 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
   "featuresEn": "温润蜡笔与水墨和风绘本风、质朴手绘炭笔与蜡笔颗粒肌理、细腻毛流与柔和边缘晕染、微型对比构图与红色印章点缀、充满童趣温暖的日式日常绘本。"
  },
  {
+  "id": "FB-031",
+  "num": 71,
+  "groupCode": "FB",
+  "category": "经典绘本叙事",
+  "categoryEn": "Picture Book & Watercolor",
+  "enName": "Jimmy Liao Whimsical & Poetic Storybook Watercolor",
+  "reference": "几米",
+  "image": "images/individual/FB/FB-031.webp",
+  "featuresZh": "几米绘本插画风、大面积纯净留白与空灵通透构图、童真童趣与细腻温情、淡雅水彩晕染与柔和手绘线条、治愈诗意的绘本故事感。",
+  "featuresEn": "几米绘本插画风、大面积纯净留白与空灵通透构图、童真童趣与细腻温情、淡雅水彩晕染与柔和手绘线条、治愈诗意的绘本故事感。"
+ },
+ {
   "id": "FB-032",
-  "num": 28,
+  "num": 72,
   "groupCode": "FB",
   "category": "经典绘本叙事",
   "categoryEn": "Picture Book & Watercolor",
@@ -772,7 +1300,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FB-033",
-  "num": 29,
+  "num": 73,
   "groupCode": "FB",
   "category": "经典绘本叙事",
   "categoryEn": "Picture Book & Watercolor",
@@ -784,7 +1312,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FB-034",
-  "num": 30,
+  "num": 74,
   "groupCode": "FB",
   "category": "经典绘本叙事",
   "categoryEn": "Picture Book & Watercolor",
@@ -795,8 +1323,224 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
   "featuresEn": "写实与简笔融合的混合插画风。画面中同时存在两种清晰区分的视觉语言：一部分内容采用细腻写实或半写实表现，强调自然质感、真实纹理、柔和层次、细节刻画与轻盈光感；另一部分内容采用极简2D手绘简笔画表现，强调概括造型、轻柔线条、低细节、适度留白与天真趣味。两种画法并置共存，形成明确可辨的风格反差，同时保持统一、和谐、克制的审美协调。 主体角色或主要视觉对象优先采用2D插画化表现，保持平面感、手绘感与概括感，不要做成照片感、3D感或厚重写实感；其余环境、植物、材质、局部场景元素可适度引入细腻半写实表现，另有部分装饰性元素可继续使用极简手绘简笔语言。整体应保留“主体偏2D、局部写实、局部简笔”的清晰层次关系。 整体气质轻盈、温柔、治愈、清新、诗意，带有文艺感与绘本感。色彩以低饱和、高明度、柔和通透的浅色系为主，避免浓烈对比、厚重综合色块和高饱和炫目视觉。背景倾向干净、简洁、留白充足，不过度堆叠信息，画面重视呼吸感、秩序感与视觉节奏。 写实部分不要过度摄影化，不要强烈商业修图感，不要走照片级写实路线；简笔部分不要复杂化，不追求真实结构与繁复刻画，应保留手绘的松弛感、稚拙感与亲和力。线条细而柔和，造型圆润、概括、克制，整体呈现“精致与天真并存”“真实与童趣并存”的视觉效果。 风格重点不是把所有内容统一成单一画法，而是保留“精细写实”与“简洁手绘”之间清晰可辨的差异，并让这种差异成为画面的核心风格特征。整体不做厚涂，不做3D，不做强戏剧光影，不做复杂纹样堆砌，不做过强体积塑造，不做商业海报式锐利修饰。"
  },
  {
+  "id": "FB-035",
+  "num": 75,
+  "groupCode": "FB",
+  "category": "经典绘本叙事",
+  "categoryEn": "Picture Book & Watercolor",
+  "enName": "Charlie Mackesy Expressive Ink & Watercolor Storybook",
+  "reference": "Charlie Mackesy",
+  "image": "images/individual/FB/FB-035.webp",
+  "featuresZh": "参考绘本作者Charlie Mackesy",
+  "featuresEn": "参考绘本作者Charlie Mackesy"
+ },
+ {
+  "id": "FB-036",
+  "num": 76,
+  "groupCode": "FB",
+  "category": "经典绘本叙事",
+  "categoryEn": "Picture Book & Watercolor",
+  "enName": "Liz Climo Minimal Animal Cartoon Storybook",
+  "reference": "Liz Climo",
+  "image": "images/individual/FB/FB-036.webp",
+  "featuresZh": "参考绘本作者Liz Climo",
+  "featuresEn": "参考绘本作者Liz Climo"
+ },
+ {
+  "id": "FB-037",
+  "num": 77,
+  "groupCode": "FB",
+  "category": "经典绘本叙事",
+  "categoryEn": "Picture Book & Watercolor",
+  "enName": "Naoko Takagi Warm Daily Life Storybook",
+  "reference": "Naoko Takagi",
+  "image": "images/individual/FB/FB-037.webp",
+  "featuresZh": "参考绘本作者Naoko Takagi",
+  "featuresEn": "参考绘本作者Naoko Takagi"
+ },
+ {
+  "id": "FB-038",
+  "num": 78,
+  "groupCode": "FB",
+  "category": "经典绘本叙事",
+  "categoryEn": "Picture Book & Watercolor",
+  "enName": "Yoko Sano Whimsical Crayon & Watercolor Storybook",
+  "reference": "Yoko Sano",
+  "image": "images/individual/FB/FB-038.webp",
+  "featuresZh": "参考绘本作者Yoko Sano",
+  "featuresEn": "参考绘本作者Yoko Sano"
+ },
+ {
+  "id": "FB-039",
+  "num": 79,
+  "groupCode": "FB",
+  "category": "经典绘本叙事",
+  "categoryEn": "Picture Book & Watercolor",
+  "enName": "Emily Hughes Wild Lush Botanical Storybook",
+  "reference": "Emily Hughes",
+  "image": "images/individual/FB/FB-039.webp",
+  "featuresZh": "参考绘本作者Emily Hughes",
+  "featuresEn": "参考绘本作者Emily Hughes"
+ },
+ {
+  "id": "FB-040",
+  "num": 80,
+  "groupCode": "FB",
+  "category": "经典绘本叙事",
+  "categoryEn": "Picture Book & Watercolor",
+  "enName": "Felicita Sala Cozy Kitchen & Nature Storybook",
+  "reference": "Felicita Sala",
+  "image": "images/individual/FB/FB-040.webp",
+  "featuresZh": "参考绘本作者Felicita Sala",
+  "featuresEn": "参考绘本作者Felicita Sala"
+ },
+ {
+  "id": "FB-041",
+  "num": 81,
+  "groupCode": "FB",
+  "category": "经典绘本叙事",
+  "categoryEn": "Picture Book & Watercolor",
+  "enName": "Michael Grejniec Textured Paper Watercolor Storybook",
+  "reference": "Michael Grejniec",
+  "image": "images/individual/FB/FB-041.webp",
+  "featuresZh": "参考绘本作者Michael Grejniec",
+  "featuresEn": "参考绘本作者Michael Grejniec"
+ },
+ {
+  "id": "FB-042",
+  "num": 82,
+  "groupCode": "FB",
+  "category": "经典绘本叙事",
+  "categoryEn": "Picture Book & Watercolor",
+  "enName": "Jackie Morris Luminous Wildlife Watercolor Storybook",
+  "reference": "Jackie Morris",
+  "image": "images/individual/FB/FB-042.webp",
+  "featuresZh": "参考绘本作者Jackie Morris",
+  "featuresEn": "参考绘本作者Jackie Morris"
+ },
+ {
+  "id": "FB-043",
+  "num": 83,
+  "groupCode": "FB",
+  "category": "经典绘本叙事",
+  "categoryEn": "Picture Book & Watercolor",
+  "enName": "Manuel Marsol Bold Acrylic Cinematic Storybook",
+  "reference": "Manuel Marsol",
+  "image": "images/individual/FB/FB-043.webp",
+  "featuresZh": "参考绘本作者Manuel Marsol",
+  "featuresEn": "参考绘本作者Manuel Marsol"
+ },
+ {
+  "id": "FB-044",
+  "num": 84,
+  "groupCode": "FB",
+  "category": "经典绘本叙事",
+  "categoryEn": "Picture Book & Watercolor",
+  "enName": "Suzy Lee Expressive Border Charcoal & Watercolor Storybook",
+  "reference": "Suzy Lee",
+  "image": "images/individual/FB/FB-044.webp",
+  "featuresZh": "参考绘本作者Suzy Lee",
+  "featuresEn": "参考绘本作者Suzy Lee"
+ },
+ {
+  "id": "FB-045",
+  "num": 85,
+  "groupCode": "FB",
+  "category": "经典绘本叙事",
+  "categoryEn": "Picture Book & Watercolor",
+  "enName": "Komako Sakai Textured Acrylic & Charcoal Storybook",
+  "reference": "Komako Sakai",
+  "image": "images/individual/FB/FB-045.webp",
+  "featuresZh": "参考绘本作者Komako Sakai",
+  "featuresEn": "参考绘本作者Komako Sakai"
+ },
+ {
+  "id": "FB-046",
+  "num": 86,
+  "groupCode": "FB",
+  "category": "经典绘本叙事",
+  "categoryEn": "Picture Book & Watercolor",
+  "enName": "Sydney Smith Luminous Atmospheric Watercolor Storybook",
+  "reference": "Sydney Smith",
+  "image": "images/individual/FB/FB-046.webp",
+  "featuresZh": "参考绘本作者Sydney Smith",
+  "featuresEn": "参考绘本作者Sydney Smith"
+ },
+ {
+  "id": "FB-047",
+  "num": 87,
+  "groupCode": "FB",
+  "category": "经典绘本叙事",
+  "categoryEn": "Picture Book & Watercolor",
+  "enName": "Isabelle Arsenault Poetic Pencil & Gouache Storybook",
+  "reference": "Isabelle Arsenault",
+  "image": "images/individual/FB/FB-047.webp",
+  "featuresZh": "参考绘本作者Isabelle Arsenault",
+  "featuresEn": "参考绘本作者Isabelle Arsenault"
+ },
+ {
+  "id": "FB-048",
+  "num": 88,
+  "groupCode": "FB",
+  "category": "经典绘本叙事",
+  "categoryEn": "Picture Book & Watercolor",
+  "enName": "Júlia Sardà Ornate Gothic Whimsical Storybook",
+  "reference": "Júlia Sardà",
+  "image": "images/individual/FB/FB-048.webp",
+  "featuresZh": "参考绘本作者Júlia Sardà",
+  "featuresEn": "参考绘本作者Júlia Sardà"
+ },
+ {
+  "id": "FB-049",
+  "num": 89,
+  "groupCode": "FB",
+  "category": "经典绘本叙事",
+  "categoryEn": "Picture Book & Watercolor",
+  "enName": "Sophie Blackall Vintage Chinese Ink & Watercolor Storybook",
+  "reference": "Sophie Blackall",
+  "image": "images/individual/FB/FB-049.webp",
+  "featuresZh": "参考绘本作者Sophie Blackall",
+  "featuresEn": "参考绘本作者Sophie Blackall"
+ },
+ {
+  "id": "FB-050",
+  "num": 90,
+  "groupCode": "FB",
+  "category": "经典绘本叙事",
+  "categoryEn": "Picture Book & Watercolor",
+  "enName": "Katsumi Komagata Minimal Geometric Cut-Paper Storybook",
+  "reference": "Katsumi Komagata",
+  "image": "images/individual/FB/FB-050.webp",
+  "featuresZh": "参考绘本作者Katsumi Komagata",
+  "featuresEn": "参考绘本作者Katsumi Komagata"
+ },
+ {
+  "id": "FB-051",
+  "num": 91,
+  "groupCode": "FB",
+  "category": "经典绘本叙事",
+  "categoryEn": "Picture Book & Watercolor",
+  "enName": "Kazuo Iwamura Warm Forest Animals Watercolor Storybook",
+  "reference": "Kazuo Iwamura",
+  "image": "images/individual/FB/FB-051.webp",
+  "featuresZh": "参考绘本作者Kazuo Iwamura",
+  "featuresEn": "参考绘本作者Kazuo Iwamura"
+ },
+ {
+  "id": "FB-052",
+  "num": 92,
+  "groupCode": "FB",
+  "category": "经典绘本叙事",
+  "categoryEn": "Picture Book & Watercolor",
+  "enName": "Keiko Sena Whimsical Collage Paper-Cut Storybook",
+  "reference": "Keiko Sena",
+  "image": "images/individual/FB/FB-052.webp",
+  "featuresZh": "参考绘本作者Keiko Sena",
+  "featuresEn": "参考绘本作者Keiko Sena"
+ },
+ {
   "id": "FB-053",
-  "num": 31,
+  "num": 93,
   "groupCode": "FB",
   "category": "经典绘本叙事",
   "categoryEn": "Picture Book & Watercolor",
@@ -807,8 +1551,68 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
   "featuresEn": "参考绘本作者Rotraut Susanne Berner"
  },
  {
+  "id": "FB-054",
+  "num": 94,
+  "groupCode": "FB",
+  "category": "经典绘本叙事",
+  "categoryEn": "Picture Book & Watercolor",
+  "enName": "Wolf Erlbruch Philosophical Collage & Chalk Storybook",
+  "reference": "Wolf Erlbruch",
+  "image": "images/individual/FB/FB-054.webp",
+  "featuresZh": "参考绘本作者Wolf Erlbruch",
+  "featuresEn": "参考绘本作者Wolf Erlbruch"
+ },
+ {
+  "id": "FB-055",
+  "num": 95,
+  "groupCode": "FB",
+  "category": "经典绘本叙事",
+  "categoryEn": "Picture Book & Watercolor",
+  "enName": "Peter Sis Intricate Stippled Map & Fantasy Storybook",
+  "reference": "Peter Sís",
+  "image": "images/individual/FB/FB-055.webp",
+  "featuresZh": "参考绘本作者Peter Sis",
+  "featuresEn": "参考绘本作者Peter Sis"
+ },
+ {
+  "id": "FB-056",
+  "num": 96,
+  "groupCode": "FB",
+  "category": "经典绘本叙事",
+  "categoryEn": "Picture Book & Watercolor",
+  "enName": "Carll Cneut Ornate Flemish Baroque Gouache Storybook",
+  "reference": "Carll Cneut",
+  "image": "images/individual/FB/FB-056.webp",
+  "featuresZh": "参考绘本作者Carll Cneut",
+  "featuresEn": "参考绘本作者Carll Cneut"
+ },
+ {
+  "id": "FB-057",
+  "num": 97,
+  "groupCode": "FB",
+  "category": "经典绘本叙事",
+  "categoryEn": "Picture Book & Watercolor",
+  "enName": "Benjamin Lacombe Gothic Romantic Gouache Storybook",
+  "reference": "Benjamin Lacombe",
+  "image": "images/individual/FB/FB-057.webp",
+  "featuresZh": "参考绘本作者Benjamin Lacombe",
+  "featuresEn": "参考绘本作者Benjamin Lacombe"
+ },
+ {
+  "id": "FB-058",
+  "num": 98,
+  "groupCode": "FB",
+  "category": "经典绘本叙事",
+  "categoryEn": "Picture Book & Watercolor",
+  "enName": "Rebecca Green Cozy Gouache & Colored Pencil Storybook",
+  "reference": "Rébecca Green",
+  "image": "images/individual/FB/FB-058.webp",
+  "featuresZh": "参考绘本作者Rebecca Green",
+  "featuresEn": "参考绘本作者Rebecca Green"
+ },
+ {
   "id": "FB-059",
-  "num": 32,
+  "num": 99,
   "groupCode": "FB",
   "category": "经典绘本叙事",
   "categoryEn": "Picture Book & Watercolor",
@@ -819,8 +1623,176 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
   "featuresEn": "参考绘本作者Marianne Dubuc"
  },
  {
+  "id": "FB-060",
+  "num": 100,
+  "groupCode": "FB",
+  "category": "经典绘本叙事",
+  "categoryEn": "Picture Book & Watercolor",
+  "enName": "Marla Frazee Playful Childlike Pencil & Watercolor Storybook",
+  "reference": "Marla Frazee",
+  "image": "images/individual/FB/FB-060.webp",
+  "featuresZh": "参考绘本作者Marla Frazee",
+  "featuresEn": "参考绘本作者Marla Frazee"
+ },
+ {
+  "id": "FB-061",
+  "num": 101,
+  "groupCode": "FB",
+  "category": "经典绘本叙事",
+  "categoryEn": "Picture Book & Watercolor",
+  "enName": "Catarina Sobral Bold Geometric Midcentury Graphic Storybook",
+  "reference": "Catarina Sobral",
+  "image": "images/individual/FB/FB-061.webp",
+  "featuresZh": "参考绘本作者Catarina Sobral",
+  "featuresEn": "参考绘本作者Catarina Sobral"
+ },
+ {
+  "id": "FB-062",
+  "num": 102,
+  "groupCode": "FB",
+  "category": "经典绘本叙事",
+  "categoryEn": "Picture Book & Watercolor",
+  "enName": "Violeta Lopiz Poetic Minimal Ink & Botanical Storybook",
+  "reference": "Violeta Lópiz",
+  "image": "images/individual/FB/FB-062.webp",
+  "featuresZh": "参考绘本作者Violeta Lopiz",
+  "featuresEn": "参考绘本作者Violeta Lopiz"
+ },
+ {
+  "id": "FB-063",
+  "num": 103,
+  "groupCode": "FB",
+  "category": "经典绘本叙事",
+  "categoryEn": "Picture Book & Watercolor",
+  "enName": "Mariachiara Di Giorgio Luminous Atmospheric Water & Nature Storybook",
+  "reference": "Mariachiara Di Giorgio",
+  "image": "images/individual/FB/FB-063.webp",
+  "featuresZh": "参考绘本作者Mariachiara Di Giorgio",
+  "featuresEn": "参考绘本作者Mariachiara Di Giorgio"
+ },
+ {
+  "id": "FB-064",
+  "num": 104,
+  "groupCode": "FB",
+  "category": "经典绘本叙事",
+  "categoryEn": "Picture Book & Watercolor",
+  "enName": "JiHyun Kim Deep Ocean Sunlit Watercolor Storybook",
+  "reference": "JiHyun Kim",
+  "image": "images/individual/FB/FB-064.webp",
+  "featuresZh": "参考绘本作者JiHyun Kim",
+  "featuresEn": "参考绘本作者JiHyun Kim"
+ },
+ {
+  "id": "FB-065",
+  "num": 105,
+  "groupCode": "FB",
+  "category": "经典绘本叙事",
+  "categoryEn": "Picture Book & Watercolor",
+  "enName": "Cai Gao Traditional Chinese Folk Warm Storybook",
+  "reference": "蔡皋",
+  "image": "images/individual/FB/FB-065.webp",
+  "featuresZh": "参考绘本作者蔡皋",
+  "featuresEn": "参考绘本作者蔡皋"
+ },
+ {
+  "id": "FB-066",
+  "num": 106,
+  "groupCode": "FB",
+  "category": "经典绘本叙事",
+  "categoryEn": "Picture Book & Watercolor",
+  "enName": "Aiko Fukawa Cozy Domestic Life & Floral Gouache Storybook",
+  "reference": "Aiko Fukawa / 布川爱子",
+  "image": "images/individual/FB/FB-066.webp",
+  "featuresZh": "参考绘本作者Aiko Fukawa",
+  "featuresEn": "参考绘本作者Aiko Fukawa"
+ },
+ {
+  "id": "FC-001",
+  "num": 107,
+  "groupCode": "FC",
+  "category": "现代平面艺术",
+  "categoryEn": "Modern Graphic & Pop",
+  "enName": "Chaotic Color Doodle Crowd",
+  "reference": "Jon Burgerman",
+  "image": "images/individual/FC/FC-001.webp",
+  "featuresZh": "",
+  "featuresEn": ""
+ },
+ {
+  "id": "FC-002",
+  "num": 108,
+  "groupCode": "FC",
+  "category": "现代平面艺术",
+  "categoryEn": "Modern Graphic & Pop",
+  "enName": "Pop Magazine Doodle Overlay",
+  "reference": "Hattie Stewart",
+  "image": "images/individual/FC/FC-002.webp",
+  "featuresZh": "卡通嘴眼、杂志涂鸦覆盖、Pop 色彩、朋克恶搞；人物轮廓优先于细节堆砌，脸型、头身比例与手脚形状要形成清楚而独立的视觉语言；配色使用少量高纯度撞色和平涂，让人物剪影和服装保持强图形对比。",
+  "featuresEn": "卡通嘴眼、杂志涂鸦覆盖、Pop 色彩、朋克恶搞；人物轮廓优先于细节堆砌，脸型、头身比例与手脚形状要形成清楚而独立的视觉语言；配色使用少量高纯度撞色和平涂，让人物剪影和服装保持强图形对比。"
+ },
+ {
+  "id": "FC-003",
+  "num": 109,
+  "groupCode": "FC",
+  "category": "现代平面艺术",
+  "categoryEn": "Modern Graphic & Pop",
+  "enName": "Retro Geometric City Cartoon",
+  "reference": "Andy Rementer",
+  "image": "images/individual/FC/FC-003.webp",
+  "featuresZh": "几何人物、复古城市、高饱和平涂、70s–80s 商业卡通感；人物以圆、方、弧线等大形构成，五官图标化，比例强调图形辨识而非写实解剖；配色使用少量高纯度撞色和平涂，让人物剪影和服装保持强图形对比。",
+  "featuresEn": "几何人物、复古城市、高饱和平涂、70s–80s 商业卡通感；人物以圆、方、弧线等大形构成，五官图标化，比例强调图形辨识而非写实解剖；配色使用少量高纯度撞色和平涂，让人物剪影和服装保持强图形对比。"
+ },
+ {
+  "id": "FC-004",
+  "num": 110,
+  "groupCode": "FC",
+  "category": "现代平面艺术",
+  "categoryEn": "Modern Graphic & Pop",
+  "enName": "Minimal Bold-Color Fashion Geometry",
+  "reference": "Olimpia Zagnoli",
+  "image": "images/individual/FC/FC-004.webp",
+  "featuresZh": "极简几何、大块高饱和色、女性时尚人物；脸部与服装主动做减法，依靠清楚轮廓、眼口和少量关键形状建立人物辨识度；配色使用少量高纯度撞色和平涂，让人物剪影和服装保持强图形对比。",
+  "featuresEn": "极简几何、大块高饱和色、女性时尚人物；脸部与服装主动做减法，依靠清楚轮廓、眼口和少量关键形状建立人物辨识度；配色使用少量高纯度撞色和平涂，让人物剪影和服装保持强图形对比。"
+ },
+ {
+  "id": "FC-005",
+  "num": 111,
+  "groupCode": "FC",
+  "category": "现代平面艺术",
+  "categoryEn": "Modern Graphic & Pop",
+  "enName": "High-Contrast Negative-Space Figure",
+  "reference": "Malika Favre",
+  "image": "images/individual/FC/FC-005.webp",
+  "featuresZh": "极简剪影、正负形、高对比色、强视觉切割；脸部与服装主动做减法，依靠清楚轮廓、眼口和少量关键形状建立人物辨识度；主要依靠黑白关系和大面积留白塑形，表情集中在眼神、眉形与嘴形变化。",
+  "featuresEn": "极简剪影、正负形、高对比色、强视觉切割；脸部与服装主动做减法，依靠清楚轮廓、眼口和少量关键形状建立人物辨识度；主要依靠黑白关系和大面积留白塑形，表情集中在眼神、眉形与嘴形变化。"
+ },
+ {
+  "id": "FC-006",
+  "num": 112,
+  "groupCode": "FC",
+  "category": "现代平面艺术",
+  "categoryEn": "Modern Graphic & Pop",
+  "enName": "Negative-Space Visual-Pun Graphic",
+  "reference": "Noma Bar",
+  "image": "images/individual/FC/FC-006.webp",
+  "featuresZh": "负空间、双重图像、极少颜色、视觉双关；人物轮廓优先于细节堆砌，脸型、头身比例与手脚形状要形成清楚而独立的视觉语言；表情与肢体动作要服从该风格的人格机制，避免回落为统一的标准Q版表情。",
+  "featuresEn": "负空间、双重图像、极少颜色、视觉双关；人物轮廓优先于细节堆砌，脸型、头身比例与手脚形状要形成清楚而独立的视觉语言；表情与肢体动作要服从该风格的人格机制，避免回落为统一的标准Q版表情。"
+ },
+ {
+  "id": "FC-007",
+  "num": 113,
+  "groupCode": "FC",
+  "category": "现代平面艺术",
+  "categoryEn": "Modern Graphic & Pop",
+  "enName": "Midcentury Geometric Fairytale",
+  "reference": "Mary Blair",
+  "image": "images/individual/FC/FC-007.webp",
+  "featuresZh": "几何童话、现代主义色块、夸张比例、明快配色。",
+  "featuresEn": "几何童话、现代主义色块、夸张比例、明快配色。"
+ },
+ {
   "id": "FC-008",
-  "num": 33,
+  "num": 114,
   "groupCode": "FC",
   "category": "现代平面艺术",
   "categoryEn": "Modern Graphic & Pop",
@@ -831,8 +1803,20 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
   "featuresEn": "极端几何化动物与人物、Flat Shape、装饰性强。"
  },
  {
+  "id": "FC-009",
+  "num": 115,
+  "groupCode": "FC",
+  "category": "现代平面艺术",
+  "categoryEn": "Modern Graphic & Pop",
+  "enName": "Rough Cut-Paper Modernist Graphic",
+  "reference": "Saul Bass",
+  "image": "images/individual/FC/FC-009.webp",
+  "featuresZh": "剪纸般粗粝几何形、强符号、极少元素。",
+  "featuresEn": "剪纸般粗粝几何形、强符号、极少元素。"
+ },
+ {
   "id": "FC-010",
-  "num": 34,
+  "num": 116,
   "groupCode": "FC",
   "category": "现代平面艺术",
   "categoryEn": "Modern Graphic & Pop",
@@ -844,7 +1828,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FC-011",
-  "num": 35,
+  "num": 117,
   "groupCode": "FC",
   "category": "现代平面艺术",
   "categoryEn": "Modern Graphic & Pop",
@@ -855,8 +1839,20 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
   "featuresEn": "复古社论、强轮廓、波普色彩、海报化人物。"
  },
  {
+  "id": "FC-012",
+  "num": 118,
+  "groupCode": "FC",
+  "category": "现代平面艺术",
+  "categoryEn": "Modern Graphic & Pop",
+  "enName": "Bold Retro Advertising Cartoon",
+  "reference": "Seymour Chwast",
+  "image": "images/individual/FC/FC-012.webp",
+  "featuresZh": "粗线、复古广告、怪趣人物、Push Pin 气质。",
+  "featuresEn": "粗线、复古广告、怪趣人物、Push Pin 气质。"
+ },
+ {
   "id": "FC-013",
-  "num": 36,
+  "num": 119,
   "groupCode": "FC",
   "category": "现代平面艺术",
   "categoryEn": "Modern Graphic & Pop",
@@ -868,7 +1864,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FC-014",
-  "num": 37,
+  "num": 120,
   "groupCode": "FC",
   "category": "现代平面艺术",
   "categoryEn": "Modern Graphic & Pop",
@@ -880,7 +1876,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FC-015",
-  "num": 38,
+  "num": 121,
   "groupCode": "FC",
   "category": "现代平面艺术",
   "categoryEn": "Modern Graphic & Pop",
@@ -892,7 +1888,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FC-016",
-  "num": 39,
+  "num": 122,
   "groupCode": "FC",
   "category": "现代平面艺术",
   "categoryEn": "Modern Graphic & Pop",
@@ -903,8 +1899,44 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
   "featuresEn": "连续线、抽象人体、几何变形、符号化。"
  },
  {
+  "id": "FC-017",
+  "num": 123,
+  "groupCode": "FC",
+  "category": "现代平面艺术",
+  "categoryEn": "Modern Graphic & Pop",
+  "enName": "Bold Kinetic Street-Pictogram",
+  "reference": "Keith Haring",
+  "image": "images/individual/FC/FC-017.webp",
+  "featuresZh": "粗黑连续轮廓、动态小人、高动作、街头图腾。",
+  "featuresEn": "粗黑连续轮廓、动态小人、高动作、街头图腾。"
+ },
+ {
+  "id": "FC-018",
+  "num": 124,
+  "groupCode": "FC",
+  "category": "现代平面艺术",
+  "categoryEn": "Modern Graphic & Pop",
+  "enName": "Raw Symbolic Graffiti Figure",
+  "reference": "Jean-Michel Basquiat",
+  "image": "images/individual/FC/FC-018.webp",
+  "featuresZh": "原始涂鸦、皇冠与符号、文字碎片、爆裂能量。",
+  "featuresEn": "原始涂鸦、皇冠与符号、文字碎片、爆裂能量。"
+ },
+ {
+  "id": "FC-019",
+  "num": 125,
+  "groupCode": "FC",
+  "category": "现代平面艺术",
+  "categoryEn": "Modern Graphic & Pop",
+  "enName": "Punk Ink-and-Text Editorial",
+  "reference": "Raymond Pettibon",
+  "image": "images/individual/FC/FC-019.webp",
+  "featuresZh": "黑墨速写、朋克线稿、文字并置、粗粝社论；保留明显手绘笔压、停顿与轻微不齐整感，让轮廓产生真实纸上绘制的节奏；表情与肢体动作要服从该风格的人格机制，避免回落为统一的标准Q版表情。",
+  "featuresEn": "黑墨速写、朋克线稿、文字并置、粗粝社论；保留明显手绘笔压、停顿与轻微不齐整感，让轮廓产生真实纸上绘制的节奏；表情与肢体动作要服从该风格的人格机制，避免回落为统一的标准Q版表情。"
+ },
+ {
   "id": "FC-020",
-  "num": 40,
+  "num": 126,
   "groupCode": "FC",
   "category": "现代平面艺术",
   "categoryEn": "Modern Graphic & Pop",
@@ -916,7 +1948,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FC-021",
-  "num": 41,
+  "num": 127,
   "groupCode": "FC",
   "category": "现代平面艺术",
   "categoryEn": "Modern Graphic & Pop",
@@ -928,7 +1960,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FC-022",
-  "num": 42,
+  "num": 128,
   "groupCode": "FC",
   "category": "现代平面艺术",
   "categoryEn": "Modern Graphic & Pop",
@@ -940,7 +1972,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FC-023",
-  "num": 43,
+  "num": 129,
   "groupCode": "FC",
   "category": "现代平面艺术",
   "categoryEn": "Modern Graphic & Pop",
@@ -952,7 +1984,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FC-024",
-  "num": 44,
+  "num": 130,
   "groupCode": "FC",
   "category": "现代平面艺术",
   "categoryEn": "Modern Graphic & Pop",
@@ -963,8 +1995,20 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
   "featuresEn": "细线几何、童真符号、诗意色块、抽象人物。"
  },
  {
+  "id": "FC-025",
+  "num": 131,
+  "groupCode": "FC",
+  "category": "现代平面艺术",
+  "categoryEn": "Modern Graphic & Pop",
+  "enName": "Biomorphic Symbolic Character",
+  "reference": "Joan Miró",
+  "image": "images/individual/FC/FC-025.webp",
+  "featuresZh": "生物符号、原始线条、红蓝黄点色、自由空间。",
+  "featuresEn": "生物符号、原始线条、红蓝黄点色、自由空间。"
+ },
+ {
   "id": "FC-026",
-  "num": 45,
+  "num": 132,
   "groupCode": "FC",
   "category": "现代平面艺术",
   "categoryEn": "Modern Graphic & Pop",
@@ -975,8 +2019,32 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
   "featuresEn": "单线人物、流畅连续线、极简动态。"
  },
  {
+  "id": "FC-027",
+  "num": 133,
+  "groupCode": "FC",
+  "category": "现代平面艺术",
+  "categoryEn": "Modern Graphic & Pop",
+  "enName": "Cinematic Grainy Flat-Shape Illustration",
+  "reference": "Tom Haugomat",
+  "image": "images/individual/FC/FC-027.webp",
+  "featuresZh": "电影感极简色块、颗粒、强光影、远近层次；脸部与服装主动做减法，依靠清楚轮廓、眼口和少量关键形状建立人物辨识度；保留纸纹、颗粒、套印或手工媒介的不完美，强化独立出版物的触感。",
+  "featuresEn": "电影感极简色块、颗粒、强光影、远近层次；脸部与服装主动做减法，依靠清楚轮廓、眼口和少量关键形状建立人物辨识度；保留纸纹、颗粒、套印或手工媒介的不完美，强化独立出版物的触感。"
+ },
+ {
+  "id": "FC-028",
+  "num": 134,
+  "groupCode": "FC",
+  "category": "现代平面艺术",
+  "categoryEn": "Modern Graphic & Pop",
+  "enName": "Retro Silkscreen Geometric Figure",
+  "reference": "Blexbolex",
+  "image": "images/individual/FC/FC-028.webp",
+  "featuresZh": "复古丝网印刷、厚重几何色层、旧书颗粒；人物以圆、方、弧线等大形构成，五官图标化，比例强调图形辨识而非写实解剖；保留纸纹、颗粒、套印或手工媒介的不完美，强化独立出版物的触感。",
+  "featuresEn": "复古丝网印刷、厚重几何色层、旧书颗粒；人物以圆、方、弧线等大形构成，五官图标化，比例强调图形辨识而非写实解剖；保留纸纹、颗粒、套印或手工媒介的不完美，强化独立出版物的触感。"
+ },
+ {
   "id": "FC-029",
-  "num": 46,
+  "num": 135,
   "groupCode": "FC",
   "category": "现代平面艺术",
   "categoryEn": "Modern Graphic & Pop",
@@ -988,7 +2056,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FC-030",
-  "num": 47,
+  "num": 136,
   "groupCode": "FC",
   "category": "现代平面艺术",
   "categoryEn": "Modern Graphic & Pop",
@@ -1000,7 +2068,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FC-031",
-  "num": 48,
+  "num": 137,
   "groupCode": "FC",
   "category": "现代平面艺术",
   "categoryEn": "Modern Graphic & Pop",
@@ -1012,7 +2080,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FC-032",
-  "num": 49,
+  "num": 138,
   "groupCode": "FC",
   "category": "现代平面艺术",
   "categoryEn": "Modern Graphic & Pop",
@@ -1024,7 +2092,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FC-033",
-  "num": 50,
+  "num": 139,
   "groupCode": "FC",
   "category": "现代平面艺术",
   "categoryEn": "Modern Graphic & Pop",
@@ -1035,8 +2103,20 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
   "featuresEn": ""
  },
  {
+  "id": "FD-001",
+  "num": 140,
+  "groupCode": "FD",
+  "category": "日本当代插画",
+  "categoryEn": "Japanese Contemporary & Manga",
+  "enName": "Dynamic East-Asian Ink Editorial",
+  "reference": "Yuko Shimizu",
+  "image": "images/individual/FD/FD-001.webp",
+  "featuresZh": "流动墨线、东方笔意、强动作、现代 Editorial；保留明显手绘笔压、停顿与轻微不齐整感，让轮廓产生真实纸上绘制的节奏；线条带书写性与留白意识，衣褶、发丝和姿势顺势流动，东方感来自形与节奏。",
+  "featuresEn": "流动墨线、东方笔意、强动作、现代 Editorial；保留明显手绘笔压、停顿与轻微不齐整感，让轮廓产生真实纸上绘制的节奏；线条带书写性与留白意识，衣褶、发丝和姿势顺势流动，东方感来自形与节奏。"
+ },
+ {
   "id": "FD-002",
-  "num": 51,
+  "num": 141,
   "groupCode": "FD",
   "category": "日本当代插画",
   "categoryEn": "Japanese Contemporary & Manga",
@@ -1047,8 +2127,20 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
   "featuresEn": "安静平面人物、低饱和、留白、日系现代社论；人物轮廓优先于细节堆砌，脸型、头身比例与手脚形状要形成清楚而独立的视觉语言；配色控制在柔和低刺激色域，用少量点色区分层次，背景保持轻和干净。"
  },
  {
+  "id": "FD-003",
+  "num": 142,
+  "groupCode": "FD",
+  "category": "日本当代插画",
+  "categoryEn": "Japanese Contemporary & Manga",
+  "enName": "Minimal Fashion Line Figure",
+  "reference": "Yu Nagaba",
+  "image": "images/individual/FD/FD-003.webp",
+  "featuresZh": "极简黑线、时尚人物、无阴影、大白底；脸部与服装主动做减法，依靠清楚轮廓、眼口和少量关键形状建立人物辨识度；人物姿态松弛自然，服装靠清楚剪影体现时尚感，避免模板化甜美脸。",
+  "featuresEn": "极简黑线、时尚人物、无阴影、大白底；脸部与服装主动做减法，依靠清楚轮廓、眼口和少量关键形状建立人物辨识度；人物姿态松弛自然，服装靠清楚剪影体现时尚感，避免模板化甜美脸。"
+ },
+ {
   "id": "FD-004",
-  "num": 52,
+  "num": 143,
   "groupCode": "FD",
   "category": "日本当代插画",
   "categoryEn": "Japanese Contemporary & Manga",
@@ -1059,8 +2151,32 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
   "featuresEn": "黑白线稿、极简脸、无表情、清冷日常；脸部与服装主动做减法，依靠清楚轮廓、眼口和少量关键形状建立人物辨识度；主要依靠黑白关系和大面积留白塑形，表情集中在眼神、眉形与嘴形变化。"
  },
  {
+  "id": "FD-005",
+  "num": 144,
+  "groupCode": "FD",
+  "category": "日本当代插画",
+  "categoryEn": "Japanese Contemporary & Manga",
+  "enName": "Showa Retro Commercial Cartoon",
+  "reference": "Ryohei Yanagihara",
+  "image": "images/individual/FD/FD-005.webp",
+  "featuresZh": "昭和商业插画、圆润人物、明快复古色。",
+  "featuresEn": "昭和商业插画、圆润人物、明快复古色。"
+ },
+ {
+  "id": "FD-006",
+  "num": 145,
+  "groupCode": "FD",
+  "category": "日本当代插画",
+  "categoryEn": "Japanese Contemporary & Manga",
+  "enName": "Airy Transparent Watercolor Figure",
+  "reference": "Chihiro Iwasaki",
+  "image": "images/individual/FD/FD-006.webp",
+  "featuresZh": "极轻透明水彩、柔和人物、湿边晕染、大量白纸。",
+  "featuresEn": "极轻透明水彩、柔和人物、湿边晕染、大量白纸。"
+ },
+ {
   "id": "FD-007",
-  "num": 53,
+  "num": 146,
   "groupCode": "FD",
   "category": "日本当代插画",
   "categoryEn": "Japanese Contemporary & Manga",
@@ -1071,8 +2187,20 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
   "featuresEn": "昭和家庭漫画、简洁线条、日常观察。"
  },
  {
+  "id": "FD-008",
+  "num": 147,
+  "groupCode": "FD",
+  "category": "日本当代插画",
+  "categoryEn": "Japanese Contemporary & Manga",
+  "enName": "Folklore Monster Ink Cartoon",
+  "reference": "Shigeru Mizuki",
+  "image": "images/individual/FD/FD-008.webp",
+  "featuresZh": "朴拙漫画线、民俗怪谈、妖怪造型、黑白纹理。",
+  "featuresEn": "朴拙漫画线、民俗怪谈、妖怪造型、黑白纹理。"
+ },
+ {
   "id": "FD-009",
-  "num": 54,
+  "num": 148,
   "groupCode": "FD",
   "category": "日本当代插画",
   "categoryEn": "Japanese Contemporary & Manga",
@@ -1083,8 +2211,80 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
   "featuresEn": "圆润漫画轮廓、清楚表演、大眼、强动作可读性。"
  },
  {
+  "id": "FD-010",
+  "num": 149,
+  "groupCode": "FD",
+  "category": "日本当代插画",
+  "categoryEn": "Japanese Contemporary & Manga",
+  "enName": "Rebellious Big-Head Deadpan Figure",
+  "reference": "Yoshitomo Nara",
+  "image": "images/individual/FD/FD-010.webp",
+  "featuresZh": "大头冷脸、叛逆眼神、极少背景、怪可爱；人物轮廓优先于细节堆砌，脸型、头身比例与手脚形状要形成清楚而独立的视觉语言；表情偏冷脸、尴尬或突然夸张，姿态要有明确喜剧节奏，避免统一的可爱微笑。",
+  "featuresEn": "大头冷脸、叛逆眼神、极少背景、怪可爱；人物轮廓优先于细节堆砌，脸型、头身比例与手脚形状要形成清楚而独立的视觉语言；表情偏冷脸、尴尬或突然夸张，姿态要有明确喜剧节奏，避免统一的可爱微笑。"
+ },
+ {
+  "id": "FD-011",
+  "num": 150,
+  "groupCode": "FD",
+  "category": "日本当代插画",
+  "categoryEn": "Japanese Contemporary & Manga",
+  "enName": "80s Clean-Line Urban Pop Girl",
+  "reference": "Hisashi Eguchi",
+  "image": "images/individual/FD/FD-011.webp",
+  "featuresZh": "清线都市少女、80s 时尚、大块留白、Pop 色；人物轮廓优先于细节堆砌，脸型、头身比例与手脚形状要形成清楚而独立的视觉语言；配色使用少量高纯度撞色和平涂，让人物剪影和服装保持强图形对比。",
+  "featuresEn": "清线都市少女、80s 时尚、大块留白、Pop 色；人物轮廓优先于细节堆砌，脸型、头身比例与手脚形状要形成清楚而独立的视觉语言；配色使用少量高纯度撞色和平涂，让人物剪影和服装保持强图形对比。"
+ },
+ {
+  "id": "FD-012",
+  "num": 151,
+  "groupCode": "FD",
+  "category": "日本当代插画",
+  "categoryEn": "Japanese Contemporary & Manga",
+  "enName": "Ornate Strange Botanical Ink",
+  "reference": "Yuko Higuchi",
+  "image": "images/individual/FD/FD-012.webp",
+  "featuresZh": "精密钢笔、奇异动植物、古典怪萌、细节密集；保留明显手绘笔压、停顿与轻微不齐整感，让轮廓产生真实纸上绘制的节奏；表情与肢体动作要服从该风格的人格机制，避免回落为统一的标准Q版表情。",
+  "featuresEn": "精密钢笔、奇异动植物、古典怪萌、细节密集；保留明显手绘笔压、停顿与轻微不齐整感，让轮廓产生真实纸上绘制的节奏；表情与肢体动作要服从该风格的人格机制，避免回落为统一的标准Q版表情。"
+ },
+ {
+  "id": "FD-013",
+  "num": 152,
+  "groupCode": "FD",
+  "category": "日本当代插画",
+  "categoryEn": "Japanese Contemporary & Manga",
+  "enName": "Fashion Diary Sketch Girl",
+  "reference": "きくちあつこ",
+  "image": "images/individual/FD/FD-013.webp",
+  "featuresZh": "纸上手绘笔压与不齐整线条节奏、现代生活手账速写风、利落平面剪影与自然松弛造型、低饱和轻盈色彩点缀。",
+  "featuresEn": "纸上手绘笔压与不齐整线条节奏、现代生活手账速写风、利落平面剪影与自然松弛造型、低饱和轻盈色彩点缀。"
+ },
+ {
+  "id": "FD-014",
+  "num": 153,
+  "groupCode": "FD",
+  "category": "日本当代插画",
+  "categoryEn": "Japanese Contemporary & Manga",
+  "enName": "Loose Deadpan Everyday Sketch",
+  "reference": "しまだなな",
+  "image": "images/individual/FD/FD-014.webp",
+  "featuresZh": "脱力人物、松散线条、生活吐槽；人物轮廓优先于细节堆砌，脸型、头身比例与手脚形状要形成清楚而独立的视觉语言；表情偏冷脸、尴尬或突然夸张，姿态要有明确喜剧节奏，避免统一的可爱微笑。",
+  "featuresEn": "脱力人物、松散线条、生活吐槽；人物轮廓优先于细节堆砌，脸型、头身比例与手脚形状要形成清楚而独立的视觉语言；表情偏冷脸、尴尬或突然夸张，姿态要有明确喜剧节奏，避免统一的可爱微笑。"
+ },
+ {
+  "id": "FD-015",
+  "num": 154,
+  "groupCode": "FD",
+  "category": "日本当代插画",
+  "categoryEn": "Japanese Contemporary & Manga",
+  "enName": "Yuru-Surreal Minimal Everyday Cartoon",
+  "reference": "のなか海",
+  "image": "images/individual/FD/FD-015.webp",
+  "featuresZh": "ゆるシュール、极简人物、反逻辑日常；脸部与服装主动做减法，依靠清楚轮廓、眼口和少量关键形状建立人物辨识度；表情与肢体动作要服从该风格的人格机制，避免回落为统一的标准Q版表情。",
+  "featuresEn": "ゆるシュール、极简人物、反逻辑日常；脸部与服装主动做减法，依靠清楚轮廓、眼口和少量关键形状建立人物辨识度；表情与肢体动作要服从该风格的人格机制，避免回落为统一的标准Q版表情。"
+ },
+ {
   "id": "FD-016",
-  "num": 55,
+  "num": 155,
   "groupCode": "FD",
   "category": "日本当代插画",
   "categoryEn": "Japanese Contemporary & Manga",
@@ -1096,7 +2296,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FD-017",
-  "num": 56,
+  "num": 156,
   "groupCode": "FD",
   "category": "日本当代插画",
   "categoryEn": "Japanese Contemporary & Manga",
@@ -1107,8 +2307,44 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
   "featuresEn": "可爱 Essay Manga、生活与职场小剧场；人物轮廓优先于细节堆砌，脸型、头身比例与手脚形状要形成清楚而独立的视觉语言；表情与肢体动作要服从该风格的人格机制，避免回落为统一的标准Q版表情。"
  },
  {
+  "id": "FD-018",
+  "num": 157,
+  "groupCode": "FD",
+  "category": "日本当代插画",
+  "categoryEn": "Japanese Contemporary & Manga",
+  "enName": "Rough Gag-Manga Reaction",
+  "reference": "うめじろう",
+  "image": "images/individual/FD/FD-018.webp",
+  "featuresZh": "粗糙搞笑漫画、强 reaction、夸张情绪；人物轮廓优先于细节堆砌，脸型、头身比例与手脚形状要形成清楚而独立的视觉语言；表情偏冷脸、尴尬或突然夸张，姿态要有明确喜剧节奏，避免统一的可爱微笑。",
+  "featuresEn": "粗糙搞笑漫画、强 reaction、夸张情绪；人物轮廓优先于细节堆砌，脸型、头身比例与手脚形状要形成清楚而独立的视觉语言；表情偏冷脸、尴尬或突然夸张，姿态要有明确喜剧节奏，避免统一的可爱微笑。"
+ },
+ {
+  "id": "FD-019",
+  "num": 158,
+  "groupCode": "FD",
+  "category": "日本当代插画",
+  "categoryEn": "Japanese Contemporary & Manga",
+  "enName": "Clean Young-Lifestyle Manga Line",
+  "reference": "ASUMINA",
+  "image": "images/individual/FD/FD-019.webp",
+  "featuresZh": "清秀线稿、年轻女性、轻宅生活感；人物轮廓优先于细节堆砌，脸型、头身比例与手脚形状要形成清楚而独立的视觉语言；人物姿态松弛自然，服装靠清楚剪影体现时尚感，避免模板化甜美脸。",
+  "featuresEn": "清秀线稿、年轻女性、轻宅生活感；人物轮廓优先于细节堆砌，脸型、头身比例与手脚形状要形成清楚而独立的视觉语言；人物姿态松弛自然，服装靠清楚剪影体现时尚感，避免模板化甜美脸。"
+ },
+ {
+  "id": "FD-020",
+  "num": 159,
+  "groupCode": "FD",
+  "category": "日本当代插画",
+  "categoryEn": "Japanese Contemporary & Manga",
+  "enName": "Friendly Girl-Diary Cartoon",
+  "reference": "モチダちひろ",
+  "image": "images/individual/FD/FD-020.webp",
+  "featuresZh": "女生日常博客漫画、简单可亲、生活感；人物轮廓优先于细节堆砌，脸型、头身比例与手脚形状要形成清楚而独立的视觉语言；人物姿态松弛自然，服装靠清楚剪影体现时尚感，避免模板化甜美脸。",
+  "featuresEn": "女生日常博客漫画、简单可亲、生活感；人物轮廓优先于细节堆砌，脸型、头身比例与手脚形状要形成清楚而独立的视觉语言；人物姿态松弛自然，服装靠清楚剪影体现时尚感，避免模板化甜美脸。"
+ },
+ {
   "id": "FD-021",
-  "num": 57,
+  "num": 160,
   "groupCode": "FD",
   "category": "日本当代插画",
   "categoryEn": "Japanese Contemporary & Manga",
@@ -1119,8 +2355,32 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
   "featuresEn": "荒诞短漫画、冷笑话、极简小人物；脸部与服装主动做减法，依靠清楚轮廓、眼口和少量关键形状建立人物辨识度；表情偏冷脸、尴尬或突然夸张，姿态要有明确喜剧节奏，避免统一的可爱微笑。"
  },
  {
+  "id": "FD-022",
+  "num": 161,
+  "groupCode": "FD",
+  "category": "日本当代插画",
+  "categoryEn": "Japanese Contemporary & Manga",
+  "enName": "Warm Slightly-Strange Everyday Line",
+  "reference": "むらたさき",
+  "image": "images/individual/FD/FD-022.webp",
+  "featuresZh": "温暖线条、轻怪角色、小众生活气质；人物轮廓优先于细节堆砌，脸型、头身比例与手脚形状要形成清楚而独立的视觉语言；表情与肢体动作要服从该风格的人格机制，避免回落为统一的标准Q版表情。",
+  "featuresEn": "温暖线条、轻怪角色、小众生活气质；人物轮廓优先于细节堆砌，脸型、头身比例与手脚形状要形成清楚而独立的视觉语言；表情与肢体动作要服从该风格的人格机制，避免回落为统一的标准Q版表情。"
+ },
+ {
+  "id": "FD-023",
+  "num": 162,
+  "groupCode": "FD",
+  "category": "日本当代插画",
+  "categoryEn": "Japanese Contemporary & Manga",
+  "enName": "Fast Family-Essay Sketch",
+  "reference": "よこみねさやか",
+  "image": "images/individual/FD/FD-023.webp",
+  "featuresZh": "家庭 Essay、快速线稿、日常观察；人物轮廓优先于细节堆砌，脸型、头身比例与手脚形状要形成清楚而独立的视觉语言；表情与肢体动作要服从该风格的人格机制，避免回落为统一的标准Q版表情。",
+  "featuresEn": "家庭 Essay、快速线稿、日常观察；人物轮廓优先于细节堆砌，脸型、头身比例与手脚形状要形成清楚而独立的视觉语言；表情与肢体动作要服从该风格的人格机制，避免回落为统一的标准Q版表情。"
+ },
+ {
   "id": "FD-024",
-  "num": 58,
+  "num": 163,
   "groupCode": "FD",
   "category": "日本当代插画",
   "categoryEn": "Japanese Contemporary & Manga",
@@ -1132,7 +2392,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FD-025",
-  "num": 59,
+  "num": 164,
   "groupCode": "FD",
   "category": "日本当代插画",
   "categoryEn": "Japanese Contemporary & Manga",
@@ -1144,7 +2404,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FD-026",
-  "num": 60,
+  "num": 165,
   "groupCode": "FD",
   "category": "日本当代插画",
   "categoryEn": "Japanese Contemporary & Manga",
@@ -1155,8 +2415,20 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
   "featuresEn": "纤细人物线稿、女性情绪、长线条发丝；线条轻细并保留呼吸感，人物比例偏修长，眉眼与嘴角的小变化承担主要表情；人物姿态松弛自然，服装靠清楚剪影体现时尚感，避免模板化甜美脸。"
  },
  {
+  "id": "FD-027",
+  "num": 166,
+  "groupCode": "FD",
+  "category": "日本当代插画",
+  "categoryEn": "Japanese Contemporary & Manga",
+  "enName": "Pop-Culture Minimal Figure",
+  "reference": "オガワナツミ",
+  "image": "images/individual/FD/FD-027.webp",
+  "featuresZh": "简化人物、Pop Culture、年轻轻时尚；脸部与服装主动做减法，依靠清楚轮廓、眼口和少量关键形状建立人物辨识度；配色使用少量高纯度撞色和平涂，让人物剪影和服装保持强图形对比。",
+  "featuresEn": "简化人物、Pop Culture、年轻轻时尚；脸部与服装主动做减法，依靠清楚轮廓、眼口和少量关键形状建立人物辨识度；配色使用少量高纯度撞色和平涂，让人物剪影和服装保持强图形对比。"
+ },
+ {
   "id": "FD-028",
-  "num": 61,
+  "num": 167,
   "groupCode": "FD",
   "category": "日本当代插画",
   "categoryEn": "Japanese Contemporary & Manga",
@@ -1167,8 +2439,20 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
   "featuresEn": "现代都市插画线稿、利落流畅钢笔线条、克制几何剪影、大面积呼吸感留白、优雅独立的现代视觉语言。"
  },
  {
+  "id": "FD-029",
+  "num": 168,
+  "groupCode": "FD",
+  "category": "日本当代插画",
+  "categoryEn": "Japanese Contemporary & Manga",
+  "enName": "Soft Magazine Line-and-Wash",
+  "reference": "ソウノナホ",
+  "image": "images/individual/FD/FD-029.webp",
+  "featuresZh": "细线 + 淡水彩、生活方式、日系杂志感；线条轻细并保留呼吸感，人物比例偏修长，眉眼与嘴角的小变化承担主要表情；上色保留透明叠染、柔软边缘和纸纹，允许轻微颜色不均与留白。",
+  "featuresEn": "细线 + 淡水彩、生活方式、日系杂志感；线条轻细并保留呼吸感，人物比例偏修长，眉眼与嘴角的小变化承担主要表情；上色保留透明叠染、柔软边缘和纸纹，允许轻微颜色不均与留白。"
+ },
+ {
   "id": "FD-030",
-  "num": 62,
+  "num": 169,
   "groupCode": "FD",
   "category": "日本当代插画",
   "categoryEn": "Japanese Contemporary & Manga",
@@ -1180,7 +2464,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FD-031",
-  "num": 63,
+  "num": 170,
   "groupCode": "FD",
   "category": "日本当代插画",
   "categoryEn": "Japanese Contemporary & Manga",
@@ -1191,8 +2475,68 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
   "featuresEn": "简线人物、透明水彩、干净女性杂志感；人物轮廓优先于细节堆砌，脸型、头身比例与手脚形状要形成清楚而独立的视觉语言；上色保留透明叠染、柔软边缘和纸纹，允许轻微颜色不均与留白。"
  },
  {
+  "id": "FD-032",
+  "num": 171,
+  "groupCode": "FD",
+  "category": "日本当代插画",
+  "categoryEn": "Japanese Contemporary & Manga",
+  "enName": "Playful Marker Fairytale Character",
+  "reference": "北澤平祐",
+  "image": "images/individual/FD/FD-032.webp",
+  "featuresZh": "彩色马克笔、奇想小物、轻童话人物；以醒目外轮廓和大形组织人物，五官少而有力，动作通过肩胯与手脚方向直接传达；表情与肢体动作要服从该风格的人格机制，避免回落为统一的标准Q版表情。",
+  "featuresEn": "彩色马克笔、奇想小物、轻童话人物；以醒目外轮廓和大形组织人物，五官少而有力，动作通过肩胯与手脚方向直接传达；表情与肢体动作要服从该风格的人格机制，避免回落为统一的标准Q版表情。"
+ },
+ {
+  "id": "FD-033",
+  "num": 172,
+  "groupCode": "FD",
+  "category": "日本当代插画",
+  "categoryEn": "Japanese Contemporary & Manga",
+  "enName": "Loose Pop Advertising Girl",
+  "reference": "白根ゆたんぽ",
+  "image": "images/individual/FD/FD-033.webp",
+  "featuresZh": "现代广告波普风、极简图形化几何造型、高纯度平面撞色平涂、强对比剪影轮廓、幽默夸张的造型张力。",
+  "featuresEn": "现代广告波普风、极简图形化几何造型、高纯度平面撞色平涂、强对比剪影轮廓、幽默夸张的造型张力。"
+ },
+ {
+  "id": "FD-034",
+  "num": 173,
+  "groupCode": "FD",
+  "category": "日本当代插画",
+  "categoryEn": "Japanese Contemporary & Manga",
+  "enName": "Transparent Emotional Youth Illustration",
+  "reference": "藍にいな / Ai Niina",
+  "image": "images/individual/FD/FD-034.webp",
+  "featuresZh": "青春情绪、透明色、MV 感、线条流动；人物轮廓优先于细节堆砌，脸型、头身比例与手脚形状要形成清楚而独立的视觉语言；上色保留透明叠染、柔软边缘和纸纹，允许轻微颜色不均与留白。",
+  "featuresEn": "青春情绪、透明色、MV 感、线条流动；人物轮廓优先于细节堆砌，脸型、头身比例与手脚形状要形成清楚而独立的视觉语言；上色保留透明叠染、柔软边缘和纸纹，允许轻微颜色不均与留白。"
+ },
+ {
+  "id": "FD-035",
+  "num": 174,
+  "groupCode": "FD",
+  "category": "日本当代插画",
+  "categoryEn": "Japanese Contemporary & Manga",
+  "enName": "Warm Lifestyle Magazine Figure",
+  "reference": "山中玲奈",
+  "image": "images/individual/FD/FD-035.webp",
+  "featuresZh": "温暖人物、轻线稿、生活杂志氛围；人物轮廓优先于细节堆砌，脸型、头身比例与手脚形状要形成清楚而独立的视觉语言；保留纸纹、颗粒、套印或手工媒介的不完美，强化独立出版物的触感。",
+  "featuresEn": "温暖人物、轻线稿、生活杂志氛围；人物轮廓优先于细节堆砌，脸型、头身比例与手脚形状要形成清楚而独立的视觉语言；保留纸纹、颗粒、套印或手工媒介的不完美，强化独立出版物的触感。"
+ },
+ {
+  "id": "FD-036",
+  "num": 175,
+  "groupCode": "FD",
+  "category": "日本当代插画",
+  "categoryEn": "Japanese Contemporary & Manga",
+  "enName": "Soft Empathy Social Comic",
+  "reference": "はまふぐ",
+  "image": "images/individual/FD/FD-036.webp",
+  "featuresZh": "柔软人物、共感型短漫画、社交媒体情绪；人物轮廓优先于细节堆砌，脸型、头身比例与手脚形状要形成清楚而独立的视觉语言；配色控制在柔和低刺激色域，用少量点色区分层次，背景保持轻和干净。",
+  "featuresEn": "柔软人物、共感型短漫画、社交媒体情绪；人物轮廓优先于细节堆砌，脸型、头身比例与手脚形状要形成清楚而独立的视觉语言；配色控制在柔和低刺激色域，用少量点色区分层次，背景保持轻和干净。"
+ },
+ {
   "id": "FD-037",
-  "num": 64,
+  "num": 176,
   "groupCode": "FD",
   "category": "日本当代插画",
   "categoryEn": "Japanese Contemporary & Manga",
@@ -1204,7 +2548,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FD-038",
-  "num": 65,
+  "num": 177,
   "groupCode": "FD",
   "category": "日本当代插画",
   "categoryEn": "Japanese Contemporary & Manga",
@@ -1216,7 +2560,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FD-039",
-  "num": 66,
+  "num": 178,
   "groupCode": "FD",
   "category": "日本当代插画",
   "categoryEn": "Japanese Contemporary & Manga",
@@ -1228,7 +2572,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FD-040",
-  "num": 67,
+  "num": 179,
   "groupCode": "FD",
   "category": "日本当代插画",
   "categoryEn": "Japanese Contemporary & Manga",
@@ -1240,7 +2584,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FD-041",
-  "num": 68,
+  "num": 180,
   "groupCode": "FD",
   "category": "日本当代插画",
   "categoryEn": "Japanese Contemporary & Manga",
@@ -1252,7 +2596,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FD-042",
-  "num": 69,
+  "num": 181,
   "groupCode": "FD",
   "category": "日本当代插画",
   "categoryEn": "Japanese Contemporary & Manga",
@@ -1263,8 +2607,20 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
   "featuresEn": "Japanese Mini Chibi /Kawaii Chibi, 2d, 1.5 头身。"
  },
  {
+  "id": "FE-001",
+  "num": 182,
+  "groupCode": "FE",
+  "category": "新国风与传统工艺",
+  "categoryEn": "Chinese Traditional & Folk Craft",
+  "enName": "Gentle Nature Dreambook Illustration",
+  "reference": "卤猫",
+  "image": "images/individual/FE/FE-001.webp",
+  "featuresZh": "温柔手绘、人与自然、植物动物、梦境色彩；人物轮廓优先于细节堆砌，脸型、头身比例与手脚形状要形成清楚而独立的视觉语言；表情与肢体动作要服从该风格的人格机制，避免回落为统一的标准Q版表情。",
+  "featuresEn": "温柔手绘、人与自然、植物动物、梦境色彩；人物轮廓优先于细节堆砌，脸型、头身比例与手脚形状要形成清楚而独立的视觉语言；表情与肢体动作要服从该风格的人格机制，避免回落为统一的标准Q版表情。"
+ },
+ {
   "id": "FE-002",
-  "num": 70,
+  "num": 183,
   "groupCode": "FE",
   "category": "新国风与传统工艺",
   "categoryEn": "Chinese Traditional & Folk Craft",
@@ -1275,8 +2631,44 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
   "featuresEn": "黑白极简、视觉双关、几笔成梗、无对白冷幽默；脸部与服装主动做减法，依靠清楚轮廓、眼口和少量关键形状建立人物辨识度；主要依靠黑白关系和大面积留白塑形，表情集中在眼神、眉形与嘴形变化。"
  },
  {
+  "id": "FE-003",
+  "num": 184,
+  "groupCode": "FE",
+  "category": "新国风与传统工艺",
+  "categoryEn": "Chinese Traditional & Folk Craft",
+  "enName": "Elongated New-Chinese Minimal Figure",
+  "reference": "呼葱觅蒜",
+  "image": "images/individual/FE/FE-003.webp",
+  "featuresZh": "修长人物、无脸或弱五官、新中式、古典生活；脸部与服装主动做减法，依靠清楚轮廓、眼口和少量关键形状建立人物辨识度；线条带书写性与留白意识，衣褶、发丝和姿势顺势流动，东方感来自形与节奏。",
+  "featuresEn": "修长人物、无脸或弱五官、新中式、古典生活；脸部与服装主动做减法，依靠清楚轮廓、眼口和少量关键形状建立人物辨识度；线条带书写性与留白意识，衣褶、发丝和姿势顺势流动，东方感来自形与节奏。"
+ },
+ {
+  "id": "FE-004",
+  "num": 185,
+  "groupCode": "FE",
+  "category": "新国风与传统工艺",
+  "categoryEn": "Chinese Traditional & Folk Craft",
+  "enName": "Dense East-Asian Fantasy Editorial",
+  "reference": "Victo Ngai / 倪传婧",
+  "image": "images/individual/FE/FE-004.webp",
+  "featuresZh": "高密度东方构图、丰富线条、奇幻 Editorial；人物轮廓优先于细节堆砌，脸型、头身比例与手脚形状要形成清楚而独立的视觉语言；线条带书写性与留白意识，衣褶、发丝和姿势顺势流动，东方感来自形与节奏。",
+  "featuresEn": "高密度东方构图、丰富线条、奇幻 Editorial；人物轮廓优先于细节堆砌，脸型、头身比例与手脚形状要形成清楚而独立的视觉语言；线条带书写性与留白意识，衣褶、发丝和姿势顺势流动，东方感来自形与节奏。"
+ },
+ {
+  "id": "FE-005",
+  "num": 186,
+  "groupCode": "FE",
+  "category": "新国风与传统工艺",
+  "categoryEn": "Chinese Traditional & Folk Craft",
+  "enName": "Seasonal Travel Watercolor Diary",
+  "reference": "Oamul Lu",
+  "image": "images/individual/FE/FE-005.webp",
+  "featuresZh": "柔和水彩、季节与旅行、自然、治愈留白；人物轮廓优先于细节堆砌，脸型、头身比例与手脚形状要形成清楚而独立的视觉语言；上色保留透明叠染、柔软边缘和纸纹，允许轻微颜色不均与留白。",
+  "featuresEn": "柔和水彩、季节与旅行、自然、治愈留白；人物轮廓优先于细节堆砌，脸型、头身比例与手脚形状要形成清楚而独立的视觉语言；上色保留透明叠染、柔软边缘和纸纹，允许轻微颜色不均与留白。"
+ },
+ {
   "id": "FE-006",
-  "num": 71,
+  "num": 187,
   "groupCode": "FE",
   "category": "新国风与传统工艺",
   "categoryEn": "Chinese Traditional & Folk Craft",
@@ -1288,7 +2680,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FE-007",
-  "num": 72,
+  "num": 188,
   "groupCode": "FE",
   "category": "新国风与传统工艺",
   "categoryEn": "Chinese Traditional & Folk Craft",
@@ -1300,7 +2692,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FE-008",
-  "num": 73,
+  "num": 189,
   "groupCode": "FE",
   "category": "新国风与传统工艺",
   "categoryEn": "Chinese Traditional & Folk Craft",
@@ -1312,7 +2704,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FE-009",
-  "num": 74,
+  "num": 190,
   "groupCode": "FE",
   "category": "新国风与传统工艺",
   "categoryEn": "Chinese Traditional & Folk Craft",
@@ -1324,7 +2716,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FE-010",
-  "num": 75,
+  "num": 191,
   "groupCode": "FE",
   "category": "新国风与传统工艺",
   "categoryEn": "Chinese Traditional & Folk Craft",
@@ -1336,7 +2728,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FE-011",
-  "num": 76,
+  "num": 192,
   "groupCode": "FE",
   "category": "新国风与传统工艺",
   "categoryEn": "Chinese Traditional & Folk Craft",
@@ -1347,8 +2739,56 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
   "featuresEn": "柔和水彩、中国元素、朦胧光线；人物轮廓优先于细节堆砌，脸型、头身比例与手脚形状要形成清楚而独立的视觉语言；上色保留透明叠染、柔软边缘和纸纹，允许轻微颜色不均与留白。"
  },
  {
+  "id": "FE-012",
+  "num": 193,
+  "groupCode": "FE",
+  "category": "新国风与传统工艺",
+  "categoryEn": "Chinese Traditional & Folk Craft",
+  "enName": "Contemporary Chinese Cultural Editorial",
+  "reference": "李旻",
+  "image": "images/individual/FE/FE-012.webp",
+  "featuresZh": "传统文化现代编辑化、干净构图、当代中国气质；人物轮廓优先于细节堆砌，脸型、头身比例与手脚形状要形成清楚而独立的视觉语言；线条带书写性与留白意识，衣褶、发丝和姿势顺势流动，东方感来自形与节奏。",
+  "featuresEn": "传统文化现代编辑化、干净构图、当代中国气质；人物轮廓优先于细节堆砌，脸型、头身比例与手脚形状要形成清楚而独立的视觉语言；线条带书写性与留白意识，衣褶、发丝和姿势顺势流动，东方感来自形与节奏。"
+ },
+ {
+  "id": "FE-013",
+  "num": 194,
+  "groupCode": "FE",
+  "category": "新国风与传统工艺",
+  "categoryEn": "Chinese Traditional & Folk Craft",
+  "enName": "Freehand Ink-Wash Ancient Figure",
+  "reference": "伊吹五月",
+  "image": "images/individual/FE/FE-013.webp",
+  "featuresZh": "写意水墨枯笔飞白、透明水色叠染与宣纸晕染肌理、大开大合的潇洒运笔气韵、大面积空灵留白布局。",
+  "featuresEn": "写意水墨枯笔飞白、透明水色叠染与宣纸晕染肌理、大开大合的潇洒运笔气韵、大面积空灵留白布局。"
+ },
+ {
+  "id": "FE-014",
+  "num": 195,
+  "groupCode": "FE",
+  "category": "新国风与传统工艺",
+  "categoryEn": "Chinese Traditional & Folk Craft",
+  "enName": "Wild Ink Eastern Weirdness",
+  "reference": "早稻 ZAODAO",
+  "image": "images/individual/FE/FE-014.webp",
+  "featuresZh": "野生墨线、水墨怪人、东方妖异、极强作者手感；保留明显手绘笔压、停顿与轻微不齐整感，让轮廓产生真实纸上绘制的节奏；线条带书写性与留白意识，衣褶、发丝和姿势顺势流动，东方感来自形与节奏。",
+  "featuresEn": "野生墨线、水墨怪人、东方妖异、极强作者手感；保留明显手绘笔压、停顿与轻微不齐整感，让轮廓产生真实纸上绘制的节奏；线条带书写性与留白意识，衣褶、发丝和姿势顺势流动，东方感来自形与节奏。"
+ },
+ {
+  "id": "FE-015",
+  "num": 196,
+  "groupCode": "FE",
+  "category": "新国风与传统工艺",
+  "categoryEn": "Chinese Traditional & Folk Craft",
+  "enName": "Elegant Soft Ink Ancient Figure",
+  "reference": "眠狼",
+  "image": "images/individual/FE/FE-015.webp",
+  "featuresZh": "清雅水墨、古风人物、柔和情绪；保留明显手绘笔压、停顿与轻微不齐整感，让轮廓产生真实纸上绘制的节奏；配色控制在柔和低刺激色域，用少量点色区分层次，背景保持轻和干净。",
+  "featuresEn": "清雅水墨、古风人物、柔和情绪；保留明显手绘笔压、停顿与轻微不齐整感，让轮廓产生真实纸上绘制的节奏；配色控制在柔和低刺激色域，用少量点色区分层次，背景保持轻和干净。"
+ },
+ {
   "id": "FE-016",
-  "num": 77,
+  "num": 197,
   "groupCode": "FE",
   "category": "新国风与传统工艺",
   "categoryEn": "Chinese Traditional & Folk Craft",
@@ -1360,7 +2800,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FE-017",
-  "num": 78,
+  "num": 198,
   "groupCode": "FE",
   "category": "新国风与传统工艺",
   "categoryEn": "Chinese Traditional & Folk Craft",
@@ -1371,8 +2811,20 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
   "featuresEn": "新国风人物、东方奇幻、现代角色设计；人物轮廓优先于细节堆砌，脸型、头身比例与手脚形状要形成清楚而独立的视觉语言；线条带书写性与留白意识，衣褶、发丝和姿势顺势流动，东方感来自形与节奏。"
  },
  {
+  "id": "FE-018",
+  "num": 199,
+  "groupCode": "FE",
+  "category": "新国风与传统工艺",
+  "categoryEn": "Chinese Traditional & Folk Craft",
+  "enName": "Elegant Historical Manga Line",
+  "reference": "夏达",
+  "image": "images/individual/FE/FE-018.webp",
+  "featuresZh": "清雅漫画线稿、古风青年、细腻叙事；人物轮廓优先于细节堆砌，脸型、头身比例与手脚形状要形成清楚而独立的视觉语言；线条带书写性与留白意识，衣褶、发丝和姿势顺势流动，东方感来自形与节奏。",
+  "featuresEn": "清雅漫画线稿、古风青年、细腻叙事；人物轮廓优先于细节堆砌，脸型、头身比例与手脚形状要形成清楚而独立的视觉语言；线条带书写性与留白意识，衣褶、发丝和姿势顺势流动，东方感来自形与节奏。"
+ },
+ {
   "id": "FE-019",
-  "num": 79,
+  "num": 200,
   "groupCode": "FE",
   "category": "新国风与传统工艺",
   "categoryEn": "Chinese Traditional & Folk Craft",
@@ -1383,8 +2835,20 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
   "featuresEn": "华丽人物、暗黑幻想、装饰细节、唯美系；人物轮廓优先于细节堆砌，脸型、头身比例与手脚形状要形成清楚而独立的视觉语言；表情与肢体动作要服从该风格的人格机制，避免回落为统一的标准Q版表情。"
  },
  {
+  "id": "FE-020",
+  "num": 201,
+  "groupCode": "FE",
+  "category": "新国风与传统工艺",
+  "categoryEn": "Chinese Traditional & Folk Craft",
+  "enName": "Mythic Bestiary Ink Character",
+  "reference": "杉泽",
+  "image": "images/individual/FE/FE-020.webp",
+  "featuresZh": "山海经异兽、传统笔意、现代怪物设计；保留明显手绘笔压、停顿与轻微不齐整感，让轮廓产生真实纸上绘制的节奏；表情与肢体动作要服从该风格的人格机制，避免回落为统一的标准Q版表情。",
+  "featuresEn": "山海经异兽、传统笔意、现代怪物设计；保留明显手绘笔压、停顿与轻微不齐整感，让轮廓产生真实纸上绘制的节奏；表情与肢体动作要服从该风格的人格机制，避免回落为统一的标准Q版表情。"
+ },
+ {
   "id": "FE-021",
-  "num": 80,
+  "num": 202,
   "groupCode": "FE",
   "category": "新国风与传统工艺",
   "categoryEn": "Chinese Traditional & Folk Craft",
@@ -1396,7 +2860,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FE-022",
-  "num": 81,
+  "num": 203,
   "groupCode": "FE",
   "category": "新国风与传统工艺",
   "categoryEn": "Chinese Traditional & Folk Craft",
@@ -1408,7 +2872,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FE-023",
-  "num": 82,
+  "num": 204,
   "groupCode": "FE",
   "category": "新国风与传统工艺",
   "categoryEn": "Chinese Traditional & Folk Craft",
@@ -1419,8 +2883,20 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
   "featuresEn": "极简青年日常、社交情绪、轻漫画；脸部与服装主动做减法，依靠清楚轮廓、眼口和少量关键形状建立人物辨识度；表情与肢体动作要服从该风格的人格机制，避免回落为统一的标准Q版表情。"
  },
  {
+  "id": "FE-024",
+  "num": 205,
+  "groupCode": "FE",
+  "category": "新国风与传统工艺",
+  "categoryEn": "Chinese Traditional & Folk Craft",
+  "enName": "Poetic Urban Dreambook Illustration",
+  "reference": "几米 / Jimmy Liao",
+  "image": "images/individual/FE/FE-024.webp",
+  "featuresZh": "彩色手绘、诗意都市、童话超现实、孤独感；人物轮廓优先于细节堆砌，脸型、头身比例与手脚形状要形成清楚而独立的视觉语言；表情与肢体动作要服从该风格的人格机制，避免回落为统一的标准Q版表情。",
+  "featuresEn": "彩色手绘、诗意都市、童话超现实、孤独感；人物轮廓优先于细节堆砌，脸型、头身比例与手脚形状要形成清楚而独立的视觉语言；表情与肢体动作要服从该风格的人格机制，避免回落为统一的标准Q版表情。"
+ },
+ {
   "id": "FE-025",
-  "num": 83,
+  "num": 206,
   "groupCode": "FE",
   "category": "新国风与传统工艺",
   "categoryEn": "Chinese Traditional & Folk Craft",
@@ -1432,7 +2908,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FE-026",
-  "num": 84,
+  "num": 207,
   "groupCode": "FE",
   "category": "新国风与传统工艺",
   "categoryEn": "Chinese Traditional & Folk Craft",
@@ -1443,8 +2919,20 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
   "featuresEn": "东方女性漫画、细腻线条、古典氛围；线条轻细并保留呼吸感，人物比例偏修长，眉眼与嘴角的小变化承担主要表情；人物姿态松弛自然，服装靠清楚剪影体现时尚感，避免模板化甜美脸。"
  },
  {
+  "id": "FE-027",
+  "num": 208,
+  "groupCode": "FE",
+  "category": "新国风与传统工艺",
+  "categoryEn": "Chinese Traditional & Folk Craft",
+  "enName": "Dreamy Youth Picturebook Color",
+  "reference": "寂地",
+  "image": "images/individual/FE/FE-027.webp",
+  "featuresZh": "绘本色彩、梦境、青春情绪、柔和人物；人物轮廓优先于细节堆砌，脸型、头身比例与手脚形状要形成清楚而独立的视觉语言；配色控制在柔和低刺激色域，用少量点色区分层次，背景保持轻和干净。",
+  "featuresEn": "绘本色彩、梦境、青春情绪、柔和人物；人物轮廓优先于细节堆砌，脸型、头身比例与手脚形状要形成清楚而独立的视觉语言；配色控制在柔和低刺激色域，用少量点色区分层次，背景保持轻和干净。"
+ },
+ {
   "id": "FE-028",
-  "num": 85,
+  "num": 209,
   "groupCode": "FE",
   "category": "新国风与传统工艺",
   "categoryEn": "Chinese Traditional & Folk Craft",
@@ -1456,7 +2944,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FE-029",
-  "num": 86,
+  "num": 210,
   "groupCode": "FE",
   "category": "新国风与传统工艺",
   "categoryEn": "Chinese Traditional & Folk Craft",
@@ -1467,8 +2955,68 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
   "featuresEn": "中文互联网梗漫画、表情强、节奏快；人物轮廓优先于细节堆砌，脸型、头身比例与手脚形状要形成清楚而独立的视觉语言；表情偏冷脸、尴尬或突然夸张，姿态要有明确喜剧节奏，避免统一的可爱微笑。"
  },
  {
+  "id": "FE-030",
+  "num": 211,
+  "groupCode": "FE",
+  "category": "新国风与传统工艺",
+  "categoryEn": "Chinese Traditional & Folk Craft",
+  "enName": "Free-Line Urban Youth Comic",
+  "reference": "Golo 高佬",
+  "image": "images/individual/FE/FE-030.webp",
+  "featuresZh": "青春手绘、自由线条、城市青年；人物轮廓优先于细节堆砌，脸型、头身比例与手脚形状要形成清楚而独立的视觉语言；表情与肢体动作要服从该风格的人格机制，避免回落为统一的标准Q版表情。",
+  "featuresEn": "青春手绘、自由线条、城市青年；人物轮廓优先于细节堆砌，脸型、头身比例与手脚形状要形成清楚而独立的视觉语言；表情与肢体动作要服从该风格的人格机制，避免回落为统一的标准Q版表情。"
+ },
+ {
+  "id": "FE-031",
+  "num": 212,
+  "groupCode": "FE",
+  "category": "新国风与传统工艺",
+  "categoryEn": "Chinese Traditional & Folk Craft",
+  "enName": "Contemporary Urban-Tech Character Illustration",
+  "reference": "插画师卷耳",
+  "image": "images/individual/FE/FE-031.webp",
+  "featuresZh": "当代商业人物、都市/科技、清晰平面语言；人物轮廓优先于细节堆砌，脸型、头身比例与手脚形状要形成清楚而独立的视觉语言；表情与肢体动作要服从该风格的人格机制，避免回落为统一的标准Q版表情。",
+  "featuresEn": "当代商业人物、都市/科技、清晰平面语言；人物轮廓优先于细节堆砌，脸型、头身比例与手脚形状要形成清楚而独立的视觉语言；表情与肢体动作要服从该风格的人格机制，避免回落为统一的标准Q版表情。"
+ },
+ {
+  "id": "FE-032",
+  "num": 213,
+  "groupCode": "FE",
+  "category": "新国风与传统工艺",
+  "categoryEn": "Chinese Traditional & Folk Craft",
+  "enName": "Delicate Youth Narrative Comic",
+  "reference": "阿梗",
+  "image": "images/individual/FE/FE-032.webp",
+  "featuresZh": "偏写实的人物比例与青春群像；细腻线稿，水彩、水墨与版画经验融入彩色画面；重视光线、环境与人物情绪，画面清爽但不是“大头萌系日常”。",
+  "featuresEn": "偏写实的人物比例与青春群像；细腻线稿，水彩、水墨与版画经验融入彩色画面；重视光线、环境与人物情绪，画面清爽但不是“大头萌系日常”。"
+ },
+ {
+  "id": "FE-033",
+  "num": 214,
+  "groupCode": "FE",
+  "category": "新国风与传统工艺",
+  "categoryEn": "Chinese Traditional & Folk Craft",
+  "enName": "Dreamy Emotional Picturebook Comic",
+  "reference": "寂地",
+  "image": "images/individual/FE/FE-033.webp",
+  "featuresZh": "清新温暖而带淡淡忧伤；色彩承担情绪表达，现实场景与幻想意象交织；人物和空间具有绘本式象征性，文字与画面共同完成叙事。",
+  "featuresEn": "清新温暖而带淡淡忧伤；色彩承担情绪表达，现实场景与幻想意象交织；人物和空间具有绘本式象征性，文字与画面共同完成叙事。"
+ },
+ {
+  "id": "FE-034",
+  "num": 215,
+  "groupCode": "FE",
+  "category": "新国风与传统工艺",
+  "categoryEn": "Chinese Traditional & Folk Craft",
+  "enName": "Classical Chinese Fine-Line Manga",
+  "reference": "夏达",
+  "image": "images/individual/FE/FE-034.webp",
+  "featuresZh": "细密、灵秀的线条和人物塑造；古典服饰、建筑与自然背景考究；人物情绪含蓄，擅长历史与古风长篇叙事，不宜简化为“古风美女插画”。",
+  "featuresEn": "细密、灵秀的线条和人物塑造；古典服饰、建筑与自然背景考究；人物情绪含蓄，擅长历史与古风长篇叙事，不宜简化为“古风美女插画”。"
+ },
+ {
   "id": "FE-035",
-  "num": 87,
+  "num": 216,
   "groupCode": "FE",
   "category": "新国风与传统工艺",
   "categoryEn": "Chinese Traditional & Folk Craft",
@@ -1479,8 +3027,20 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
   "featuresEn": "标志性的“无脸古装群像”；以发型、服装、轮廓、动作和环境传达身份与情绪；人物多修长、弱化五官，强调衣袂节奏、光影和电影感构图，追求“无脸有魂”。"
  },
  {
+  "id": "FE-036",
+  "num": 217,
+  "groupCode": "FE",
+  "category": "新国风与传统工艺",
+  "categoryEn": "Chinese Traditional & Folk Craft",
+  "enName": "Chinese Pet Deadpan Cartoon",
+  "reference": "白茶",
+  "image": "images/individual/FE/FE-036.webp",
+  "featuresZh": "新国风冷幽默萌系手绘、纸上手绘墨线停顿笔压、透明国画水色叠染与纸纹肌理、留白透气、诙谐解构的轻中式日常趣味。",
+  "featuresEn": "新国风冷幽默萌系手绘、纸上手绘墨线停顿笔压、透明国画水色叠染与纸纹肌理、留白透气、诙谐解构的轻中式日常趣味。"
+ },
+ {
   "id": "FE-037",
-  "num": 88,
+  "num": 218,
   "groupCode": "FE",
   "category": "新国风与传统工艺",
   "categoryEn": "Chinese Traditional & Folk Craft",
@@ -1492,7 +3052,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FE-038",
-  "num": 89,
+  "num": 219,
   "groupCode": "FE",
   "category": "新国风与传统工艺",
   "categoryEn": "Chinese Traditional & Folk Craft",
@@ -1503,8 +3063,68 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
   "featuresEn": "寥寥几笔、黑白或极少色彩、大留白；把日常物件、人物和动物重新组合形成视觉双关；逻辑清晰但结果荒诞，常用无字或极少文字制造“看懂后一笑”的瞬间。"
  },
  {
+  "id": "FE-039",
+  "num": 220,
+  "groupCode": "FE",
+  "category": "新国风与传统工艺",
+  "categoryEn": "Chinese Traditional & Folk Craft",
+  "enName": "Conceptual Eastern Film Poster Design",
+  "reference": "黄海",
+  "image": "images/individual/FE/FE-039.webp",
+  "featuresZh": "以电影核心概念为先，而非固定画法；擅长“减法”、视觉隐喻与大尺度留白，常借鉴水墨、书法、传统图形与东方空间意识；摄影、插画、字体、图形会随项目变化。",
+  "featuresEn": "以电影核心概念为先，而非固定画法；擅长“减法”、视觉隐喻与大尺度留白，常借鉴水墨、书法、传统图形与东方空间意识；摄影、插画、字体、图形会随项目变化。"
+ },
+ {
+  "id": "FE-040",
+  "num": 221,
+  "groupCode": "FE",
+  "category": "新国风与传统工艺",
+  "categoryEn": "Chinese Traditional & Folk Craft",
+  "enName": "Digital Chinese Gongbi Fantasy",
+  "reference": "张旺",
+  "image": "images/individual/FE/FE-040.webp",
+  "featuresZh": "用数位板和数字笔刷模拟中国画皴、擦、点、染；重视白描、工笔人物、衣纹和结构；题材常取古典文学、志怪、神话与历史，具有严谨线描和数字水墨结合的特征。",
+  "featuresEn": "用数位板和数字笔刷模拟中国画皴、擦、点、染；重视白描、工笔人物、衣纹和结构；题材常取古典文学、志怪、神话与历史，具有严谨线描和数字水墨结合的特征。"
+ },
+ {
+  "id": "FE-041",
+  "num": 222,
+  "groupCode": "FE",
+  "category": "新国风与传统工艺",
+  "categoryEn": "Chinese Traditional & Folk Craft",
+  "enName": "Contemporary Chinese Ink Picturebook",
+  "reference": "熊亮",
+  "image": "images/individual/FE/FE-041.webp",
+  "featuresZh": "中国水墨的线条与墨色为核心，但叙事结构现代；造型简练、灵动、略带拙趣与怪趣；把传统神祇、民俗和东方哲学转换成儿童可以进入的日常童话。",
+  "featuresEn": "中国水墨的线条与墨色为核心，但叙事结构现代；造型简练、灵动、略带拙趣与怪趣；把传统神祇、民俗和东方哲学转换成儿童可以进入的日常童话。"
+ },
+ {
+  "id": "FE-042",
+  "num": 223,
+  "groupCode": "FE",
+  "category": "新国风与传统工艺",
+  "categoryEn": "Chinese Traditional & Folk Craft",
+  "enName": "Wild Chinese Ink Fantasy Comic",
+  "reference": "早稻",
+  "image": "images/individual/FE/FE-042.webp",
+  "featuresZh": "铅笔、毛笔、墨水、水彩与有质感纸张并用；墨线狂放、干湿与飞白明显，静态细节与强烈动作并存；常见少年侠客、山林、妖怪与志怪幻想，气质野、孤独而自由。",
+  "featuresEn": "铅笔、毛笔、墨水、水彩与有质感纸张并用；墨线狂放、干湿与飞白明显，静态细节与强烈动作并存；常见少年侠客、山林、妖怪与志怪幻想，气质野、孤独而自由。"
+ },
+ {
+  "id": "FE-043",
+  "num": 224,
+  "groupCode": "FE",
+  "category": "新国风与传统工艺",
+  "categoryEn": "Chinese Traditional & Folk Craft",
+  "enName": "Hong Kong Urban Female Comic Illustration",
+  "reference": "门小雷",
+  "image": "images/individual/FE/FE-043.webp",
+  "featuresZh": "强烈的女性主体意识与身体表现；人物自信、性感但不以媚态为核心；水彩、漫画线条、时装与香港都市经验交织，构图自由且有当代独立漫画气质。",
+  "featuresEn": "强烈的女性主体意识与身体表现；人物自信、性感但不以媚态为核心；水彩、漫画线条、时装与香港都市经验交织，构图自由且有当代独立漫画气质。"
+ },
+ {
   "id": "FE-044",
-  "num": 90,
+  "num": 225,
   "groupCode": "FE",
   "category": "新国风与传统工艺",
   "categoryEn": "Chinese Traditional & Folk Craft",
@@ -1516,7 +3136,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FE-045",
-  "num": 91,
+  "num": 226,
   "groupCode": "FE",
   "category": "新国风与传统工艺",
   "categoryEn": "Chinese Traditional & Folk Craft",
@@ -1528,7 +3148,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FE-046",
-  "num": 92,
+  "num": 227,
   "groupCode": "FE",
   "category": "新国风与传统工艺",
   "categoryEn": "Chinese Traditional & Folk Craft",
@@ -1539,8 +3159,20 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
   "featuresEn": "基础造型相对写实，人物面部和肢体却高度表演化；夸张表情、无厘头台词、鬼畜式节奏和电影分镜制造喜剧反差；作者常自拍表情作为绘画参考。"
  },
  {
+  "id": "FE-047",
+  "num": 228,
+  "groupCode": "FE",
+  "category": "新国风与传统工艺",
+  "categoryEn": "Chinese Traditional & Folk Craft",
+  "enName": "Beijing Hutong Watercolor Graphic Novel",
+  "reference": "聂峻",
+  "image": "images/individual/FE/FE-047.webp",
+  "featuresZh": "全水彩手绘、明快色彩、轻松线条与流畅分镜；擅长老北京胡同、街坊日常与儿童视角，把现实生活和轻度奇幻自然融合，空间细节丰富但整体温暖轻盈。",
+  "featuresEn": "全水彩手绘、明快色彩、轻松线条与流畅分镜；擅长老北京胡同、街坊日常与儿童视角，把现实生活和轻度奇幻自然融合，空间细节丰富但整体温暖轻盈。"
+ },
+ {
   "id": "FE-048",
-  "num": 93,
+  "num": 229,
   "groupCode": "FE",
   "category": "新国风与传统工艺",
   "categoryEn": "Chinese Traditional & Folk Craft",
@@ -1552,7 +3184,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FE-049",
-  "num": 94,
+  "num": 230,
   "groupCode": "FE",
   "category": "新国风与传统工艺",
   "categoryEn": "Chinese Traditional & Folk Craft",
@@ -1564,7 +3196,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FE-050",
-  "num": 95,
+  "num": 231,
   "groupCode": "FE",
   "category": "新国风与传统工艺",
   "categoryEn": "Chinese Traditional & Folk Craft",
@@ -1576,7 +3208,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FE-051",
-  "num": 96,
+  "num": 232,
   "groupCode": "FE",
   "category": "新国风与传统工艺",
   "categoryEn": "Chinese Traditional & Folk Craft",
@@ -1588,7 +3220,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FE-052",
-  "num": 97,
+  "num": 233,
   "groupCode": "FE",
   "category": "新国风与传统工艺",
   "categoryEn": "Chinese Traditional & Folk Craft",
@@ -1600,7 +3232,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FE-053",
-  "num": 98,
+  "num": 234,
   "groupCode": "FE",
   "category": "新国风与传统工艺",
   "categoryEn": "Chinese Traditional & Folk Craft",
@@ -1612,7 +3244,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FE-054",
-  "num": 99,
+  "num": 235,
   "groupCode": "FE",
   "category": "新国风与传统工艺",
   "categoryEn": "Chinese Traditional & Folk Craft",
@@ -1624,7 +3256,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FE-055",
-  "num": 100,
+  "num": 236,
   "groupCode": "FE",
   "category": "新国风与传统工艺",
   "categoryEn": "Chinese Traditional & Folk Craft",
@@ -1636,7 +3268,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FE-056",
-  "num": 101,
+  "num": 237,
   "groupCode": "FE",
   "category": "新国风与传统工艺",
   "categoryEn": "Chinese Traditional & Folk Craft",
@@ -1648,7 +3280,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FE-057",
-  "num": 102,
+  "num": 238,
   "groupCode": "FE",
   "category": "新国风与传统工艺",
   "categoryEn": "Chinese Traditional & Folk Craft",
@@ -1659,8 +3291,20 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
   "featuresEn": "当代手绘戏曲漫画插画风，借用中国京剧人物画谱、京剧脸谱和老派中国戏曲漫画的造型语言，并以现代插画审美重新简化和整理。古代人物：保留明显的戏曲角色特征。一张图中如果有多个角色，每个人都要有不同眉眼结构，让角色之间通过眼形、眉形、脸型和妆容直接形成区分；避免所有人物共用同一张“京剧脸”。现代人物：不要用脸谱和头饰，但是可以有戏曲式化妆，除了女主角，其他人都不要吊眼角。所有人物比例整体偏短、偏宽、偏压缩，约2.5～3头身，头部相对较大、躯干较短、腿短、手脚小；即使人物处于坐姿、奔跑、打斗或其他动作中，也不要恢复正常写实人体比例，而要始终保持紧凑、团块化、略带笨拙的戏曲漫画体态。人物、动物、器物和环境都可根据性格与剧情进行概括、压缩、夸张和变形，造型紧凑、歪斜、略带拙趣。使用松弛清晰的黑色手绘墨线，搭配经过现代插画化提亮的朱红、翠绿、湖蓝、鹅黄、粉紫、青绿等中高明度东方色彩，以大色块和平涂为主，整体明快、轻盈、干净，不做灰暗复古和仿古做旧。画面强调大轮廓、低细节密度和大量负空间，人物高度概括，场景不必完整展开，只保留最能说明情境的局部元素和少量环境线索，避免复杂建筑、密集军阵、繁复纹样和满画面铺陈。整体既有京剧脸谱和老派戏曲漫画的怪趣、程式感与角色性，又具有当代插画的简洁、鲜亮、轻松和设计感。人物高度概括，背景简洁，保留大量负空间。"
  },
  {
+  "id": "FE-058",
+  "num": 239,
+  "groupCode": "FE",
+  "category": "新国风与传统工艺",
+  "categoryEn": "Chinese Traditional & Folk Craft",
+  "enName": "Feng Zikai Literati Brushwork & Whimsical Ink Sketch",
+  "reference": "丰子恺",
+  "image": "images/individual/FE/FE-058.webp",
+  "featuresZh": "丰子恺文人漫画风格、大面积宣纸意境留白、朴实幽默与生活哲思趣意、简练写意的传统毛笔水墨勾勒、高度概括生动的人形动态、温润清雅的传统国画设色。",
+  "featuresEn": "丰子恺文人漫画风格、大面积宣纸意境留白、朴实幽默与生活哲思趣意、简练写意的传统毛笔水墨勾勒、高度概括生动的人形动态、温润清雅的传统国画设色。"
+ },
+ {
   "id": "FE-059",
-  "num": 103,
+  "num": 240,
   "groupCode": "FE",
   "category": "新国风与传统工艺",
   "categoryEn": "Chinese Traditional & Folk Craft",
@@ -1672,7 +3316,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FE-060",
-  "num": 104,
+  "num": 241,
   "groupCode": "FE",
   "category": "新国风与传统工艺",
   "categoryEn": "Chinese Traditional & Folk Craft",
@@ -1684,7 +3328,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FE-061",
-  "num": 105,
+  "num": 242,
   "groupCode": "FE",
   "category": "新国风与传统工艺",
   "categoryEn": "Chinese Traditional & Folk Craft",
@@ -1696,7 +3340,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FE-062",
-  "num": 106,
+  "num": 243,
   "groupCode": "FE",
   "category": "新国风与传统工艺",
   "categoryEn": "Chinese Traditional & Folk Craft",
@@ -1708,7 +3352,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FE-063",
-  "num": 107,
+  "num": 244,
   "groupCode": "FE",
   "category": "新国风与传统工艺",
   "categoryEn": "Chinese Traditional & Folk Craft",
@@ -1720,7 +3364,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FE-064",
-  "num": 108,
+  "num": 245,
   "groupCode": "FE",
   "category": "新国风与传统工艺",
   "categoryEn": "Chinese Traditional & Folk Craft",
@@ -1732,7 +3376,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FE-065",
-  "num": 109,
+  "num": 246,
   "groupCode": "FE",
   "category": "新国风与传统工艺",
   "categoryEn": "Chinese Traditional & Folk Craft",
@@ -1744,7 +3388,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FE-066",
-  "num": 110,
+  "num": 247,
   "groupCode": "FE",
   "category": "新国风与传统工艺",
   "categoryEn": "Chinese Traditional & Folk Craft",
@@ -1756,7 +3400,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FE-067",
-  "num": 111,
+  "num": 248,
   "groupCode": "FE",
   "category": "新国风与传统工艺",
   "categoryEn": "Chinese Traditional & Folk Craft",
@@ -1768,7 +3412,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FE-068",
-  "num": 112,
+  "num": 249,
   "groupCode": "FE",
   "category": "新国风与传统工艺",
   "categoryEn": "Chinese Traditional & Folk Craft",
@@ -1780,7 +3424,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FF-001",
-  "num": 113,
+  "num": 250,
   "groupCode": "FF",
   "category": "3D黏土毛毡与纸雕",
   "categoryEn": "3D Clay, Felt & Papercraft",
@@ -1792,7 +3436,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FF-002",
-  "num": 114,
+  "num": 251,
   "groupCode": "FF",
   "category": "3D黏土毛毡与纸雕",
   "categoryEn": "3D Clay, Felt & Papercraft",
@@ -1804,7 +3448,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FF-003",
-  "num": 115,
+  "num": 252,
   "groupCode": "FF",
   "category": "3D黏土毛毡与纸雕",
   "categoryEn": "3D Clay, Felt & Papercraft",
@@ -1816,7 +3460,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FF-004",
-  "num": 116,
+  "num": 253,
   "groupCode": "FF",
   "category": "3D黏土毛毡与纸雕",
   "categoryEn": "3D Clay, Felt & Papercraft",
@@ -1828,7 +3472,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FF-005",
-  "num": 117,
+  "num": 254,
   "groupCode": "FF",
   "category": "3D黏土毛毡与纸雕",
   "categoryEn": "3D Clay, Felt & Papercraft",
@@ -1840,7 +3484,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FF-006",
-  "num": 118,
+  "num": 255,
   "groupCode": "FF",
   "category": "3D黏土毛毡与纸雕",
   "categoryEn": "3D Clay, Felt & Papercraft",
@@ -1852,7 +3496,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FF-007",
-  "num": 119,
+  "num": 256,
   "groupCode": "FF",
   "category": "3D黏土毛毡与纸雕",
   "categoryEn": "3D Clay, Felt & Papercraft",
@@ -1864,7 +3508,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FF-008",
-  "num": 120,
+  "num": 257,
   "groupCode": "FF",
   "category": "3D黏土毛毡与纸雕",
   "categoryEn": "3D Clay, Felt & Papercraft",
@@ -1876,7 +3520,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FF-009",
-  "num": 121,
+  "num": 258,
   "groupCode": "FF",
   "category": "3D黏土毛毡与纸雕",
   "categoryEn": "3D Clay, Felt & Papercraft",
@@ -1888,7 +3532,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FF-010",
-  "num": 122,
+  "num": 259,
   "groupCode": "FF",
   "category": "3D黏土毛毡与纸雕",
   "categoryEn": "3D Clay, Felt & Papercraft",
@@ -1900,7 +3544,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FF-011",
-  "num": 123,
+  "num": 260,
   "groupCode": "FF",
   "category": "3D黏土毛毡与纸雕",
   "categoryEn": "3D Clay, Felt & Papercraft",
@@ -1912,7 +3556,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FF-012",
-  "num": 124,
+  "num": 261,
   "groupCode": "FF",
   "category": "3D黏土毛毡与纸雕",
   "categoryEn": "3D Clay, Felt & Papercraft",
@@ -1924,7 +3568,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FF-013",
-  "num": 125,
+  "num": 262,
   "groupCode": "FF",
   "category": "3D黏土毛毡与纸雕",
   "categoryEn": "3D Clay, Felt & Papercraft",
@@ -1936,7 +3580,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FF-014",
-  "num": 126,
+  "num": 263,
   "groupCode": "FF",
   "category": "3D黏土毛毡与纸雕",
   "categoryEn": "3D Clay, Felt & Papercraft",
@@ -1948,7 +3592,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FF-015",
-  "num": 127,
+  "num": 264,
   "groupCode": "FF",
   "category": "3D黏土毛毡与纸雕",
   "categoryEn": "3D Clay, Felt & Papercraft",
@@ -1960,7 +3604,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FF-016",
-  "num": 128,
+  "num": 265,
   "groupCode": "FF",
   "category": "3D黏土毛毡与纸雕",
   "categoryEn": "3D Clay, Felt & Papercraft",
@@ -1972,7 +3616,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FF-017",
-  "num": 129,
+  "num": 266,
   "groupCode": "FF",
   "category": "3D黏土毛毡与纸雕",
   "categoryEn": "3D Clay, Felt & Papercraft",
@@ -1984,7 +3628,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FF-018",
-  "num": 130,
+  "num": 267,
   "groupCode": "FF",
   "category": "3D黏土毛毡与纸雕",
   "categoryEn": "3D Clay, Felt & Papercraft",
@@ -1996,7 +3640,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FF-019",
-  "num": 131,
+  "num": 268,
   "groupCode": "FF",
   "category": "3D黏土毛毡与纸雕",
   "categoryEn": "3D Clay, Felt & Papercraft",
@@ -2008,7 +3652,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FG-001",
-  "num": 132,
+  "num": 269,
   "groupCode": "FG",
   "category": "动漫和赛璐璐",
   "categoryEn": "Anime, Cel Animation & Retro Game",
@@ -2020,7 +3664,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FG-002",
-  "num": 133,
+  "num": 270,
   "groupCode": "FG",
   "category": "动漫和赛璐璐",
   "categoryEn": "Anime, Cel Animation & Retro Game",
@@ -2032,7 +3676,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FG-003",
-  "num": 134,
+  "num": 271,
   "groupCode": "FG",
   "category": "动漫和赛璐璐",
   "categoryEn": "Anime, Cel Animation & Retro Game",
@@ -2044,7 +3688,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FG-004",
-  "num": 135,
+  "num": 272,
   "groupCode": "FG",
   "category": "动漫和赛璐璐",
   "categoryEn": "Anime, Cel Animation & Retro Game",
@@ -2056,7 +3700,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FG-005",
-  "num": 136,
+  "num": 273,
   "groupCode": "FG",
   "category": "动漫和赛璐璐",
   "categoryEn": "Anime, Cel Animation & Retro Game",
@@ -2068,7 +3712,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FG-006",
-  "num": 137,
+  "num": 274,
   "groupCode": "FG",
   "category": "动漫和赛璐璐",
   "categoryEn": "Anime, Cel Animation & Retro Game",
@@ -2080,7 +3724,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FG-007",
-  "num": 138,
+  "num": 275,
   "groupCode": "FG",
   "category": "动漫和赛璐璐",
   "categoryEn": "Anime, Cel Animation & Retro Game",
@@ -2092,7 +3736,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FG-008",
-  "num": 139,
+  "num": 276,
   "groupCode": "FG",
   "category": "动漫和赛璐璐",
   "categoryEn": "Anime, Cel Animation & Retro Game",
@@ -2104,7 +3748,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FG-009",
-  "num": 140,
+  "num": 277,
   "groupCode": "FG",
   "category": "动漫和赛璐璐",
   "categoryEn": "Anime, Cel Animation & Retro Game",
@@ -2116,7 +3760,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FG-010",
-  "num": 141,
+  "num": 278,
   "groupCode": "FG",
   "category": "动漫和赛璐璐",
   "categoryEn": "Anime, Cel Animation & Retro Game",
@@ -2128,7 +3772,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FG-011",
-  "num": 142,
+  "num": 279,
   "groupCode": "FG",
   "category": "动漫和赛璐璐",
   "categoryEn": "Anime, Cel Animation & Retro Game",
@@ -2140,7 +3784,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FG-012",
-  "num": 143,
+  "num": 280,
   "groupCode": "FG",
   "category": "动漫和赛璐璐",
   "categoryEn": "Anime, Cel Animation & Retro Game",
@@ -2151,8 +3795,56 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
   "featuresEn": ""
  },
  {
+  "id": "FG-013",
+  "num": 281,
+  "groupCode": "FG",
+  "category": "动漫和赛璐璐",
+  "categoryEn": "Anime, Cel Animation & Retro Game",
+  "enName": "Tatsuki Fujimoto Chainsaw Man Manga Style",
+  "reference": "藤本树《电锯人》",
+  "image": "images/individual/FG/FG-013.webp",
+  "featuresZh": "",
+  "featuresEn": ""
+ },
+ {
+  "id": "FG-014",
+  "num": 282,
+  "groupCode": "FG",
+  "category": "动漫和赛璐璐",
+  "categoryEn": "Anime, Cel Animation & Retro Game",
+  "enName": "Gege Akutami Jujutsu Kaisen Manga Style",
+  "reference": "芥见下下《咒术回战》",
+  "image": "images/individual/FG/FG-014.webp",
+  "featuresZh": "",
+  "featuresEn": ""
+ },
+ {
+  "id": "FG-015",
+  "num": 283,
+  "groupCode": "FG",
+  "category": "动漫和赛璐璐",
+  "categoryEn": "Anime, Cel Animation & Retro Game",
+  "enName": "Masashi Kishimoto Naruto Manga Style",
+  "reference": "岸本齐史《火影忍者》",
+  "image": "images/individual/FG/FG-015.webp",
+  "featuresZh": "",
+  "featuresEn": ""
+ },
+ {
+  "id": "FG-016",
+  "num": 284,
+  "groupCode": "FG",
+  "category": "动漫和赛璐璐",
+  "categoryEn": "Anime, Cel Animation & Retro Game",
+  "enName": "Eiichiro Oda One Piece Manga Style",
+  "reference": "尾田荣一郎《海贼王》",
+  "image": "images/individual/FG/FG-016.webp",
+  "featuresZh": "",
+  "featuresEn": ""
+ },
+ {
   "id": "FG-017",
-  "num": 144,
+  "num": 285,
   "groupCode": "FG",
   "category": "动漫和赛璐璐",
   "categoryEn": "Anime, Cel Animation & Retro Game",
@@ -2164,7 +3856,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FG-018",
-  "num": 145,
+  "num": 286,
   "groupCode": "FG",
   "category": "动漫和赛璐璐",
   "categoryEn": "Anime, Cel Animation & Retro Game",
@@ -2176,7 +3868,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FG-019",
-  "num": 146,
+  "num": 287,
   "groupCode": "FG",
   "category": "动漫和赛璐璐",
   "categoryEn": "Anime, Cel Animation & Retro Game",
@@ -2188,7 +3880,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FG-020",
-  "num": 147,
+  "num": 288,
   "groupCode": "FG",
   "category": "动漫和赛璐璐",
   "categoryEn": "Anime, Cel Animation & Retro Game",
@@ -2200,7 +3892,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FG-021",
-  "num": 148,
+  "num": 289,
   "groupCode": "FG",
   "category": "动漫和赛璐璐",
   "categoryEn": "Anime, Cel Animation & Retro Game",
@@ -2212,7 +3904,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FG-022",
-  "num": 149,
+  "num": 290,
   "groupCode": "FG",
   "category": "动漫和赛璐璐",
   "categoryEn": "Anime, Cel Animation & Retro Game",
@@ -2224,7 +3916,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FG-023",
-  "num": 150,
+  "num": 291,
   "groupCode": "FG",
   "category": "动漫和赛璐璐",
   "categoryEn": "Anime, Cel Animation & Retro Game",
@@ -2236,7 +3928,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FG-024",
-  "num": 151,
+  "num": 292,
   "groupCode": "FG",
   "category": "动漫和赛璐璐",
   "categoryEn": "Anime, Cel Animation & Retro Game",
@@ -2248,7 +3940,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FG-025",
-  "num": 152,
+  "num": 293,
   "groupCode": "FG",
   "category": "动漫和赛璐璐",
   "categoryEn": "Anime, Cel Animation & Retro Game",
@@ -2260,7 +3952,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FH-001",
-  "num": 153,
+  "num": 294,
   "groupCode": "FH",
   "category": "先锋实验与综合媒介",
   "categoryEn": "Mixed Media & Impasto Arts",
@@ -2272,7 +3964,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FH-002",
-  "num": 154,
+  "num": 295,
   "groupCode": "FH",
   "category": "先锋实验与综合媒介",
   "categoryEn": "Mixed Media & Impasto Arts",
@@ -2284,7 +3976,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FH-003",
-  "num": 155,
+  "num": 296,
   "groupCode": "FH",
   "category": "先锋实验与综合媒介",
   "categoryEn": "Mixed Media & Impasto Arts",
@@ -2296,7 +3988,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FH-004",
-  "num": 156,
+  "num": 297,
   "groupCode": "FH",
   "category": "先锋实验与综合媒介",
   "categoryEn": "Mixed Media & Impasto Arts",
@@ -2308,7 +4000,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FH-005",
-  "num": 157,
+  "num": 298,
   "groupCode": "FH",
   "category": "先锋实验与综合媒介",
   "categoryEn": "Mixed Media & Impasto Arts",
@@ -2320,7 +4012,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FH-006",
-  "num": 158,
+  "num": 299,
   "groupCode": "FH",
   "category": "先锋实验与综合媒介",
   "categoryEn": "Mixed Media & Impasto Arts",
@@ -2332,7 +4024,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FH-007",
-  "num": 159,
+  "num": 300,
   "groupCode": "FH",
   "category": "先锋实验与综合媒介",
   "categoryEn": "Mixed Media & Impasto Arts",
@@ -2344,7 +4036,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FH-008",
-  "num": 160,
+  "num": 301,
   "groupCode": "FH",
   "category": "先锋实验与综合媒介",
   "categoryEn": "Mixed Media & Impasto Arts",
@@ -2356,7 +4048,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FH-009",
-  "num": 161,
+  "num": 302,
   "groupCode": "FH",
   "category": "先锋实验与综合媒介",
   "categoryEn": "Mixed Media & Impasto Arts",
@@ -2368,7 +4060,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FH-010",
-  "num": 162,
+  "num": 303,
   "groupCode": "FH",
   "category": "先锋实验与综合媒介",
   "categoryEn": "Mixed Media & Impasto Arts",
@@ -2380,7 +4072,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FH-011",
-  "num": 163,
+  "num": 304,
   "groupCode": "FH",
   "category": "先锋实验与综合媒介",
   "categoryEn": "Mixed Media & Impasto Arts",
@@ -2392,7 +4084,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FH-012",
-  "num": 164,
+  "num": 305,
   "groupCode": "FH",
   "category": "先锋实验与综合媒介",
   "categoryEn": "Mixed Media & Impasto Arts",
@@ -2404,7 +4096,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FH-013",
-  "num": 165,
+  "num": 306,
   "groupCode": "FH",
   "category": "先锋实验与综合媒介",
   "categoryEn": "Mixed Media & Impasto Arts",
@@ -2416,7 +4108,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FH-014",
-  "num": 166,
+  "num": 307,
   "groupCode": "FH",
   "category": "先锋实验与综合媒介",
   "categoryEn": "Mixed Media & Impasto Arts",
@@ -2428,7 +4120,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FH-015",
-  "num": 167,
+  "num": 308,
   "groupCode": "FH",
   "category": "先锋实验与综合媒介",
   "categoryEn": "Mixed Media & Impasto Arts",
@@ -2440,7 +4132,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FH-016",
-  "num": 168,
+  "num": 309,
   "groupCode": "FH",
   "category": "先锋实验与综合媒介",
   "categoryEn": "Mixed Media & Impasto Arts",
@@ -2452,7 +4144,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FH-017",
-  "num": 169,
+  "num": 310,
   "groupCode": "FH",
   "category": "先锋实验与综合媒介",
   "categoryEn": "Mixed Media & Impasto Arts",
@@ -2464,7 +4156,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FH-018",
-  "num": 170,
+  "num": 311,
   "groupCode": "FH",
   "category": "先锋实验与综合媒介",
   "categoryEn": "Mixed Media & Impasto Arts",
@@ -2476,7 +4168,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FH-019",
-  "num": 171,
+  "num": 312,
   "groupCode": "FH",
   "category": "先锋实验与综合媒介",
   "categoryEn": "Mixed Media & Impasto Arts",
@@ -2488,7 +4180,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FH-020",
-  "num": 172,
+  "num": 313,
   "groupCode": "FH",
   "category": "先锋实验与综合媒介",
   "categoryEn": "Mixed Media & Impasto Arts",
@@ -2500,7 +4192,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FH-021",
-  "num": 173,
+  "num": 314,
   "groupCode": "FH",
   "category": "先锋实验与综合媒介",
   "categoryEn": "Mixed Media & Impasto Arts",
@@ -2512,7 +4204,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FH-022",
-  "num": 174,
+  "num": 315,
   "groupCode": "FH",
   "category": "先锋实验与综合媒介",
   "categoryEn": "Mixed Media & Impasto Arts",
@@ -2524,7 +4216,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FH-023",
-  "num": 175,
+  "num": 316,
   "groupCode": "FH",
   "category": "先锋实验与综合媒介",
   "categoryEn": "Mixed Media & Impasto Arts",
@@ -2536,7 +4228,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FH-024",
-  "num": 176,
+  "num": 317,
   "groupCode": "FH",
   "category": "先锋实验与综合媒介",
   "categoryEn": "Mixed Media & Impasto Arts",
@@ -2548,7 +4240,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FH-025",
-  "num": 177,
+  "num": 318,
   "groupCode": "FH",
   "category": "先锋实验与综合媒介",
   "categoryEn": "Mixed Media & Impasto Arts",
@@ -2560,7 +4252,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FH-026",
-  "num": 178,
+  "num": 319,
   "groupCode": "FH",
   "category": "先锋实验与综合媒介",
   "categoryEn": "Mixed Media & Impasto Arts",
@@ -2572,7 +4264,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FH-027",
-  "num": 179,
+  "num": 320,
   "groupCode": "FH",
   "category": "先锋实验与综合媒介",
   "categoryEn": "Mixed Media & Impasto Arts",
@@ -2584,7 +4276,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FH-028",
-  "num": 180,
+  "num": 321,
   "groupCode": "FH",
   "category": "先锋实验与综合媒介",
   "categoryEn": "Mixed Media & Impasto Arts",
@@ -2596,7 +4288,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FH-029",
-  "num": 181,
+  "num": 322,
   "groupCode": "FH",
   "category": "先锋实验与综合媒介",
   "categoryEn": "Mixed Media & Impasto Arts",
@@ -2608,7 +4300,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FH-030",
-  "num": 182,
+  "num": 323,
   "groupCode": "FH",
   "category": "先锋实验与综合媒介",
   "categoryEn": "Mixed Media & Impasto Arts",
@@ -2620,7 +4312,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FH-031",
-  "num": 183,
+  "num": 324,
   "groupCode": "FH",
   "category": "先锋实验与综合媒介",
   "categoryEn": "Mixed Media & Impasto Arts",
@@ -2632,7 +4324,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FH-032",
-  "num": 184,
+  "num": 325,
   "groupCode": "FH",
   "category": "先锋实验与综合媒介",
   "categoryEn": "Mixed Media & Impasto Arts",
@@ -2644,7 +4336,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FH-033",
-  "num": 185,
+  "num": 326,
   "groupCode": "FH",
   "category": "先锋实验与综合媒介",
   "categoryEn": "Mixed Media & Impasto Arts",
@@ -2656,7 +4348,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FH-034",
-  "num": 186,
+  "num": 327,
   "groupCode": "FH",
   "category": "先锋实验与综合媒介",
   "categoryEn": "Mixed Media & Impasto Arts",
@@ -2668,7 +4360,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FH-035",
-  "num": 187,
+  "num": 328,
   "groupCode": "FH",
   "category": "先锋实验与综合媒介",
   "categoryEn": "Mixed Media & Impasto Arts",
@@ -2680,7 +4372,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FH-036",
-  "num": 188,
+  "num": 329,
   "groupCode": "FH",
   "category": "先锋实验与综合媒介",
   "categoryEn": "Mixed Media & Impasto Arts",
@@ -2692,7 +4384,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FH-037",
-  "num": 189,
+  "num": 330,
   "groupCode": "FH",
   "category": "先锋实验与综合媒介",
   "categoryEn": "Mixed Media & Impasto Arts",
@@ -2704,7 +4396,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FH-038",
-  "num": 190,
+  "num": 331,
   "groupCode": "FH",
   "category": "先锋实验与综合媒介",
   "categoryEn": "Mixed Media & Impasto Arts",
@@ -2716,7 +4408,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FH-039",
-  "num": 191,
+  "num": 332,
   "groupCode": "FH",
   "category": "先锋实验与综合媒介",
   "categoryEn": "Mixed Media & Impasto Arts",
@@ -2728,7 +4420,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FH-040",
-  "num": 192,
+  "num": 333,
   "groupCode": "FH",
   "category": "先锋实验与综合媒介",
   "categoryEn": "Mixed Media & Impasto Arts",
@@ -2740,7 +4432,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FH-041",
-  "num": 193,
+  "num": 334,
   "groupCode": "FH",
   "category": "先锋实验与综合媒介",
   "categoryEn": "Mixed Media & Impasto Arts",
@@ -2752,7 +4444,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FH-042",
-  "num": 194,
+  "num": 335,
   "groupCode": "FH",
   "category": "先锋实验与综合媒介",
   "categoryEn": "Mixed Media & Impasto Arts",
@@ -2764,7 +4456,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FH-043",
-  "num": 195,
+  "num": 336,
   "groupCode": "FH",
   "category": "先锋实验与综合媒介",
   "categoryEn": "Mixed Media & Impasto Arts",
@@ -2775,8 +4467,20 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
   "featuresEn": "暖象牙色纤维旧纸底；深普鲁士蓝与灰珊瑚红限色双色套印；大量纸白留白与大面积负空间；手绘轮廓、蚀刻排线、断续干笔、粗颗粒半调网点、点描与平涂墨块塑形；墨色浓淡不均、磨损边缘、纸纹透出、轻微双色套印错位与局部掉墨；构图简洁疏朗，主体突出，背景层叠概括；20世纪中期复古旅行宣传插画与私人速写怀旧文学感"
  },
  {
+  "id": "FH-044",
+  "num": 337,
+  "groupCode": "FH",
+  "category": "先锋实验与综合媒介",
+  "categoryEn": "Mixed Media & Impasto Arts",
+  "enName": "Claude Monet",
+  "reference": "莫奈 / Claude Monet",
+  "image": "images/individual/FH/FH-044.webp",
+  "featuresZh": "",
+  "featuresEn": ""
+ },
+ {
   "id": "FI-001",
-  "num": 196,
+  "num": 338,
   "groupCode": "FI",
   "category": "写实摄影与视觉大片",
   "categoryEn": "Realistic, Photography & Cinematic Styles",
@@ -2788,7 +4492,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FI-002",
-  "num": 197,
+  "num": 339,
   "groupCode": "FI",
   "category": "写实摄影与视觉大片",
   "categoryEn": "Realistic, Photography & Cinematic Styles",
@@ -2800,7 +4504,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FI-003",
-  "num": 198,
+  "num": 340,
   "groupCode": "FI",
   "category": "写实摄影与视觉大片",
   "categoryEn": "Realistic, Photography & Cinematic Styles",
@@ -2812,7 +4516,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FI-004",
-  "num": 199,
+  "num": 341,
   "groupCode": "FI",
   "category": "写实摄影与视觉大片",
   "categoryEn": "Realistic, Photography & Cinematic Styles",
@@ -2824,7 +4528,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FI-005",
-  "num": 200,
+  "num": 342,
   "groupCode": "FI",
   "category": "写实摄影与视觉大片",
   "categoryEn": "Realistic, Photography & Cinematic Styles",
@@ -2836,7 +4540,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FI-006",
-  "num": 201,
+  "num": 343,
   "groupCode": "FI",
   "category": "写实摄影与视觉大片",
   "categoryEn": "Realistic, Photography & Cinematic Styles",
@@ -2848,7 +4552,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FI-007",
-  "num": 202,
+  "num": 344,
   "groupCode": "FI",
   "category": "写实摄影与视觉大片",
   "categoryEn": "Realistic, Photography & Cinematic Styles",
@@ -2860,7 +4564,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FI-008",
-  "num": 203,
+  "num": 345,
   "groupCode": "FI",
   "category": "写实摄影与视觉大片",
   "categoryEn": "Realistic, Photography & Cinematic Styles",
@@ -2872,7 +4576,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FI-009",
-  "num": 204,
+  "num": 346,
   "groupCode": "FI",
   "category": "写实摄影与视觉大片",
   "categoryEn": "Realistic, Photography & Cinematic Styles",
@@ -2884,7 +4588,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FI-010",
-  "num": 205,
+  "num": 347,
   "groupCode": "FI",
   "category": "写实摄影与视觉大片",
   "categoryEn": "Realistic, Photography & Cinematic Styles",
@@ -2896,7 +4600,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FI-011",
-  "num": 206,
+  "num": 348,
   "groupCode": "FI",
   "category": "写实摄影与视觉大片",
   "categoryEn": "Realistic, Photography & Cinematic Styles",
@@ -2908,7 +4612,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FI-012",
-  "num": 207,
+  "num": 349,
   "groupCode": "FI",
   "category": "写实摄影与视觉大片",
   "categoryEn": "Realistic, Photography & Cinematic Styles",
@@ -2920,7 +4624,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FI-013",
-  "num": 208,
+  "num": 350,
   "groupCode": "FI",
   "category": "写实摄影与视觉大片",
   "categoryEn": "Realistic, Photography & Cinematic Styles",
@@ -2932,7 +4636,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FI-014",
-  "num": 209,
+  "num": 351,
   "groupCode": "FI",
   "category": "写实摄影与视觉大片",
   "categoryEn": "Realistic, Photography & Cinematic Styles",
@@ -2944,7 +4648,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FI-015",
-  "num": 210,
+  "num": 352,
   "groupCode": "FI",
   "category": "写实摄影与视觉大片",
   "categoryEn": "Realistic, Photography & Cinematic Styles",
@@ -2955,8 +4659,44 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
   "featuresEn": "英国克制现代女性黑白肖像杂志"
  },
  {
+  "id": "FI-016",
+  "num": 353,
+  "groupCode": "FI",
+  "category": "写实摄影与视觉大片",
+  "categoryEn": "Realistic, Photography & Cinematic Styles",
+  "enName": "Annie Leibovitz Cinematic Staged Narrative Portrait Photography",
+  "reference": "Annie Leibovitz / 安妮·莱博维茨",
+  "image": "images/individual/FI/FI-016.webp",
+  "featuresZh": "美国电影感置景与叙事肖像摄影大师",
+  "featuresEn": "美国电影感置景与叙事肖像摄影大师"
+ },
+ {
+  "id": "FI-017",
+  "num": 354,
+  "groupCode": "FI",
+  "category": "写实摄影与视觉大片",
+  "categoryEn": "Realistic, Photography & Cinematic Styles",
+  "enName": "Richard Avedon Stark White Studio Pure Black-and-White Portrait",
+  "reference": "Richard Avedon / 理查德·阿维顿",
+  "image": "images/individual/FI/FI-017.webp",
+  "featuresZh": "美国无缝纯白影棚纯黑白肖像摄影大师",
+  "featuresEn": "美国无缝纯白影棚纯黑白肖像摄影大师"
+ },
+ {
+  "id": "FI-018",
+  "num": 355,
+  "groupCode": "FI",
+  "category": "写实摄影与视觉大片",
+  "categoryEn": "Realistic, Photography & Cinematic Styles",
+  "enName": "Peter Lindbergh Natural Raw Windblown Monochrome Fashion Photography",
+  "reference": "Peter Lindbergh / 彼得·林德伯格",
+  "image": "images/individual/FI/FI-018.webp",
+  "featuresZh": "德国素颜自然人文黑白时尚摄影大师",
+  "featuresEn": "德国素颜自然人文黑白时尚摄影大师"
+ },
+ {
   "id": "FI-019",
-  "num": 211,
+  "num": 356,
   "groupCode": "FI",
   "category": "写实摄影与视觉大片",
   "categoryEn": "Realistic, Photography & Cinematic Styles",
@@ -2968,7 +4708,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FI-020",
-  "num": 212,
+  "num": 357,
   "groupCode": "FI",
   "category": "写实摄影与视觉大片",
   "categoryEn": "Realistic, Photography & Cinematic Styles",
@@ -2979,8 +4719,44 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
   "featuresEn": "美国国家地理人文摄影大师，代表作：《阿富汗少女》"
  },
  {
+  "id": "FI-021",
+  "num": 358,
+  "groupCode": "FI",
+  "category": "写实摄影与视觉大片",
+  "categoryEn": "Realistic, Photography & Cinematic Styles",
+  "enName": "Martin Parr Saturated Direct-Flash Satirical Everyday Documentary",
+  "reference": "Martin Parr / 马丁·帕尔",
+  "image": "images/individual/FI/FI-021.webp",
+  "featuresZh": "英国高饱和直闪讽刺日常纪实摄影大师，玛格南图片社成员",
+  "featuresEn": "英国高饱和直闪讽刺日常纪实摄影大师，玛格南图片社成员"
+ },
+ {
+  "id": "FI-022",
+  "num": 359,
+  "groupCode": "FI",
+  "category": "写实摄影与视觉大片",
+  "categoryEn": "Realistic, Photography & Cinematic Styles",
+  "enName": "Gregory Crewdson Twilight Cinematic Mystery Staged Photography",
+  "reference": "Gregory Crewdson / 格雷戈里·克鲁德森",
+  "image": "images/individual/FI/FI-022.webp",
+  "featuresZh": "美国电影级大型置景戏剧摄影大师，代表作：《黄昏》《玫瑰之下》",
+  "featuresEn": "美国电影级大型置景戏剧摄影大师，代表作：《黄昏》《玫瑰之下》"
+ },
+ {
+  "id": "FI-023",
+  "num": 360,
+  "groupCode": "FI",
+  "category": "写实摄影与视觉大片",
+  "categoryEn": "Realistic, Photography & Cinematic Styles",
+  "enName": "Saul Leiter Poetic Rainy Street & Window Reflection Color Photography",
+  "reference": "Saul Leiter / 索尔·莱特",
+  "image": "images/individual/FI/FI-023.webp",
+  "featuresZh": "美国诗意街头倒影与彩色胶片摄影先驱，代表作：《Early Color》",
+  "featuresEn": "美国诗意街头倒影与彩色胶片摄影先驱，代表作：《Early Color》"
+ },
+ {
   "id": "FI-024",
-  "num": 213,
+  "num": 361,
   "groupCode": "FI",
   "category": "写实摄影与视觉大片",
   "categoryEn": "Realistic, Photography & Cinematic Styles",
@@ -2991,8 +4767,32 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
   "featuresEn": "美国复古名流度假摄影大师，代表作：《池畔闲谈》(Poolside Gossip)"
  },
  {
+  "id": "FI-025",
+  "num": 362,
+  "groupCode": "FI",
+  "category": "写实摄影与视觉大片",
+  "categoryEn": "Realistic, Photography & Cinematic Styles",
+  "enName": "Daido Moriyama Grainy High-Contrast Noir Street Photography",
+  "reference": "Daido Moriyama / 森山大道",
+  "image": "images/individual/FI/FI-025.webp",
+  "featuresZh": "日本粗颗粒高反差黑白街头摄影大师，代表作：《野犬》《新宿》",
+  "featuresEn": "日本粗颗粒高反差黑白街头摄影大师，代表作：《野犬》《新宿》"
+ },
+ {
+  "id": "FI-026",
+  "num": 363,
+  "groupCode": "FI",
+  "category": "写实摄影与视觉大片",
+  "categoryEn": "Realistic, Photography & Cinematic Styles",
+  "enName": "Andreas Gursky Monumental Scale Repetitive Geometric Architecture Photography",
+  "reference": "Andreas Gursky / 安德烈亚斯·古尔斯基",
+  "image": "images/individual/FI/FI-026.webp",
+  "featuresZh": "德国超大画幅上帝视角几何秩序摄影大师，代表作：《莱茵河二号》《99美分》",
+  "featuresEn": "德国超大画幅上帝视角几何秩序摄影大师，代表作：《莱茵河二号》《99美分》"
+ },
+ {
   "id": "FI-027",
-  "num": 214,
+  "num": 364,
   "groupCode": "FI",
   "category": "写实摄影与视觉大片",
   "categoryEn": "Realistic, Photography & Cinematic Styles",
@@ -3003,8 +4803,20 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
   "featuresEn": "美国对称美学与马卡龙色调电影导演，代表作：《布达佩斯大饭店》《月升王国》"
  },
  {
+  "id": "FI-028",
+  "num": 365,
+  "groupCode": "FI",
+  "category": "写实摄影与视觉大片",
+  "categoryEn": "Realistic, Photography & Cinematic Styles",
+  "enName": "Wong Kar-wai Hong Kong Retro Neon Glow Atmospheric Cinematic Mood",
+  "reference": "Wong Kar-wai / 王家卫",
+  "image": "images/individual/FI/FI-028.webp",
+  "featuresZh": "中国香港复古港风与霓虹光影电影导演，代表作：《花样年华》《重庆森林》《堕落天使》",
+  "featuresEn": "中国香港复古港风与霓虹光影电影导演，代表作：《花样年华》《重庆森林》《堕落天使》"
+ },
+ {
   "id": "FI-029",
-  "num": 215,
+  "num": 366,
   "groupCode": "FI",
   "category": "写实摄影与视觉大片",
   "categoryEn": "Realistic, Photography & Cinematic Styles",
@@ -3016,7 +4828,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FI-030",
-  "num": 216,
+  "num": 367,
   "groupCode": "FI",
   "category": "写实摄影与视觉大片",
   "categoryEn": "Realistic, Photography & Cinematic Styles",
@@ -3028,7 +4840,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FI-031",
-  "num": 217,
+  "num": 368,
   "groupCode": "FI",
   "category": "写实摄影与视觉大片",
   "categoryEn": "Realistic, Photography & Cinematic Styles",
@@ -3040,7 +4852,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FI-032",
-  "num": 218,
+  "num": 369,
   "groupCode": "FI",
   "category": "写实摄影与视觉大片",
   "categoryEn": "Realistic, Photography & Cinematic Styles",
@@ -3052,7 +4864,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FI-033",
-  "num": 219,
+  "num": 370,
   "groupCode": "FI",
   "category": "写实摄影与视觉大片",
   "categoryEn": "Realistic, Photography & Cinematic Styles",
@@ -3064,7 +4876,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FI-034",
-  "num": 220,
+  "num": 371,
   "groupCode": "FI",
   "category": "写实摄影与视觉大片",
   "categoryEn": "Realistic, Photography & Cinematic Styles",
@@ -3076,7 +4888,7 @@ export const HANDRAW_STYLES: HandrawStyleResource[] = [
  },
  {
   "id": "FI-035",
-  "num": 221,
+  "num": 372,
   "groupCode": "FI",
   "category": "写实摄影与视觉大片",
   "categoryEn": "Realistic, Photography & Cinematic Styles",

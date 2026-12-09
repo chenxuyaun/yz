@@ -1,0 +1,378 @@
+import { useMemo, useState } from "react";
+import { Search, Sparkles, X } from "lucide-react";
+import {
+  HANDRAW_COLORS,
+  HANDRAW_LAYOUTS,
+  HANDRAW_STYLES,
+  handrawColorCategories,
+  handrawImageSrc,
+  handrawLayoutCategories,
+  handrawStyleCategories,
+  searchHandrawColors,
+  searchHandrawLayouts,
+  searchHandrawStyles,
+} from "../../saios/pages/toolkit/handraw/handraw-resources";
+
+interface HandrawStyleGalleryDrawerProps {
+  activeStyleId: string;
+  activeLayoutId?: string;
+  activeColorId?: string;
+  onSelectStyle: (styleId: string, label: string) => void;
+  onSelectLayout: (layoutId: string | undefined, label: string) => void;
+  onSelectColor: (colorId: string | undefined, label: string) => void;
+  onBatchFullGraphicText: () => void;
+  onClose: () => void;
+}
+
+/**
+ * 全量 Handraw 样式库浏览器（同步自 yang0/handraw-style 最新版）：
+ * 完整开放 372 套画风（9 大分类 FA–FI）+ 170 套图型版式（SC/IG/SB/EC/IP）+ 36 套主题色，无 24 条截断。
+ */
+export function HandrawStyleGalleryDrawer({
+  activeStyleId,
+  activeLayoutId,
+  activeColorId,
+  onSelectStyle,
+  onSelectLayout,
+  onSelectColor,
+  onBatchFullGraphicText,
+  onClose,
+}: HandrawStyleGalleryDrawerProps) {
+  const [tab, setTab] = useState<"style" | "layout" | "color">("style");
+  const [query, setQuery] = useState("");
+  const [styleCat, setStyleCat] = useState<string>("");
+  const [layoutCat, setLayoutCat] = useState<string>("");
+  const [colorCat, setColorCat] = useState<string>("");
+
+  const styleCategories = useMemo(() => handrawStyleCategories(), []);
+  const layoutCategories = useMemo(() => handrawLayoutCategories(), []);
+  const colorCategories = useMemo(() => handrawColorCategories(), []);
+
+  const filteredStyles = useMemo(
+    () => searchHandrawStyles({ query, category: styleCat || undefined }),
+    [query, styleCat],
+  );
+  const filteredLayouts = useMemo(
+    () => searchHandrawLayouts({ query, category: layoutCat || undefined }),
+    [query, layoutCat],
+  );
+  const filteredColors = useMemo(
+    () => searchHandrawColors({ query, category: colorCat || undefined }),
+    [query, colorCat],
+  );
+
+  return (
+    <section className="shrink-0 border-b border-[#E5E1D8] bg-white px-6 py-4 shadow-sm">
+      <div className="mx-auto max-w-6xl">
+        {/* 顶行：3 类大库切换 + 搜索 + 整套直出 + 关闭 */}
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex rounded-xl bg-[#F5F2EC] p-1 text-[12px]">
+              <button
+                type="button"
+                onClick={() => {
+                  setTab("style");
+                  setQuery("");
+                }}
+                className={`rounded-lg px-3 py-1 font-semibold transition-colors ${
+                  tab === "style" ? "bg-[#17191D] text-white" : "text-[#525866] hover:text-[#17191D]"
+                }`}
+              >
+                画风 ({HANDRAW_STYLES.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setTab("layout");
+                  setQuery("");
+                }}
+                className={`rounded-lg px-3 py-1 font-semibold transition-colors ${
+                  tab === "layout" ? "bg-[#17191D] text-white" : "text-[#525866] hover:text-[#17191D]"
+                }`}
+              >
+                图型版式 ({HANDRAW_LAYOUTS.length})
+                {activeLayoutId ? ` · ${activeLayoutId}` : ""}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setTab("color");
+                  setQuery("");
+                }}
+                className={`rounded-lg px-3 py-1 font-semibold transition-colors ${
+                  tab === "color" ? "bg-[#17191D] text-white" : "text-[#525866] hover:text-[#17191D]"
+                }`}
+              >
+                经典配色 ({HANDRAW_COLORS.length})
+                {activeColorId ? ` · ${activeColorId}` : ""}
+              </button>
+            </div>
+            <span className="text-[11px] text-[#8C93A4]">
+              当前匹配{" "}
+              {tab === "style"
+                ? filteredStyles.length
+                : tab === "layout"
+                  ? filteredLayouts.length
+                  : filteredColors.length}{" "}
+              项
+            </span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="relative">
+              <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-[#8C93A4]" />
+              <input
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder={
+                  tab === "style"
+                    ? "搜编号/画风（如 FA-002 / 水彩 / 黏土 / 摄影 / 动漫）"
+                    : tab === "layout"
+                      ? "搜图型（如 SC- / 信息图 / 四格 / 电商 / 对比）"
+                      : "搜配色（如 克莱因蓝 / 鼠尾草 / 佩恩灰）"
+                }
+                className="h-8 w-64 rounded-lg border border-[#E5E2DB] bg-[#FAF8F4] pl-8 pr-2.5 text-[11.5px] outline-none focus:border-[#17191D] focus:bg-white"
+              />
+            </label>
+            <button
+              type="button"
+              onClick={onBatchFullGraphicText}
+              className="inline-flex h-8 items-center gap-1 rounded-lg bg-[#17191D] px-3 text-[11.5px] font-semibold text-white hover:opacity-90"
+            >
+              <Sparkles className="h-3.5 w-3.5 text-[#FF7545]" />
+              <span>按此配方全套手绘整图直出</span>
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-lg p-1 text-[#8C93A4] hover:bg-[#F3F1EC] hover:text-[#17191D]"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+
+        {/* 分类筛选胶囊栏 */}
+        {tab === "style" && (
+          <div className="mb-3 flex flex-wrap items-center gap-1.5 text-[11px]">
+            <button
+              type="button"
+              onClick={() => setStyleCat("")}
+              className={`rounded-full px-2.5 py-0.5 font-medium transition-colors ${
+                !styleCat ? "bg-[#17191D] text-white" : "bg-[#FAF8F4] text-[#525866] hover:bg-[#EFECE6]"
+              }`}
+            >
+              全部 ({HANDRAW_STYLES.length})
+            </button>
+            {styleCategories.map((cat) => {
+              const count = HANDRAW_STYLES.filter((s) => s.category === cat).length;
+              return (
+                <button
+                  key={cat}
+                  type="button"
+                  onClick={() => setStyleCat(cat)}
+                  className={`rounded-full px-2.5 py-0.5 font-medium transition-colors ${
+                    styleCat === cat
+                      ? "bg-[#17191D] text-white"
+                      : "bg-[#FAF8F4] text-[#525866] hover:bg-[#EFECE6]"
+                  }`}
+                >
+                  {cat} ({count})
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {tab === "layout" && (
+          <div className="mb-3 flex flex-wrap items-center gap-1.5 text-[11px]">
+            <button
+              type="button"
+              onClick={() => onSelectLayout(undefined, "自动默认图型")}
+              className={`rounded-full border px-2.5 py-0.5 font-medium transition-colors ${
+                !activeLayoutId
+                  ? "border-[#FF7545] bg-[#FFF8F4] text-[#D95525]"
+                  : "border-[#E5E2DB] bg-white text-[#525866]"
+              }`}
+            >
+              自动默认图型
+            </button>
+            <button
+              type="button"
+              onClick={() => setLayoutCat("")}
+              className={`rounded-full px-2.5 py-0.5 font-medium transition-colors ${
+                !layoutCat ? "bg-[#17191D] text-white" : "bg-[#FAF8F4] text-[#525866] hover:bg-[#EFECE6]"
+              }`}
+            >
+              全部分类 ({HANDRAW_LAYOUTS.length})
+            </button>
+            {layoutCategories.map((cat) => {
+              const count = HANDRAW_LAYOUTS.filter((l) => l.category === cat).length;
+              return (
+                <button
+                  key={cat}
+                  type="button"
+                  onClick={() => setLayoutCat(cat)}
+                  className={`rounded-full px-2.5 py-0.5 font-medium transition-colors ${
+                    layoutCat === cat
+                      ? "bg-[#17191D] text-white"
+                      : "bg-[#FAF8F4] text-[#525866] hover:bg-[#EFECE6]"
+                  }`}
+                >
+                  {cat} ({count})
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {tab === "color" && (
+          <div className="mb-3 flex flex-wrap items-center gap-1.5 text-[11px]">
+            <button
+              type="button"
+              onClick={() => onSelectColor(undefined, "主题自然配色")}
+              className={`rounded-full border px-2.5 py-0.5 font-medium transition-colors ${
+                !activeColorId
+                  ? "border-[#FF7545] bg-[#FFF8F4] text-[#D95525]"
+                  : "border-[#E5E2DB] bg-white text-[#525866]"
+              }`}
+            >
+              不锁定配色（自然）
+            </button>
+            <button
+              type="button"
+              onClick={() => setColorCat("")}
+              className={`rounded-full px-2.5 py-0.5 font-medium transition-colors ${
+                !colorCat ? "bg-[#17191D] text-white" : "bg-[#FAF8F4] text-[#525866] hover:bg-[#EFECE6]"
+              }`}
+            >
+              全部色系 ({HANDRAW_COLORS.length})
+            </button>
+            {colorCategories.map((cat) => (
+              <button
+                key={cat}
+                type="button"
+                onClick={() => setColorCat(cat)}
+                className={`rounded-full px-2.5 py-0.5 font-medium transition-colors ${
+                  colorCat === cat
+                    ? "bg-[#17191D] text-white"
+                    : "bg-[#FAF8F4] text-[#525866] hover:bg-[#EFECE6]"
+                }`}
+              >
+                {cat}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {/* 完整滚动网格（支持流畅滚动浏览全部 372 画风 / 170 图型 / 36 配色） */}
+        <div className="grid max-h-[340px] grid-cols-2 gap-2.5 overflow-y-auto pr-1 sm:grid-cols-4 md:grid-cols-6">
+          {tab === "style" &&
+            filteredStyles.map((style) => {
+              const selected = activeStyleId === style.id;
+              return (
+                <button
+                  key={style.id}
+                  type="button"
+                  onClick={() => onSelectStyle(style.id, `${style.id} ${style.enName}`)}
+                  className={`group flex flex-col overflow-hidden rounded-xl border text-left transition-all ${
+                    selected
+                      ? "border-[#17191D] ring-2 ring-[#17191D]"
+                      : "border-[#E5E2DB] hover:border-[#17191D]"
+                  }`}
+                >
+                  <div className="h-24 w-full overflow-hidden bg-[#FAF8F4]">
+                    <img
+                      src={handrawImageSrc(style.image)}
+                      alt={style.id}
+                      loading="lazy"
+                      className="h-full w-full object-cover transition-transform group-hover:scale-105"
+                    />
+                  </div>
+                  <div className="p-2">
+                    <div className="flex items-center justify-between gap-1 text-[10.5px]">
+                      <span className="font-mono font-bold text-[#17191D]">{style.id}</span>
+                      <span className="truncate text-[#8C93A4]">{style.category}</span>
+                    </div>
+                    <div className="mt-0.5 truncate text-[11px] font-medium text-[#383E4A]">
+                      {style.enName}
+                    </div>
+                  </div>
+                </button>
+              );
+            })}
+
+          {tab === "layout" &&
+            filteredLayouts.map((layout) => {
+              const selected = activeLayoutId === layout.id;
+              return (
+                <button
+                  key={layout.id}
+                  type="button"
+                  onClick={() => onSelectLayout(layout.id, `${layout.id} ${layout.zhName}`)}
+                  className={`group flex flex-col overflow-hidden rounded-xl border text-left transition-all ${
+                    selected
+                      ? "border-[#17191D] ring-2 ring-[#17191D]"
+                      : "border-[#E5E2DB] hover:border-[#17191D]"
+                  }`}
+                >
+                  <div className="h-24 w-full overflow-hidden bg-[#FAF8F4]">
+                    <img
+                      src={handrawImageSrc(layout.image)}
+                      alt={layout.id}
+                      loading="lazy"
+                      className="h-full w-full object-cover transition-transform group-hover:scale-105"
+                    />
+                  </div>
+                  <div className="p-2">
+                    <div className="flex items-center justify-between gap-1 text-[10.5px]">
+                      <span className="font-mono font-bold text-[#17191D]">{layout.id}</span>
+                      <span className="truncate text-[#8C93A4]">{layout.category}</span>
+                    </div>
+                    <div className="mt-0.5 truncate text-[11px] font-medium text-[#383E4A]">
+                      {layout.zhName}
+                    </div>
+                  </div>
+                </button>
+              );
+            })}
+
+          {tab === "color" &&
+            filteredColors.map((color) => {
+              const selected = activeColorId === color.id;
+              return (
+                <button
+                  key={color.id}
+                  type="button"
+                  onClick={() => onSelectColor(color.id, `${color.id} ${color.zhName}`)}
+                  className={`group flex flex-col overflow-hidden rounded-xl border text-left transition-all ${
+                    selected
+                      ? "border-[#17191D] ring-2 ring-[#17191D]"
+                      : "border-[#E5E2DB] hover:border-[#17191D]"
+                  }`}
+                >
+                  <div className="h-24 w-full overflow-hidden bg-[#FAF8F4]">
+                    <img
+                      src={handrawImageSrc(color.image)}
+                      alt={color.id}
+                      loading="lazy"
+                      className="h-full w-full object-cover transition-transform group-hover:scale-105"
+                    />
+                  </div>
+                  <div className="p-2">
+                    <div className="flex items-center justify-between gap-1 text-[10.5px]">
+                      <span className="font-mono font-bold text-[#17191D]">{color.id}</span>
+                      <span className="truncate text-[#8C93A4]">{color.category}</span>
+                    </div>
+                    <div className="mt-0.5 truncate text-[11px] font-medium text-[#383E4A]">
+                      {color.zhName}
+                    </div>
+                  </div>
+                </button>
+              );
+            })}
+        </div>
+      </div>
+    </section>
+  );
+}
