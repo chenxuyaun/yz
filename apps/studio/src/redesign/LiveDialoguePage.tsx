@@ -9,6 +9,7 @@ import { PendingImageJobsBanner } from "./components/PendingImageJobsBanner";
 import { Sidebar } from "./components/Sidebar";
 import { LiveWorksPage } from "./LiveWorksPage";
 import { LiveCreatorFlowPage } from "./LiveCreatorFlowPage";
+import { LiveEditorialStudioPage } from "./LiveEditorialStudioPage";
 import { TopicDiscoveryPage } from "../features/topic-discovery";
 import type { TopicHandoffContext } from "../features/topic-discovery/types/topic";
 import { LiveImageInspirationPage } from "./LiveImageInspirationPage";
@@ -299,10 +300,12 @@ export default function LiveDialoguePage({ initialBotId }: { initialBotId?: stri
   const [knowledge, setKnowledge] = useState(true);
   const [inspectorOpen, setInspectorOpen] = useState(() => typeof window !== "undefined" && window.innerWidth >= 1280);
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const [activeView, setActiveView] = useState<ViewKey>("inspire");
+  const [activeView, setActiveView] = useState<ViewKey>("creator-flow");
   const [worksMounted, setWorksMounted] = useState(false);
   const [storyVideoMounted, setStoryVideoMounted] = useState(false);
   const [creatorFlowMounted, setCreatorFlowMounted] = useState(true);
+  const [studioMode, setStudioMode] = useState<"editorial" | "legacy-video">("editorial");
+  const [editorialIncomingDeck, setEditorialIncomingDeck] = useState<{ id: string; nonce: string } | null>(null);
   const [creatorIncomingTopic, setCreatorIncomingTopic] = useState<TopicHandoffContext | null>(null);
   const [creatorIncomingDraft, setCreatorIncomingDraft] = useState<{ id: string; nonce: string } | null>(null);
   const [creatorDraftsNonce, setCreatorDraftsNonce] = useState(0);
@@ -1506,8 +1509,14 @@ export default function LiveDialoguePage({ initialBotId }: { initialBotId?: stri
       </div>
       {drawerOpen && <div className="fixed inset-0 z-40 md:hidden"><div className="absolute inset-0 bg-ink/30 backdrop-blur-sm" onClick={() => setDrawerOpen(false)} /><div className="rise relative h-full w-[256px]"><Sidebar view={activeView} setView={selectView} projects={[]} currentId={selectedThreadId} onOpen={(id) => { void changeView("chat").then((allowed) => { if (allowed) openThread(id); }); }} onNew={() => { void changeView("creator-flow"); }} onOpenSettings={openSystemSettings} busy={sending} worksCount={worksCount} availableViews={["inspire", "creator-flow", "works", "browser"]} runtimeLabel={runtimeLabel} runtimeStatus={runtimeStatus} runtimeOnline={runtimeOnline} /></div></div>}
       <main className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
-        {worksMounted && <div className={`h-full min-h-0 min-w-0 flex-1 ${activeView === "works" ? "flex" : "hidden"}`}><LiveWorksPage active={activeView === "works"} onReturnToChat={() => { void changeView("creator-flow"); }} onCountChange={setWorksCount} creatorDraftsNonce={creatorDraftsNonce} onOpenCreatorDraft={(id) => {
+        {worksMounted && <div className={`h-full min-h-0 min-w-0 flex-1 ${activeView === "works" ? "flex" : "hidden"}`}><LiveWorksPage active={activeView === "works"} onReturnToChat={() => { void changeView("creator-flow"); }} onCountChange={setWorksCount} creatorDraftsNonce={creatorDraftsNonce} onOpenEditorialDeck={(id) => {
           setCreatorFlowMounted(true);
+          setStudioMode("editorial");
+          setEditorialIncomingDeck({ id, nonce: crypto.randomUUID() });
+          void changeView("creator-flow");
+        }} onOpenCreatorDraft={(id) => {
+          setCreatorFlowMounted(true);
+          setStudioMode("legacy-video");
           setCreatorIncomingDraft({ id, nonce: crypto.randomUUID() });
           void changeView("creator-flow");
         }} onPublishCreatorDraft={(draft) => {
@@ -1566,7 +1575,43 @@ export default function LiveDialoguePage({ initialBotId }: { initialBotId?: stri
           }
           void changeView("chat");
         }} /></div>}
-        {creatorFlowMounted && <div className={`h-full min-h-0 min-w-0 flex-1 ${activeView === "creator-flow" ? "flex" : "hidden"}`}><LiveCreatorFlowPage active={activeView === "creator-flow"} onOpenSettings={openSystemSettings} onSendToBrowser={openInBrowser} incomingTopic={creatorIncomingTopic} incomingDraftId={creatorIncomingDraft} onDraftsChanged={() => setCreatorDraftsNonce((n) => n + 1)} /></div>}
+        {creatorFlowMounted && (
+          <div className={`h-full min-h-0 min-w-0 flex-1 ${activeView === "creator-flow" ? "flex" : "hidden"}`}>
+            {studioMode === "editorial" ? (
+              <LiveEditorialStudioPage
+                active={activeView === "creator-flow"}
+                incomingTopic={creatorIncomingTopic}
+                incomingDeckId={editorialIncomingDeck}
+                onSendToBrowser={openInBrowser}
+                onSwitchToLegacyVideo={() => setStudioMode("legacy-video")}
+                onDecksChanged={() => setCreatorDraftsNonce((n) => n + 1)}
+              />
+            ) : (
+              <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
+                <div className="flex h-9 shrink-0 items-center justify-between border-b border-[#E5E1D8] bg-[#FAF8F4] px-4 text-[11.5px]">
+                  <span className="text-[#777B83]">当前处于旧版短视频分镜工坊（备用）</span>
+                  <button
+                    type="button"
+                    onClick={() => setStudioMode("editorial")}
+                    className="rounded-md bg-[#17191D] px-2.5 py-0.5 text-[11px] font-medium text-white hover:opacity-90"
+                  >
+                    返回新版杂志图文工坊 →
+                  </button>
+                </div>
+                <div className="min-h-0 flex-1 overflow-hidden">
+                  <LiveCreatorFlowPage
+                    active={activeView === "creator-flow"}
+                    onOpenSettings={openSystemSettings}
+                    onSendToBrowser={openInBrowser}
+                    incomingTopic={creatorIncomingTopic}
+                    incomingDraftId={creatorIncomingDraft}
+                    onDraftsChanged={() => setCreatorDraftsNonce((n) => n + 1)}
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+        )}
         {storyVideoMounted && <div className={`h-full min-h-0 min-w-0 flex-1 ${activeView === "story-video" ? "flex" : "hidden"}`}><LiveStoryVideoPage active={activeView === "story-video"} onOpenSettings={openSystemSettings} incomingStylePreset={storyStylePreset} openCheckupNonce={checkupRequestNonce} onSendToBrowser={openInBrowser} /></div>}
         {handrawMounted && <div className={`h-full min-h-0 min-w-0 flex-1 ${activeView === "handraw" ? "flex" : "hidden"}`}><LiveHandrawPage incomingFocus={handrawFocus} worksSyncNonce={handrawWorksSyncNonce} onOpenQuickShot={() => { setQuickShotTheme(""); setQuickShotOpen(true); }} onOpenPalette={() => setPaletteOpen(true)} onUsePromptInChat={usePromptInChat} onApplyStoryStyle={applyHandrawStyleToStory} onSendToBrowser={openInBrowser} onQueueUpdated={handleBrowserQueueUpdated} /></div>}
         {browserMounted && <div className={`h-full min-h-0 min-w-0 flex-1 ${activeView === "browser" ? "flex" : "hidden"}`}><LiveBrowserPage active={activeView === "browser"} obscured={paletteOpen || quickShotOpen || drawerOpen || Boolean(previewPath)} incomingHandoff={browserHandoff} queueSyncNonce={browserQueueSyncNonce} onSendSummaryToChat={(summary) => {
@@ -1588,6 +1633,7 @@ export default function LiveDialoguePage({ initialBotId }: { initialBotId?: stri
             <TopicDiscoveryPage
               onStartShortVideo={(context) => {
                 setCreatorFlowMounted(true);
+                setStudioMode("editorial");
                 setCreatorIncomingTopic(context);
                 void changeView("creator-flow");
               }}

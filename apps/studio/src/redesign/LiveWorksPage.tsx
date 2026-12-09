@@ -33,6 +33,9 @@ import {
 import { loadCrossMediaWorkspace } from "../core/works/work-adapters";
 import { saiosAssetUrl } from "../saios/saios-api";
 import { CreationKanbanBoard } from "./creator-ade/CreationKanbanBoard";
+import { EditorialCardPoster } from "./editorial-studio/EditorialCardPoster";
+import { deleteEditorialDeck, listEditorialDecks } from "./editorial-studio/editorial-store";
+import { EDITORIAL_THEMES, type EditorialDeck } from "./editorial-studio/editorial-types";
 import { runBacklogBatchPlan, type BatchPlanProgress } from "./creator-ade/batch-planner";
 import {
   deleteCreatorFlowDraft,
@@ -152,6 +155,7 @@ interface Props {
   onResume: (work: CoreWorkItem) => void;
   onCountChange?: (count: number | null) => void;
   creatorDraftsNonce?: number;
+  onOpenEditorialDeck?: (deckId: string) => void;
   onOpenCreatorDraft?: (draftId: string) => void;
   onPublishCreatorDraft?: (draft: CreatorFlowDraftRecord) => void;
 }
@@ -162,10 +166,12 @@ export function LiveWorksPage({
   onResume,
   onCountChange,
   creatorDraftsNonce = 0,
+  onOpenEditorialDeck,
   onOpenCreatorDraft,
   onPublishCreatorDraft,
 }: Props) {
   const [snapshot, setSnapshot] = useState<CrossMediaWorkspaceSnapshot | null>(null);
+  const [editorialDecks, setEditorialDecks] = useState<EditorialDeck[]>([]);
   const [creatorDrafts, setCreatorDrafts] = useState<CreatorFlowDraftRecord[]>([]);
   const [draftViewMode, setDraftViewMode] = useState<"kanban" | "grid">("kanban");
   const [batchPlanning, setBatchPlanning] = useState(false);
@@ -179,13 +185,15 @@ export function LiveWorksPage({
 
   const load = useCallback(async () => {
     try {
-      const [next, drafts] = await Promise.all([
+      const [next, drafts, decks] = await Promise.all([
         loadCrossMediaWorkspace(),
         listCreatorFlowDrafts(),
+        listEditorialDecks(),
       ]);
       setSnapshot(next);
       setCreatorDrafts(drafts);
-      onCountChange?.(next.works.length + drafts.length);
+      setEditorialDecks(decks);
+      onCountChange?.(next.works.length + drafts.length + decks.length);
       setError("");
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
@@ -204,13 +212,14 @@ export function LiveWorksPage({
   useEffect(() => {
     if (!active) return;
     let alive = true;
-    Promise.all([loadCrossMediaWorkspace(), listCreatorFlowDrafts()])
-      .then(([next, drafts]) => {
+    Promise.all([loadCrossMediaWorkspace(), listCreatorFlowDrafts(), listEditorialDecks()])
+      .then(([next, drafts, decks]) => {
         if (!alive) return;
         setSnapshot(next);
         setCreatorDrafts(drafts);
+        setEditorialDecks(decks);
         setError("");
-        onCountChange?.(next.works.length + drafts.length);
+        onCountChange?.(next.works.length + drafts.length + decks.length);
       })
       .catch((cause: unknown) => {
         if (!alive) return;
@@ -318,6 +327,84 @@ export function LiveWorksPage({
               ))}
             </select>
           </div>
+
+          {editorialDecks.length > 0 && (
+            <div className="space-y-3">
+              <div>
+                <h2 className="text-[15px] font-semibold text-[#17191D]">
+                  高颜值杂志图文作品（{editorialDecks.length}）
+                </h2>
+                <p className="text-[11.5px] text-[#777B83]">
+                  点击任意封面直接回到图文工坊继续修改或重新导出 1080×1440 高清 PNG
+                </p>
+              </div>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+                {editorialDecks
+                  .filter((d) => {
+                    const q = query.trim().toLowerCase();
+                    if (!q) return true;
+                    return (
+                      d.topic.toLowerCase().includes(q) ||
+                      d.postTitle.toLowerCase().includes(q) ||
+                      d.postTags.some((t) => t.toLowerCase().includes(q))
+                    );
+                  })
+                  .map((deckItem) => (
+                    <article
+                      key={deckItem.id}
+                      onClick={() => onOpenEditorialDeck?.(deckItem.id)}
+                      className="group flex cursor-pointer flex-col overflow-hidden rounded-2xl border border-[#E9E6E0] bg-white p-3 transition-all hover:border-[#17191D] hover:shadow-sm"
+                    >
+                      <div className="flex items-start gap-3">
+                        <div className="pointer-events-none shrink-0 overflow-hidden rounded-md">
+                          {deckItem.pages[0] && (
+                            <EditorialCardPoster
+                              page={deckItem.pages[0]}
+                              themeId={deckItem.themeId}
+                              pageIndex={0}
+                              totalPages={deckItem.pages.length}
+                              authorMark={deckItem.authorMark}
+                              width={88}
+                            />
+                          )}
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <h3 className="line-clamp-2 text-[13px] font-semibold text-[#17191D]">
+                            {deckItem.postTitle || deckItem.topic}
+                          </h3>
+                          <div className="mt-1 text-[11px] text-[#777B83]">
+                            {deckItem.pages.length} 页 ·{" "}
+                            {EDITORIAL_THEMES.find((t) => t.id === deckItem.themeId)?.name}
+                          </div>
+                          {deckItem.lastExportedFiles?.length ? (
+                            <span className="mt-1.5 inline-block rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-medium text-emerald-700">
+                              已导出 {deckItem.lastExportedFiles.length} 张 PNG
+                            </span>
+                          ) : null}
+                        </div>
+                      </div>
+                      <div className="mt-2.5 flex items-center justify-between border-t border-[#F0ECE4] pt-2 text-[11px] text-[#8C93A4]">
+                        <span>{new Date(deckItem.updatedAt).toLocaleDateString()}</span>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void deleteEditorialDeck(deckItem.id).then(setEditorialDecks);
+                            }}
+                            className="rounded p-1 hover:bg-rose-50 hover:text-rose-600"
+                            title="删除图文作品"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                          <span className="font-medium text-[#17191D]">继续编辑 →</span>
+                        </div>
+                      </div>
+                    </article>
+                  ))}
+              </div>
+            </div>
+          )}
 
           {creatorDrafts.length > 0 && (
             <div className="space-y-3">

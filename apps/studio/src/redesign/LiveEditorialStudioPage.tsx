@@ -1,0 +1,1187 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  ArrowDown,
+  ArrowRight,
+  ArrowUp,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Copy,
+  Download,
+  FileText,
+  FolderOpen,
+  ImagePlus,
+  Loader2,
+  Plus,
+  Send,
+  Sparkles,
+  Trash2,
+  Video,
+  X,
+} from "lucide-react";
+import type { TopicHandoffContext } from "../features/topic-discovery/types/topic";
+import { inTauri } from "../lib/api-base";
+import { pickImage } from "../lib/api-files";
+import { queryJob, submitJob } from "../lib/api-jobs";
+import { revealVideo } from "../lib/api-video";
+import type { BrowserHandoffPayload } from "./browser/browser-types";
+import { EditorialCardPoster } from "./editorial-studio/EditorialCardPoster";
+import { exportEditorialDeckToPngs } from "./editorial-studio/editorial-canvas-renderer";
+import {
+  generateEditorialDeckFromAngle,
+  proposeEditorialAngles,
+  rewriteSingleEditorialPage,
+} from "./editorial-studio/editorial-planner";
+import {
+  deleteEditorialDeck,
+  listEditorialDecks,
+  saveEditorialDeck,
+} from "./editorial-studio/editorial-store";
+import {
+  createBlankEditorialPage,
+  createStarterEditorialDeck,
+  EDITORIAL_LAYOUTS,
+  EDITORIAL_THEMES,
+  type EditorialAngleProposal,
+  type EditorialCardPage,
+  type EditorialDeck,
+  type EditorialLayoutId,
+} from "./editorial-studio/editorial-types";
+
+interface LiveEditorialStudioPageProps {
+  active: boolean;
+  incomingTopic?: TopicHandoffContext | null;
+  incomingDeckId?: { id: string; nonce: string } | null;
+  onSendToBrowser?: (payload: BrowserHandoffPayload) => void;
+  onSwitchToLegacyVideo?: () => void;
+  onDecksChanged?: () => void;
+}
+
+async function waitForSingleImageJob(jobId: string, timeoutMs = 180_000): Promise<string | null> {
+  const start = Date.now();
+  while (Date.now() - start < timeoutMs) {
+    const res = await queryJob(jobId).catch(() => null);
+    const job = res?.job;
+    if (job?.status === "succeeded" && job.resultPath) {
+      return job.resultPath;
+    }
+    if (job?.status === "failed" || job?.status === "cancelled") {
+      return null;
+    }
+    await new Promise((r) => setTimeout(r, 1400));
+  }
+  return null;
+}
+
+/**
+ * 云章「高颜值图文工坊」主工作台：
+ * 极简 3 栏所见即所得设计（左：页轨 / 中：3:4 真实杂志画布 / 右：只改当前页），零技术术语噪音。
+ */
+export function LiveEditorialStudioPage({
+  active,
+  incomingTopic,
+  incomingDeckId,
+  onSendToBrowser,
+  onSwitchToLegacyVideo,
+  onDecksChanged,
+}: LiveEditorialStudioPageProps) {
+  const [deck, setDeck] = useState<EditorialDeck>(() => createStarterEditorialDeck());
+  const [savedDecks, setSavedDecks] = useState<EditorialDeck[]>([]);
+  const [activeIndex, setActiveIndex] = useState(0);
+
+  // 顶部清爽抽屉：新建构思（3 角度拍板）/ 我的图文 / 小红书正文
+  const [openDrawer, setOpenDrawer] = useState<"none" | "new" | "decks" | "copy">("none");
+
+  // 构思 3 个切入角状态
+  const [ideaInput, setIdeaInput] = useState("");
+  const [extraMaterial, setExtraMaterial] = useState("");
+  const [proposingAngles, setProposingAngles] = useState(false);
+  const [angles, setAngles] = useState<EditorialAngleProposal[]>([]);
+  const [factSummary, setFactSummary] = useState("");
+  const [buildingDeck, setBuildingDeck] = useState(false);
+
+  // 当前页局部精修 & 配图 & 导出状态
+  const [rewritingPage, setRewritingPage] = useState(false);
+  const [customRewrite, setCustomRewrite] = useState("");
+  const [generatingImg, setGeneratingImg] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const [copiedCopy, setCopiedCopy] = useState(false);
+  const [toast, setToast] = useState<string>("");
+
+  const handledTopicNonceRef = useRef<string | null>(null);
+  const handledDeckNonceRef = useRef<string | null>(null);
+  const onDecksChangedRef = useRef(onDecksChanged);
+  onDecksChangedRef.current = onDecksChanged;
+  const dirtyRef = useRef(false);
+
+  const showToast = useCallback((msg: string) => {
+    setToast(msg);
+  }, []);
+
+  // 启动加载已有图文作品
+  useEffect(() => {
+    void listEditorialDecks().then((items) => {
+      setSavedDecks(items);
+      if (items.length > 0 && !dirtyRef.current) {
+        setDeck(items[0]);
+        setActiveIndex(0);
+      }
+    });
+  }, []);
+
+  // 从「01 选题发现」带入选题 → 打开 3 角度构思栏并自动出 3 个角度
+  useEffect(() => {
+    if (!incomingTopic || handledTopicNonceRef.current === incomingTopic.nonce) return;
+    handledTopicNonceRef.current = incomingTopic.nonce;
+    const title = incomingTopic.title.trim();
+    const extra = [
+      incomingTopic.summary,
+      incomingTopic.hook ? `钩子：${incomingTopic.hook}` : "",
+    ]
+      .filter(Boolean)
+      .join("\n");
+    setIdeaInput(title);
+    setExtraMaterial(extra);
+    setOpenDrawer("new");
+    setProposingAngles(true);
+    setAngles([]);
+    void proposeEditorialAngles(title, extra)
+      .then((res) => {
+        setAngles(res.angles);
+        setFactSummary(res.factSummary);
+      })
+      .finally(() => setProposingAngles(false));
+  }, [incomingTopic]);
+
+  // 从「03 作品资产」重新打开某套图文
+  useEffect(() => {
+    if (!incomingDeckId || handledDeckNonceRef.current === incomingDeckId.nonce) return;
+    handledDeckNonceRef.current = incomingDeckId.nonce;
+    void listEditorialDecks().then((items) => {
+      setSavedDecks(items);
+      const found = items.find((d) => d.id === incomingDeckId.id);
+      if (found) {
+        dirtyRef.current = false;
+        setDeck(found);
+        setActiveIndex(0);
+        setOpenDrawer("none");
+        showToast(`已打开《${found.postTitle || found.topic}》`);
+      }
+    });
+  }, [incomingDeckId, showToast]);
+
+  // 自动静默保存（仅在用户修改过之后）
+  useEffect(() => {
+    if (!dirtyRef.current) return;
+    const timer = window.setTimeout(() => {
+      void saveEditorialDeck(deck).then((next) => {
+        setSavedDecks(next);
+        onDecksChangedRef.current?.();
+      });
+    }, 1200);
+    return () => window.clearTimeout(timer);
+  }, [deck]);
+
+  const currentPage: EditorialCardPage = deck.pages[activeIndex] ?? deck.pages[0];
+
+  const updateDeck = useCallback((updater: (prev: EditorialDeck) => EditorialDeck) => {
+    dirtyRef.current = true;
+    setDeck(updater);
+  }, []);
+
+  const updateCurrentPage = useCallback(
+    (patch: Partial<EditorialCardPage>) => {
+      updateDeck((prev) => ({
+        ...prev,
+        pages: prev.pages.map((p, i) => (i === activeIndex ? { ...p, ...patch } : p)),
+      }));
+    },
+    [activeIndex, updateDeck],
+  );
+
+  const handleProposeAngles = async () => {
+    const clean = ideaInput.trim();
+    if (!clean || proposingAngles) return;
+    setProposingAngles(true);
+    setAngles([]);
+    try {
+      const res = await proposeEditorialAngles(clean, extraMaterial);
+      setAngles(res.angles);
+      setFactSummary(res.factSummary);
+    } finally {
+      setProposingAngles(false);
+    }
+  };
+
+  const handlePickAngle = async (angle: EditorialAngleProposal) => {
+    if (buildingDeck) return;
+    setBuildingDeck(true);
+    showToast(`正在按「${angle.tag}」生成 6 页杂志图文…`);
+    try {
+      const created = await generateEditorialDeckFromAngle({
+        topic: ideaInput.trim() || angle.coverTitle.replace(/\n/g, ""),
+        angle,
+        extraContext: extraMaterial,
+        factSummary,
+      });
+      dirtyRef.current = true;
+      setDeck(created);
+      setActiveIndex(0);
+      setOpenDrawer("none");
+      const saved = await saveEditorialDeck(created);
+      setSavedDecks(saved);
+      onDecksChangedRef.current?.();
+      showToast("6 页杂志图文已生成，点击任意一页即可直接微调。");
+    } finally {
+      setBuildingDeck(false);
+    }
+  };
+
+  const handleSwitchLayout = (nextLayout: EditorialLayoutId) => {
+    if (!currentPage || currentPage.layout === nextLayout) return;
+    const template = createBlankEditorialPage(nextLayout, activeIndex + 1);
+    updateCurrentPage({
+      layout: nextLayout,
+      items: currentPage.items?.length ? currentPage.items : template.items,
+      leftHeading: currentPage.leftHeading || template.leftHeading,
+      rightHeading: currentPage.rightHeading || template.rightHeading,
+      comparisons: currentPage.comparisons?.length ? currentPage.comparisons : template.comparisons,
+      bigStat: currentPage.bigStat || template.bigStat,
+      bigStatLabel: currentPage.bigStatLabel || template.bigStatLabel,
+      metrics: currentPage.metrics?.length ? currentPage.metrics : template.metrics,
+      body: currentPage.body || template.body,
+    });
+  };
+
+  const handleRewriteCurrentPage = async (instruction: string) => {
+    if (!currentPage || rewritingPage) return;
+    setRewritingPage(true);
+    showToast(`正在精修第 ${activeIndex + 1} 页…`);
+    try {
+      const next = await rewriteSingleEditorialPage({
+        page: currentPage,
+        deckTopic: deck.topic,
+        instruction,
+      });
+      updateCurrentPage(next);
+      setCustomRewrite("");
+      showToast(`第 ${activeIndex + 1} 页已按要求重写（其他页面未受影响）。`);
+    } finally {
+      setRewritingPage(false);
+    }
+  };
+
+  const handlePickLocalImage = async () => {
+    const path = await pickImage();
+    if (!path) return;
+    updateCurrentPage({ imagePath: path });
+    showToast("已放入你的实拍/截图素材。");
+  };
+
+  const handleGenerateAiImage = async () => {
+    if (!currentPage || generatingImg) return;
+    if (!inTauri) {
+      showToast("AI 配图需在桌面端运行，你可以先点击「上传实拍/截图」。");
+      return;
+    }
+    setGeneratingImg(true);
+    showToast("正在为本页生成杂志感配图…");
+    try {
+      const prompt =
+        currentPage.imagePrompt?.trim() ||
+        `杂志摄影质感实拍，${deck.topic}，${currentPage.title}，自然柔光，构图极简克制，无文字无水印`;
+      const ids = await submitJob({
+        prompt,
+        negativePrompt: "文字, 字母, 水印, 廉价霓虹, 塑料感, 畸变",
+        ratio: "4:3",
+        longEdge: 1024,
+        count: 1,
+        sourceImage: null,
+      });
+      const jobId = ids?.[0];
+      if (!jobId) {
+        showToast("图片服务暂未配置，建议优先上传你的实拍图或截图。");
+        return;
+      }
+      const imgPath = await waitForSingleImageJob(jobId);
+      if (imgPath) {
+        updateCurrentPage({ imagePath: imgPath });
+        showToast("本页配图已生成并自动入框。");
+      } else {
+        showToast("生成超时，可重试或直接上传实拍图。");
+      }
+    } finally {
+      setGeneratingImg(false);
+    }
+  };
+
+  const handleAddPage = () => {
+    const newPage = createBlankEditorialPage("checklist", deck.pages.length + 1);
+    updateDeck((prev) => ({ ...prev, pages: [...prev.pages, newPage] }));
+    setActiveIndex(deck.pages.length);
+  };
+
+  const handleMovePage = (idx: number, dir: -1 | 1) => {
+    const target = idx + dir;
+    if (target < 0 || target >= deck.pages.length) return;
+    updateDeck((prev) => {
+      const next = [...prev.pages];
+      const [moved] = next.splice(idx, 1);
+      next.splice(target, 0, moved);
+      return { ...prev, pages: next };
+    });
+    setActiveIndex(target);
+  };
+
+  const handleDeletePage = (idx: number) => {
+    if (deck.pages.length <= 1) return;
+    updateDeck((prev) => ({
+      ...prev,
+      pages: prev.pages.filter((_, i) => i !== idx),
+    }));
+    setActiveIndex((prev) => Math.max(0, Math.min(prev, deck.pages.length - 2)));
+  };
+
+  const handleExportAll = async () => {
+    if (exporting) return;
+    setExporting(true);
+    showToast(`正在高清渲染 ${deck.pages.length} 张 1080×1440 PNG…`);
+    try {
+      const res = await exportEditorialDeckToPngs(deck);
+      const updatedDeck: EditorialDeck = {
+        ...deck,
+        lastExportDir: res.folderPath,
+        lastExportedFiles: res.filePaths,
+        updatedAt: Date.now(),
+      };
+      setDeck(updatedDeck);
+      const saved = await saveEditorialDeck(updatedDeck);
+      setSavedDecks(saved);
+      onDecksChangedRef.current?.();
+      showToast(
+        res.folderPath
+          ? `已导出 ${res.filePaths.length} 张高清 PNG 至 ${res.folderPath}`
+          : `已下载全部 ${res.filePaths.length} 张高清 PNG`,
+      );
+      if (inTauri && res.filePaths[0]) {
+        void revealVideo(res.filePaths[0]).catch(() => {});
+      }
+    } catch (err) {
+      showToast(`导出失败：${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  const handleCopyXhsPost = async () => {
+    const tags = deck.postTags.map((t) => `#${t.replace(/^#/, "")}`).join(" ");
+    const full = `${deck.postTitle}\n\n${deck.postBody}\n\n${tags}`.trim();
+    try {
+      await navigator.clipboard.writeText(full);
+      setCopiedCopy(true);
+      setTimeout(() => setCopiedCopy(false), 1800);
+      showToast("已复制小红书标题 + 正文 + 标签。");
+    } catch {
+      showToast("请手动全选复制文本框内容。");
+    }
+  };
+
+  const handleSendToPublish = async () => {
+    if (!onSendToBrowser) return;
+    let files = deck.lastExportedFiles ?? [];
+    if (files.length === 0) {
+      const res = await exportEditorialDeckToPngs(deck);
+      files = res.filePaths;
+    }
+    onSendToBrowser({
+      targetUrl: "https://creator.xiaohongshu.com/publish/publish",
+      title: deck.postTitle,
+      body: `${deck.postBody}\n\n${deck.postTags.map((t) => `#${t.replace(/^#/, "")}`).join(" ")}`.trim(),
+      files,
+      goal: "将高颜值图文套图与正文填入小红书草稿箱（请人工核对后再发布）",
+      autoRun: false,
+      sourceLabel: "图文工坊 · 高清套图",
+      openTab: "agent",
+      nonce: crypto.randomUUID(),
+    });
+  };
+
+  if (!active) return null;
+
+  return (
+    <div className="flex h-full min-h-0 w-full flex-col bg-[#F5F2EC] text-[#17191D]">
+      {/* 顶部极简工具栏（单行 56px，零技术术语） */}
+      <header className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-[#E5E1D8] bg-white px-4">
+        <div className="flex min-w-0 items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setOpenDrawer((d) => (d === "new" ? "none" : "new"))}
+            className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-3 text-[12.5px] font-semibold transition-colors ${
+              openDrawer === "new"
+                ? "bg-[#17191D] text-white"
+                : "bg-[#FFF0E8] text-[#D95525] hover:bg-[#FFE4D6]"
+            }`}
+          >
+            <Sparkles className="h-3.5 w-3.5" />
+            <span>新建构思</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setOpenDrawer((d) => (d === "decks" ? "none" : "decks"))}
+            className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-[#E5E2DB] bg-[#FAF8F4] px-2.5 text-[12px] font-medium text-[#383E4A] hover:border-[#17191D]"
+          >
+            <FolderOpen className="h-3.5 w-3.5" />
+            <span>我的图文 ({savedDecks.length})</span>
+          </button>
+
+          <input
+            value={deck.authorMark}
+            onChange={(e) => updateDeck((p) => ({ ...p, authorMark: e.target.value }))}
+            aria-label="底部署名"
+            title="每张卡片右下角署名"
+            className="hidden h-8 w-28 rounded-lg border border-transparent bg-transparent px-2 text-[12px] text-[#777B83] outline-none hover:border-[#E5E2DB] focus:border-[#17191D] focus:bg-white focus:text-[#17191D] lg:block"
+          />
+        </div>
+
+        {/* 中央：8 套杂志/瑞士大师配色一键换装 */}
+        <div className="flex items-center gap-1.5 rounded-full border border-[#ECE8E0] bg-[#FAF8F4] px-2.5 py-1">
+          <span className="mr-1 hidden text-[11px] font-medium text-[#777B83] xl:inline">主题</span>
+          {EDITORIAL_THEMES.map((t) => {
+            const selected = deck.themeId === t.id;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                title={`${t.name}（${t.mode === "swiss" ? "瑞士风" : "杂志纸墨"}）`}
+                onClick={() => updateDeck((p) => ({ ...p, themeId: t.id }))}
+                className={`group relative flex h-6 items-center gap-1 rounded-full px-1.5 transition-all ${
+                  selected ? "bg-[#17191D] text-white" : "hover:bg-[#ECE8E0]"
+                }`}
+              >
+                <span
+                  className="h-3.5 w-3.5 rounded-full border border-black/15"
+                  style={{ backgroundColor: t.swatch }}
+                />
+                {selected && <span className="pr-1 text-[10.5px] font-medium">{t.name}</span>}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* 右侧：文案 + 导出 + 备用短视频入口 */}
+        <div className="flex shrink-0 items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setOpenDrawer((d) => (d === "copy" ? "none" : "copy"))}
+            className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-[12px] font-medium transition-colors ${
+              openDrawer === "copy"
+                ? "border-[#17191D] bg-[#17191D] text-white"
+                : "border-[#E5E2DB] bg-white text-[#17191D] hover:bg-[#FAF8F4]"
+            }`}
+          >
+            <FileText className="h-3.5 w-3.5" />
+            <span>小红书正文</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={exporting}
+            onClick={() => { void handleExportAll(); }}
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#17191D] px-3.5 text-[12px] font-semibold text-white hover:opacity-90 disabled:opacity-50"
+          >
+            {exporting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
+            <span>{exporting ? "导出中…" : "导出高清套图"}</span>
+          </button>
+
+          {onSwitchToLegacyVideo && (
+            <button
+              type="button"
+              onClick={onSwitchToLegacyVideo}
+              title="切换到旧版短视频分镜工坊"
+              className="inline-flex h-8 items-center gap-1 rounded-lg px-2 text-[11px] text-[#8C93A4] hover:bg-[#F3F1EC] hover:text-[#17191D]"
+            >
+              <Video className="h-3.5 w-3.5" />
+              <span className="hidden 2xl:inline">短视频</span>
+            </button>
+          )}
+        </div>
+      </header>
+
+      {/* 可折叠抽屉 1：新建构思（先定 3 个切入角，拍板后再出图） */}
+      {openDrawer === "new" && (
+        <section className="shrink-0 border-b border-[#E5E1D8] bg-white px-6 py-4 shadow-xs">
+          <div className="mx-auto max-w-5xl">
+            <div className="mb-3 flex items-center justify-between">
+              <div>
+                <h2 className="text-[14px] font-bold text-[#17191D]">第一步：先定角度，再出 6 页杂志图文</h2>
+                <p className="text-[11.5px] text-[#777B83]">
+                  输入主题（或粘贴参考笔记/素材），AI 先核查事实并给出 3 个不同角度让你挑选
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setOpenDrawer("none")}
+                className="rounded-lg p-1 text-[#8C93A4] hover:bg-[#F3F1EC] hover:text-[#17191D]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="flex flex-wrap gap-2">
+              <input
+                value={ideaInput}
+                onChange={(e) => setIdeaInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    void handleProposeAngles();
+                  }
+                }}
+                placeholder="输入主题，如：35岁转行做一人公司的真实账本 / 为什么你的小红书没人收藏…"
+                className="h-10 min-w-[260px] flex-1 rounded-xl border border-[#DFDBD2] bg-[#FAF8F4] px-3.5 text-[13px] outline-none focus:border-[#17191D] focus:bg-white"
+              />
+              <button
+                type="button"
+                disabled={proposingAngles || !ideaInput.trim()}
+                onClick={() => { void handleProposeAngles(); }}
+                className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-[#17191D] px-4 text-[13px] font-semibold text-white hover:opacity-90 disabled:opacity-45"
+              >
+                {proposingAngles ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4 text-[#FF7545]" />}
+                <span>{proposingAngles ? "正在构思 3 个角度…" : "构思 3 个切入角"}</span>
+              </button>
+            </div>
+
+            <textarea
+              rows={2}
+              value={extraMaterial}
+              onChange={(e) => setExtraMaterial(e.target.value)}
+              placeholder="可选：粘贴你自己的真实经历、产品卖点或参考资料（有真实细节会更像大V写的）"
+              className="mt-2 w-full rounded-xl border border-[#ECE8E0] bg-[#FAF8F4] px-3 py-2 text-[12px] outline-none focus:border-[#17191D] focus:bg-white"
+            />
+
+            {angles.length > 0 && (
+              <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-3">
+                {angles.map((angle) => (
+                  <button
+                    key={angle.id}
+                    type="button"
+                    disabled={buildingDeck}
+                    onClick={() => { void handlePickAngle(angle); }}
+                    className="group flex flex-col justify-between rounded-2xl border border-[#E5E2DB] bg-[#FAF8F4] p-3.5 text-left transition-all hover:border-[#17191D] hover:bg-white hover:shadow-sm disabled:opacity-50"
+                  >
+                    <div>
+                      <span className="inline-block rounded-full bg-white px-2 py-0.5 text-[10.5px] font-semibold text-[#D95525] ring-1 ring-[#FFD9C7]">
+                        {angle.tag}
+                      </span>
+                      <div className="mt-2 whitespace-pre-line text-[14px] font-bold leading-snug text-[#17191D]">
+                        {angle.coverTitle}
+                      </div>
+                      <p className="mt-1.5 text-[11.5px] leading-relaxed text-[#525866]">{angle.hook}</p>
+                    </div>
+                    <div className="mt-3 flex items-center justify-between border-t border-[#ECE8E0] pt-2 text-[11px] font-semibold text-[#17191D]">
+                      <span>{buildingDeck ? "正在生成 6 页…" : "选这个角度生成 6 页"}</span>
+                      <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" />
+                    </div>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        </section>
+      )}
+
+      {/* 可折叠抽屉 2：我的图文列表 */}
+      {openDrawer === "decks" && (
+        <section className="shrink-0 border-b border-[#E5E1D8] bg-white px-6 py-3.5">
+          <div className="mb-2 flex items-center justify-between">
+            <span className="text-[13px] font-bold">已保存的图文套图（点击恢复编辑）</span>
+            <button type="button" onClick={() => setOpenDrawer("none")} className="text-[#8C93A4] hover:text-[#17191D]">
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+          {savedDecks.length === 0 ? (
+            <p className="text-[12px] text-[#777B83]">暂无已保存记录，修改任意内容后会自动保存。</p>
+          ) : (
+            <div className="flex gap-2.5 overflow-x-auto pb-1">
+              {savedDecks.map((item) => (
+                <div
+                  key={item.id}
+                  onClick={() => {
+                    dirtyRef.current = false;
+                    setDeck(item);
+                    setActiveIndex(0);
+                    setOpenDrawer("none");
+                  }}
+                  className={`flex w-56 shrink-0 cursor-pointer flex-col justify-between rounded-xl border p-2.5 transition-colors ${
+                    item.id === deck.id
+                      ? "border-[#17191D] bg-[#FAF8F4]"
+                      : "border-[#E5E2DB] bg-white hover:border-[#9AA0AC]"
+                  }`}
+                >
+                  <div>
+                    <div className="line-clamp-1 text-[12.5px] font-semibold">{item.postTitle || item.topic}</div>
+                    <div className="mt-0.5 text-[11px] text-[#777B83]">
+                      {item.pages.length} 页 · {EDITORIAL_THEMES.find((t) => t.id === item.themeId)?.name}
+                    </div>
+                  </div>
+                  <div className="mt-2 flex items-center justify-between text-[10.5px] text-[#8C93A4]">
+                    <span>{new Date(item.updatedAt).toLocaleDateString()}</span>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void deleteEditorialDeck(item.id).then((next) => {
+                          setSavedDecks(next);
+                          onDecksChangedRef.current?.();
+                        });
+                      }}
+                      className="rounded p-0.5 hover:bg-rose-50 hover:text-rose-600"
+                    >
+                      <Trash2 className="h-3 w-3" />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* 可折叠抽屉 3：配套小红书笔记文案 */}
+      {openDrawer === "copy" && (
+        <section className="shrink-0 border-b border-[#E5E1D8] bg-white px-6 py-4">
+          <div className="mx-auto max-w-4xl space-y-2.5">
+            <div className="flex items-center justify-between">
+              <span className="text-[13.5px] font-bold">配套小红书笔记标题、正文与标签</span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => { void handleCopyXhsPost(); }}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#E5E2DB] bg-[#FAF8F4] px-3 text-[12px] font-medium hover:border-[#17191D]"
+                >
+                  {copiedCopy ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
+                  <span>{copiedCopy ? "已复制" : "一键复制全文"}</span>
+                </button>
+                {onSendToBrowser && (
+                  <button
+                    type="button"
+                    onClick={() => { void handleSendToPublish(); }}
+                    className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#17191D] px-3 text-[12px] font-semibold text-white hover:opacity-90"
+                  >
+                    <Send className="h-3.5 w-3.5" />
+                    <span>带图去小红书发布</span>
+                  </button>
+                )}
+                <button type="button" onClick={() => setOpenDrawer("none")} className="p-1 text-[#8C93A4] hover:text-[#17191D]">
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <input
+                value={deck.postTitle}
+                onChange={(e) => updateDeck((p) => ({ ...p, postTitle: e.target.value }))}
+                placeholder="小红书标题（建议 20 字以内）"
+                className="h-9 flex-1 rounded-xl border border-[#E5E2DB] px-3 text-[13px] font-semibold outline-none focus:border-[#17191D]"
+              />
+              <span className={`text-[11px] font-mono ${deck.postTitle.length > 20 ? "text-rose-600" : "text-[#8C93A4]"}`}>
+                {deck.postTitle.length}/20
+              </span>
+            </div>
+
+            <textarea
+              rows={4}
+              value={deck.postBody}
+              onChange={(e) => updateDeck((p) => ({ ...p, postBody: e.target.value }))}
+              placeholder="小红书正文…"
+              className="w-full rounded-xl border border-[#E5E2DB] px-3 py-2 text-[12.5px] leading-relaxed outline-none focus:border-[#17191D]"
+            />
+
+            <input
+              value={deck.postTags.join(" ")}
+              onChange={(e) =>
+                updateDeck((p) => ({
+                  ...p,
+                  postTags: e.target.value
+                    .split(/[\s,，#]+/)
+                    .map((s) => s.trim())
+                    .filter(Boolean),
+                }))
+              }
+              placeholder="话题标签（空格分隔）"
+              className="h-8 w-full rounded-lg border border-[#ECE8E0] bg-[#FAF8F4] px-3 text-[12px] text-[#525866] outline-none focus:border-[#17191D] focus:bg-white"
+            />
+          </div>
+        </section>
+      )}
+
+      {/* 核心 3 栏所见即所得作品区 */}
+      <div className="flex min-h-0 flex-1 overflow-hidden">
+        {/* 左栏：页面缩略轨（Keynote / Figma 风格） */}
+        <aside className="flex w-[164px] shrink-0 flex-col border-r border-[#E5E1D8] bg-white">
+          <div className="flex-1 space-y-3 overflow-y-auto p-3">
+            {deck.pages.map((p, idx) => {
+              const isCurrent = idx === activeIndex;
+              return (
+                <div
+                  key={p.id}
+                  onClick={() => setActiveIndex(idx)}
+                  className={`group relative cursor-pointer rounded-xl p-1.5 transition-all ${
+                    isCurrent ? "bg-[#17191D]/6 ring-2 ring-[#17191D]" : "hover:bg-[#FAF8F4]"
+                  }`}
+                >
+                  <div className="mb-1 flex items-center justify-between text-[10.5px]">
+                    <span className="font-mono font-bold text-[#17191D]">
+                      {String(idx + 1).padStart(2, "0")} · {EDITORIAL_LAYOUTS.find((l) => l.id === p.layout)?.label}
+                    </span>
+                    <div className="hidden items-center gap-0.5 group-hover:flex">
+                      {idx > 0 && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleMovePage(idx, -1);
+                          }}
+                          className="rounded p-0.5 hover:bg-white"
+                          title="上移"
+                        >
+                          <ArrowUp className="h-2.5 w-2.5" />
+                        </button>
+                      )}
+                      {idx < deck.pages.length - 1 && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleMovePage(idx, 1);
+                          }}
+                          className="rounded p-0.5 hover:bg-white"
+                          title="下移"
+                        >
+                          <ArrowDown className="h-2.5 w-2.5" />
+                        </button>
+                      )}
+                      {deck.pages.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleDeletePage(idx);
+                          }}
+                          className="rounded p-0.5 text-rose-500 hover:bg-rose-50"
+                          title="删除"
+                        >
+                          <Trash2 className="h-2.5 w-2.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  <div className="pointer-events-none overflow-hidden rounded-sm">
+                    <EditorialCardPoster
+                      page={p}
+                      themeId={deck.themeId}
+                      pageIndex={idx}
+                      totalPages={deck.pages.length}
+                      authorMark={deck.authorMark}
+                      width={126}
+                    />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+          <div className="border-t border-[#ECE8E0] p-2.5">
+            <button
+              type="button"
+              onClick={handleAddPage}
+              className="inline-flex h-8 w-full items-center justify-center gap-1 rounded-lg border border-dashed border-[#CFCBC2] text-[12px] font-medium text-[#525866] hover:border-[#17191D] hover:text-[#17191D]"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              <span>新增一页</span>
+            </button>
+          </div>
+        </aside>
+
+        {/* 中央：所见即所得 3:4 真实杂志画布 */}
+        <main className="flex min-w-0 flex-1 flex-col items-center justify-between overflow-y-auto bg-[#EBE7DF] px-6 py-5">
+          <div className="flex flex-1 items-center justify-center">
+            {currentPage && (
+              <EditorialCardPoster
+                page={currentPage}
+                themeId={deck.themeId}
+                pageIndex={activeIndex}
+                totalPages={deck.pages.length}
+                authorMark={deck.authorMark}
+                width={420}
+                onClickImageSlot={
+                  currentPage.layout === "cover" || currentPage.layout === "evidence"
+                    ? () => { void handlePickLocalImage(); }
+                    : undefined
+                }
+              />
+            )}
+          </div>
+
+          <div className="mt-4 flex flex-wrap items-center justify-center gap-3">
+            <div className="inline-flex items-center gap-1 rounded-full border border-[#DFDBD2] bg-white px-2 py-1 text-[12px] shadow-xs">
+              <button
+                type="button"
+                disabled={activeIndex === 0}
+                onClick={() => setActiveIndex((i) => Math.max(0, i - 1))}
+                className="rounded-full p-1 hover:bg-[#F3F1EC] disabled:opacity-35"
+              >
+                <ChevronLeft className="h-4 w-4" />
+              </button>
+              <span className="px-2 font-mono text-[11.5px] font-semibold">
+                {activeIndex + 1} / {deck.pages.length}
+              </span>
+              <button
+                type="button"
+                disabled={activeIndex >= deck.pages.length - 1}
+                onClick={() => setActiveIndex((i) => Math.min(deck.pages.length - 1, i + 1))}
+                className="rounded-full p-1 hover:bg-[#F3F1EC] disabled:opacity-35"
+              >
+                <ChevronRight className="h-4 w-4" />
+              </button>
+            </div>
+            {toast && (
+              <span className="rounded-full bg-[#17191D]/85 px-3 py-1 text-[11.5px] text-white">
+                {toast}
+              </span>
+            )}
+          </div>
+        </main>
+
+        {/* 右栏：当前页精修面板（只管当前这一页） */}
+        <aside className="flex w-[344px] shrink-0 flex-col overflow-y-auto border-l border-[#E5E1D8] bg-white p-4">
+          {currentPage && (
+            <div className="space-y-4">
+              {/* 1. 切换本页版式 */}
+              <div>
+                <div className="mb-2 text-[12px] font-bold text-[#17191D]">本页版式（切换不丢文字）</div>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {EDITORIAL_LAYOUTS.map((item) => {
+                    const activeL = currentPage.layout === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => handleSwitchLayout(item.id)}
+                        className={`rounded-lg border px-2 py-1.5 text-[11.5px] font-medium transition-colors ${
+                          activeL
+                            ? "border-[#17191D] bg-[#17191D] text-white"
+                            : "border-[#E5E2DB] bg-[#FAF8F4] text-[#525866] hover:border-[#17191D] hover:text-[#17191D]"
+                        }`}
+                      >
+                        {item.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* 2. 局部 AI 精修（只动本页，绝不污染其他页） */}
+              <div className="rounded-xl border border-[#ECE8E0] bg-[#FAF8F4] p-3">
+                <div className="mb-2 flex items-center justify-between">
+                  <span className="text-[12px] font-bold text-[#17191D]">AI 局部重写本页</span>
+                  {rewritingPage && <Loader2 className="h-3.5 w-3.5 animate-spin text-[#FF7545]" />}
+                </div>
+                <div className="mb-2 flex flex-wrap gap-1.5">
+                  {[
+                    { label: "更犀利有冲突", cmd: "把本页重写得更犀利、更有观点冲击力，去掉平庸废话" },
+                    { label: "精简字数留白", cmd: "把本页文字精简 30%，保留核心短句，让杂志排版更有呼吸感" },
+                    { label: "补具体生活细节", cmd: "给本页补充真实具体的生活/工作场景细节，不要空泛讲大道理" },
+                  ].map((chip) => (
+                    <button
+                      key={chip.label}
+                      type="button"
+                      disabled={rewritingPage}
+                      onClick={() => { void handleRewriteCurrentPage(chip.cmd); }}
+                      className="rounded-full border border-[#E5E2DB] bg-white px-2.5 py-0.5 text-[11px] font-medium text-[#383E4A] hover:border-[#FF7545] hover:text-[#D95525] disabled:opacity-45"
+                    >
+                      {chip.label}
+                    </button>
+                  ))}
+                </div>
+                <div className="flex gap-1.5">
+                  <input
+                    value={customRewrite}
+                    onChange={(e) => setCustomRewrite(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && customRewrite.trim()) {
+                        e.preventDefault();
+                        void handleRewriteCurrentPage(customRewrite.trim());
+                      }
+                    }}
+                    placeholder="或输入你的改法，如：换成职场新人视角…"
+                    className="h-8 flex-1 rounded-lg border border-[#E5E2DB] bg-white px-2.5 text-[11.5px] outline-none focus:border-[#17191D]"
+                  />
+                  <button
+                    type="button"
+                    disabled={rewritingPage || !customRewrite.trim()}
+                    onClick={() => { void handleRewriteCurrentPage(customRewrite.trim()); }}
+                    className="h-8 rounded-lg bg-[#17191D] px-2.5 text-[11.5px] font-medium text-white hover:opacity-90 disabled:opacity-40"
+                  >
+                    重写
+                  </button>
+                </div>
+              </div>
+
+              {/* 3. 配图区（仅在 封面 / 实拍证据页 显示） */}
+              {(currentPage.layout === "cover" || currentPage.layout === "evidence") && (
+                <div className="rounded-xl border border-[#ECE8E0] bg-white p-3">
+                  <div className="mb-2 text-[12px] font-bold text-[#17191D]">本页配图</div>
+                  <div className="flex flex-wrap gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => { void handlePickLocalImage(); }}
+                      className="inline-flex h-8 flex-1 items-center justify-center gap-1 rounded-lg bg-[#17191D] px-2.5 text-[11.5px] font-medium text-white hover:opacity-90"
+                    >
+                      <ImagePlus className="h-3.5 w-3.5" />
+                      <span>上传实拍/截图</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={generatingImg}
+                      onClick={() => { void handleGenerateAiImage(); }}
+                      className="inline-flex h-8 items-center justify-center gap-1 rounded-lg border border-[#E5E2DB] bg-[#FAF8F4] px-2.5 text-[11.5px] font-medium text-[#17191D] hover:border-[#17191D] disabled:opacity-45"
+                    >
+                      {generatingImg ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5 text-[#FF7545]" />}
+                      <span>AI 配图</span>
+                    </button>
+                    {currentPage.imagePath && (
+                      <button
+                        type="button"
+                        onClick={() => updateCurrentPage({ imagePath: null })}
+                        className="inline-flex h-8 items-center rounded-lg px-2 text-[11px] text-rose-600 hover:bg-rose-50"
+                      >
+                        移除
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* 4. 本页内容直接编辑（所见即所得） */}
+              <div className="space-y-2.5">
+                <div className="text-[12px] font-bold text-[#17191D]">文字内容（改完左侧实时生效）</div>
+                <label className="block">
+                  <span className="mb-1 block text-[11px] text-[#777B83]">顶部刊头小标</span>
+                  <input
+                    value={currentPage.kicker}
+                    onChange={(e) => updateCurrentPage({ kicker: e.target.value })}
+                    className="h-8 w-full rounded-lg border border-[#E5E2DB] px-2.5 text-[12px] outline-none focus:border-[#17191D]"
+                  />
+                </label>
+
+                <label className="block">
+                  <span className="mb-1 block text-[11px] text-[#777B83]">
+                    {currentPage.layout === "quote" ? "核心金句" : "主标题（可回车换行）"}
+                  </span>
+                  <textarea
+                    rows={2}
+                    value={currentPage.title}
+                    onChange={(e) => updateCurrentPage({ title: e.target.value })}
+                    className="w-full rounded-lg border border-[#E5E2DB] px-2.5 py-1.5 text-[12.5px] font-semibold outline-none focus:border-[#17191D]"
+                  />
+                </label>
+
+                <label className="block">
+                  <span className="mb-1 block text-[11px] text-[#777B83]">副标题 / 导语</span>
+                  <textarea
+                    rows={2}
+                    value={currentPage.subtitle}
+                    onChange={(e) => updateCurrentPage({ subtitle: e.target.value })}
+                    className="w-full rounded-lg border border-[#E5E2DB] px-2.5 py-1.5 text-[12px] outline-none focus:border-[#17191D]"
+                  />
+                </label>
+
+                {/* 按当前版式动态展示结构化编辑项 */}
+                {(currentPage.layout === "cover" ||
+                  currentPage.layout === "checklist" ||
+                  currentPage.layout === "evidence") && (
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] text-[#777B83]">
+                        {currentPage.layout === "checklist" ? "清单要点" : "关键注释条目"}
+                      </span>
+                      {(currentPage.items?.length ?? 0) < 5 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateCurrentPage({
+                              items: [...(currentPage.items ?? []), { title: "新增要点", detail: "补充一句具体后果或细节" }],
+                            })
+                          }
+                          className="text-[11px] font-medium text-[#D95525] hover:underline"
+                        >
+                          + 加一条
+                        </button>
+                      )}
+                    </div>
+                    {(currentPage.items ?? []).map((it, idx) => (
+                      <div key={idx} className="space-y-1 rounded-lg border border-[#ECE8E0] bg-[#FAF8F4] p-2">
+                        <div className="flex items-center gap-1">
+                          <input
+                            value={it.title}
+                            onChange={(e) => {
+                              const next = [...(currentPage.items ?? [])];
+                              next[idx] = { ...next[idx], title: e.target.value };
+                              updateCurrentPage({ items: next });
+                            }}
+                            className="h-7 flex-1 rounded border border-[#E5E2DB] bg-white px-2 text-[11.5px] font-semibold outline-none focus:border-[#17191D]"
+                          />
+                          {(currentPage.items?.length ?? 0) > 1 && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                updateCurrentPage({
+                                  items: (currentPage.items ?? []).filter((_, i) => i !== idx),
+                                })
+                              }
+                              className="p-1 text-[#8C93A4] hover:text-rose-600"
+                            >
+                              <Trash2 className="h-3 w-3" />
+                            </button>
+                          )}
+                        </div>
+                        <input
+                          value={it.detail}
+                          onChange={(e) => {
+                            const next = [...(currentPage.items ?? [])];
+                            next[idx] = { ...next[idx], detail: e.target.value };
+                            updateCurrentPage({ items: next });
+                          }}
+                          className="h-7 w-full rounded border border-[#E5E2DB] bg-white px-2 text-[11px] text-[#525866] outline-none focus:border-[#17191D]"
+                        />
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {currentPage.layout === "comparison" && (
+                  <div className="space-y-2">
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <input
+                        value={currentPage.leftHeading ?? ""}
+                        onChange={(e) => updateCurrentPage({ leftHeading: e.target.value })}
+                        placeholder="左栏标题"
+                        className="h-7 rounded-lg border border-[#E5E2DB] px-2 text-[11.5px] outline-none focus:border-[#17191D]"
+                      />
+                      <input
+                        value={currentPage.rightHeading ?? ""}
+                        onChange={(e) => updateCurrentPage({ rightHeading: e.target.value })}
+                        placeholder="右栏标题"
+                        className="h-7 rounded-lg border border-[#E5E2DB] px-2 text-[11.5px] outline-none focus:border-[#17191D]"
+                      />
+                    </div>
+                    {(currentPage.comparisons ?? []).map((row, idx) => (
+                      <div key={idx} className="grid grid-cols-2 gap-1.5 rounded-lg border border-[#ECE8E0] bg-[#FAF8F4] p-2">
+                        <textarea
+                          rows={2}
+                          value={row.left}
+                          onChange={(e) => {
+                            const next = [...(currentPage.comparisons ?? [])];
+                            next[idx] = { ...next[idx], left: e.target.value };
+                            updateCurrentPage({ comparisons: next });
+                          }}
+                          className="rounded border border-[#E5E2DB] bg-white p-1.5 text-[11px] outline-none focus:border-[#17191D]"
+                        />
+                        <textarea
+                          rows={2}
+                          value={row.right}
+                          onChange={(e) => {
+                            const next = [...(currentPage.comparisons ?? [])];
+                            next[idx] = { ...next[idx], right: e.target.value };
+                            updateCurrentPage({ comparisons: next });
+                          }}
+                          className="rounded border border-[#E5E2DB] bg-white p-1.5 text-[11px] outline-none focus:border-[#17191D]"
+                        />
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {currentPage.layout === "data" && (
+                  <div className="space-y-2">
+                    <div className="grid grid-cols-3 gap-1.5">
+                      <input
+                        value={currentPage.bigStat ?? ""}
+                        onChange={(e) => updateCurrentPage({ bigStat: e.target.value })}
+                        placeholder="如 73%"
+                        className="h-8 rounded-lg border border-[#E5E2DB] px-2 font-mono text-[12.5px] font-bold outline-none focus:border-[#17191D]"
+                      />
+                      <input
+                        value={currentPage.bigStatLabel ?? ""}
+                        onChange={(e) => updateCurrentPage({ bigStatLabel: e.target.value })}
+                        placeholder="核心指标说明"
+                        className="col-span-2 h-8 rounded-lg border border-[#E5E2DB] px-2 text-[11.5px] outline-none focus:border-[#17191D]"
+                      />
+                    </div>
+                    {(currentPage.metrics ?? []).map((m, idx) => (
+                      <div key={idx} className="grid grid-cols-12 gap-1 rounded-lg border border-[#ECE8E0] bg-[#FAF8F4] p-1.5">
+                        <input
+                          value={m.label}
+                          onChange={(e) => {
+                            const next = [...(currentPage.metrics ?? [])];
+                            next[idx] = { ...next[idx], label: e.target.value };
+                            updateCurrentPage({ metrics: next });
+                          }}
+                          className="col-span-6 h-7 rounded border border-[#E5E2DB] bg-white px-1.5 text-[11px] outline-none"
+                        />
+                        <input
+                          value={m.valueText}
+                          onChange={(e) => {
+                            const next = [...(currentPage.metrics ?? [])];
+                            next[idx] = { ...next[idx], valueText: e.target.value };
+                            updateCurrentPage({ metrics: next });
+                          }}
+                          className="col-span-3 h-7 rounded border border-[#E5E2DB] bg-white px-1.5 font-mono text-[11px] outline-none"
+                        />
+                        <input
+                          type="number"
+                          min={10}
+                          max={100}
+                          value={m.percent}
+                          onChange={(e) => {
+                            const next = [...(currentPage.metrics ?? [])];
+                            next[idx] = { ...next[idx], percent: Number(e.target.value) || 10 };
+                            updateCurrentPage({ metrics: next });
+                          }}
+                          className="col-span-3 h-7 rounded border border-[#E5E2DB] bg-white px-1 font-mono text-[11px] outline-none"
+                        />
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {currentPage.layout === "quote" && (
+                  <label className="block">
+                    <span className="mb-1 block text-[11px] text-[#777B83]">收尾寄语 / 评论引导</span>
+                    <textarea
+                      rows={3}
+                      value={currentPage.body ?? ""}
+                      onChange={(e) => updateCurrentPage({ body: e.target.value })}
+                      className="w-full rounded-lg border border-[#E5E2DB] px-2.5 py-1.5 text-[12px] outline-none focus:border-[#17191D]"
+                    />
+                  </label>
+                )}
+
+                <label className="block">
+                  <span className="mb-1 block text-[11px] text-[#777B83]">左下角页脚说明</span>
+                  <input
+                    value={currentPage.footerNote ?? ""}
+                    onChange={(e) => updateCurrentPage({ footerNote: e.target.value })}
+                    className="h-8 w-full rounded-lg border border-[#E5E2DB] px-2.5 text-[11.5px] outline-none focus:border-[#17191D]"
+                  />
+                </label>
+              </div>
+            </div>
+          )}
+        </aside>
+      </div>
+    </div>
+  );
+}

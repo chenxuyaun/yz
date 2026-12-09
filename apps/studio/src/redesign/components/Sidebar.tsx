@@ -80,7 +80,7 @@ interface Props {
 
 const BASE_NAV: { key: ViewKey; step: string; label: string; icon: string }[] = [
   { key: "inspire", step: "01", label: "选题发现", icon: "leaf" },
-  { key: "creator-flow", step: "02", label: "创作工坊", icon: "sparkle" },
+  { key: "creator-flow", step: "02", label: "图文工坊", icon: "sparkle" },
   { key: "works", step: "03", label: "作品资产", icon: "image" },
   { key: "browser", step: "04", label: "平台发布", icon: "globe" },
 ];
@@ -117,7 +117,7 @@ export function Sidebar({
         />
         <div className="min-w-0">
           <div className="text-[18px] font-bold leading-tight tracking-tight text-[#111318]">云章</div>
-          <div className="text-[11px] text-slate-500">爆款短视频工作台</div>
+          <div className="text-[11px] text-slate-500">杂志图文创作工作台</div>
         </div>
       </div>
 
@@ -213,9 +213,9 @@ export function Sidebar({
       ) : (
         <div className="min-h-0 flex-1 px-5">
           <div className="rounded-xl border border-slate-200/80 bg-white/80 p-3.5 text-[12px] leading-relaxed text-slate-500">
-            <div className="font-semibold text-[#111318]">短视频 4 步闭环</div>
+            <div className="font-semibold text-[#111318]">杂志图文 3 步出片</div>
             <p className="mt-1 text-[11px]">
-              挑选题 → 锁风格出图 + 一键口播成片 → 作品归档 → 浏览器一键填草稿。
+              定 3 个切入角 → 3 栏画布逐页微调（换主题/换版式/放实拍图）→ 导出 1080×1440 高清套图。
             </p>
           </div>
         </div>
