@@ -1,4 +1,5 @@
-import { ArrowRight, Link2, Loader2, RefreshCw } from "lucide-react";
+import { useState } from "react";
+import { ArrowRight, Link2, Loader2, RefreshCw, Sparkles } from "lucide-react";
 import { saiosAssetUrl } from "../../saios/saios-api";
 import type { CreatorShotPlan } from "../creator-flow/script-planner";
 import {
@@ -7,6 +8,7 @@ import {
   type ShotReferenceBinding,
   type StoryAssetCard,
 } from "./asset-bible";
+import { CANVAS_QUICK_COMMANDS } from "./canvas-agent";
 
 interface ShotCanvasGraphViewProps {
   shots: CreatorShotPlan[];
@@ -20,6 +22,7 @@ interface ShotCanvasGraphViewProps {
   onSelectShot: (index: number) => void;
   onUpdateBinding: (shotId: string, next: ShotReferenceBinding) => void;
   onGenerateShot: (shot: CreatorShotPlan, index: number) => void;
+  onRunCanvasCommand?: (command: string) => void;
 }
 
 /**
@@ -38,7 +41,16 @@ export function ShotCanvasGraphView({
   onSelectShot,
   onUpdateBinding,
   onGenerateShot,
+  onRunCanvasCommand,
 }: ShotCanvasGraphViewProps) {
+  const [commandInput, setCommandInput] = useState("");
+
+  const submitCommand = (cmd: string) => {
+    const clean = cmd.trim();
+    if (!clean || !onRunCanvasCommand) return;
+    onRunCanvasCommand(clean);
+    setCommandInput("");
+  };
   const toggleAsset = (shotId: string, assetId: string) => {
     const cur = shotBindings[shotId] ?? { refShotId: null, assetIds: [] };
     const exists = cur.assetIds.includes(assetId);
@@ -59,6 +71,48 @@ export function ShotCanvasGraphView({
         <span>连镜节点流（横滑查看全部镜头 · 上游已出图自动作为下游参考输入）</span>
         <span>共 {shots.length} 个分镜节点</span>
       </div>
+
+      {onRunCanvasCommand && (
+        <div className="mb-2.5 rounded-xl border border-[#E5E2DB] bg-white p-2 text-[11px]">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="inline-flex items-center gap-1 font-medium text-[#17191D]">
+              <Sparkles className="h-3 w-3 text-[#FF7545]" />
+              <span>画布指令</span>
+            </span>
+            <input
+              value={commandInput}
+              onChange={(e) => setCommandInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  submitCommand(commandInput);
+                }
+              }}
+              placeholder="输入如：全片连镜 / 交换第2和第4镜 / 把道具卡绑定到第2、3镜 / 节奏加快20%"
+              className="min-w-[200px] flex-1 rounded-lg border border-[#E5E2DB] bg-[#FAF8F4] px-2.5 py-1 text-[11px] text-[#17191D] outline-none focus:border-[#FF7545]"
+            />
+            <button
+              type="button"
+              onClick={() => submitCommand(commandInput)}
+              className="rounded-lg bg-[#17191D] px-2.5 py-1 text-[11px] font-medium text-white hover:opacity-90"
+            >
+              执行
+            </button>
+          </div>
+          <div className="mt-1.5 flex flex-wrap items-center gap-1">
+            {CANVAS_QUICK_COMMANDS.map((item) => (
+              <button
+                key={item.command}
+                type="button"
+                onClick={() => submitCommand(item.command)}
+                className="rounded-full border border-[#E5E2DB] bg-[#FAF8F4] px-2 py-0.5 text-[10px] text-[#525866] hover:border-[#FF7545] hover:text-[#17191D]"
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
 
       <div className="flex items-stretch gap-2 overflow-x-auto pb-2">
         {shots.map((shot, idx) => {

@@ -85,7 +85,9 @@ import {
   type StoryAssetCard,
 } from "./creator-ade/asset-bible";
 import { ByosSlotStatusBar } from "./creator-ade/ByosSlotStatusBar";
+import { applyCanvasAgentCommand } from "./creator-ade/canvas-agent";
 import { ShotCanvasGraphView } from "./creator-ade/ShotCanvasGraphView";
+import { StoryMarketingDrawer } from "./creator-ade/StoryMarketingDrawer";
 import { loadChannelRules, type ChannelRulesProfile } from "./creator-ade/channel-rules";
 import {
   appendCheckpoint,
@@ -1518,6 +1520,48 @@ export function LiveCreatorFlowPage({
             traceEvents={traceEvents}
             onClearTrace={() => setTraceEvents([])}
           />
+          <StoryMarketingDrawer
+            primaryPlatform={primaryPlatform}
+            stylePack={stylePack}
+            shotCount={activeDurationTier.shotCount}
+            onApplyBundle={(bundle, modeLabel) => {
+              setDraftId(`project-${Date.now()}`);
+              setTopic(bundle.topic);
+              setPlan(bundle.plan);
+              setAssetBible(bundle.assetBible);
+              setShotBindings(bundle.shotBindings);
+              setAdeStage("review_script");
+              setBlockedReason(null);
+              setShotMedia({});
+              setAnchorImagePath(null);
+              setVideoResult(null);
+              setStoryboardViewMode("canvas");
+              setCheckpoints([
+                createCheckpoint({
+                  plan: bundle.plan,
+                  stage: "review_script",
+                  trigger: "plan_generated",
+                  label: `${modeLabel}初始快照`,
+                }),
+              ]);
+              setTraceEvents((prev) =>
+                appendTraceEvent(
+                  prev,
+                  createTraceEvent({
+                    phase: modeLabel,
+                    slot: "system",
+                    providerId: "story-marketing-importer",
+                    status: "ok",
+                    durationMs: 12,
+                    summary: `已生成 ${bundle.plan.shots.length} 镜 + ${bundle.assetBible.length} 张连镜资产卡`,
+                  }),
+                ),
+              );
+              setStatusNote(
+                `${modeLabel}完成！已自动提取 ${bundle.assetBible.length} 张资产卡并切换至「连镜视图」，可先核对正文再一键批量出图。`,
+              );
+            }}
+          />
 
           {/* 草稿抽屉条 */}
           {draftsOpen && (
@@ -2099,6 +2143,42 @@ export function LiveCreatorFlowPage({
                         }
                         onGenerateShot={(shot, idx) => {
                           void generateSingleShot(shot, idx, plan.shots.length);
+                        }}
+                        onRunCanvasCommand={(cmd) => {
+                          const res = applyCanvasAgentCommand(cmd, {
+                            shots: plan.shots,
+                            assetBible,
+                            shotBindings,
+                          });
+                          if (res.matched) {
+                            setCheckpoints((prev) =>
+                              appendCheckpoint(
+                                prev,
+                                createCheckpoint({
+                                  plan,
+                                  stage: adeStage,
+                                  trigger: "manual_save",
+                                  label: `指令前快照（${cmd.slice(0, 12)}）`,
+                                }),
+                              ),
+                            );
+                            setPlan({ ...plan, shots: res.shots });
+                            setShotBindings(res.shotBindings);
+                            setTraceEvents((prev) =>
+                              appendTraceEvent(
+                                prev,
+                                createTraceEvent({
+                                  phase: "画布指令执行",
+                                  slot: "system",
+                                  providerId: "canvas-agent",
+                                  status: "ok",
+                                  durationMs: 2,
+                                  summary: res.summary,
+                                }),
+                              ),
+                            );
+                          }
+                          setStatusNote(res.summary);
                         }}
                       />
                     ) : (

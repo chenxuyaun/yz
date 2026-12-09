@@ -18,6 +18,9 @@ import {
   extractInitialAssetBible,
   resolveShotVisualInput,
 } from "./asset-bible";
+import { applyCanvasAgentCommand } from "./canvas-agent";
+import { buildPlanFromStoryText, buildProductMarketingBundle } from "./story-marketing-importer";
+import { CREATOR_STYLE_PACKS } from "../creator-flow/style-packs";
 import { computeChineseTextDiff } from "./text-diff";
 import { executeProviderChain } from "./provider-registry";
 import { buildCreationKanbanColumns } from "./kanban-model";
@@ -389,5 +392,53 @@ describe("Creation ADE Foundation — Milestone 1 (task-machine & text-diff)", (
     expect(byAsset.referenceSource).toBe("asset_card");
     expect(byAsset.sourceImage).toBe("C:/assets/kettle.png");
     expect(byAsset.referenceLabel).toContain("铜制手冲壶");
+  });
+
+  it("executes Canvas Agent node commands (chain all, swap, bind asset, speed up)", () => {
+    const draft = makeLegacyDraft({ topic: "测试画布指令" });
+    const prop = createStoryAssetCard({ kind: "prop", name: "保温杯", visualPrompt: "白色磨砂保温杯" });
+    const baseState = { shots: draft.plan.shots, assetBible: [prop], shotBindings: {} };
+
+    const chained = applyCanvasAgentCommand("全片连镜", baseState);
+    expect(chained.matched).toBe(true);
+    expect(chained.shotBindings[draft.plan.shots[1].id].refShotId).toBe(draft.plan.shots[0].id);
+
+    const bound = applyCanvasAgentCommand("把道具卡绑定到第2、3镜", {
+      ...baseState,
+      shotBindings: chained.shotBindings,
+    });
+    expect(bound.matched).toBe(true);
+    expect(bound.shotBindings[draft.plan.shots[1].id].assetIds).toContain(prop.id);
+    expect(bound.shotBindings[draft.plan.shots[2].id].assetIds).toContain(prop.id);
+
+    const swapped = applyCanvasAgentCommand("交换第1和第2镜", baseState);
+    expect(swapped.matched).toBe(true);
+    expect(swapped.shots[0].id).toBe(draft.plan.shots[1].id);
+  });
+
+  it("imports story text and builds product marketing bundle with auto-bound product ref image", () => {
+    const storyRes = buildPlanFromStoryText({
+      title: "雨夜旧书店",
+      storyText: "暴雨夜里，老陈在旧书店角落翻出一本夹着车票的日记。泛黄纸页上写着十年前的一场约定。他合上书，推门走进雨里。",
+      primaryPlatform: "douyin",
+      stylePack: CREATOR_STYLE_PACKS[0],
+      shotCount: 4,
+    });
+    expect(storyRes.assetBible).toHaveLength(3);
+    expect(storyRes.plan.shots).toHaveLength(4);
+    expect(storyRes.shotBindings[storyRes.plan.shots[1].id].refShotId).toBe(storyRes.plan.shots[0].id);
+
+    const marketingRes = buildProductMarketingBundle({
+      productName: "钛金属手冲咖啡杯",
+      sellingPoints: "轻至85克、不串味、保温6小时",
+      productImagePath: "C:/shop/cup.jpg",
+      primaryPlatform: "xhs",
+      stylePack: CREATOR_STYLE_PACKS[0],
+    });
+    expect(marketingRes.assetBible[0].refImagePath).toBe("C:/shop/cup.jpg");
+    expect(marketingRes.plan.shots.length).toBe(5);
+    expect(marketingRes.shotBindings[marketingRes.plan.shots[1].id].assetIds).toContain(
+      marketingRes.assetBible[0].id,
+    );
   });
 });
