@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
   ArrowRight,
+  BarChart3,
   Bookmark,
   Camera,
   CheckCircle2,
@@ -24,6 +25,10 @@ import {
   X,
 } from "lucide-react";
 import { openDialog } from "../lib/api-base";
+import { listEditorialDecks } from "./editorial-studio/editorial-store";
+import { OpsAnalyticsDrawer } from "./ops-analytics/OpsAnalyticsDrawer";
+import { extractAnalyticsFromPageOrPaste } from "./ops-analytics/ops-analytics-parser";
+import type { OpsParsePreviewItem } from "./ops-analytics/ops-analytics-types";
 import { browserApi } from "./browser/browser-api";
 import { BrowserPublishQueuePanel } from "./browser/BrowserPublishQueuePanel";
 import { DesktopControlPanel } from "./browser/DesktopControlPanel";
@@ -87,6 +92,17 @@ export function LiveBrowserPage({
   const [draftBody, setDraftBody] = useState("");
   const [attachedFiles, setAttachedFiles] = useState<string[]>([]);
   const [sourceLabel, setSourceLabel] = useState("");
+
+  // 运营数据零风险读页抽屉（只读当前可见页面文字，绝不后台爬取）
+  const [opsDrawerOpen, setOpsDrawerOpen] = useState(false);
+  const [opsReadingPage, setOpsReadingPage] = useState(false);
+  const [opsIncomingPreview, setOpsIncomingPreview] = useState<{
+    items: OpsParsePreviewItem[];
+    sourceUrl?: string;
+    method: "deterministic" | "llm" | "none";
+    rawText?: string;
+  } | null>(null);
+  const effectiveObscured = obscured || opsDrawerOpen;
 
   // AI 浏览器自主执行状态
   const [goal, setGoal] = useState("");
@@ -194,7 +210,7 @@ export function LiveBrowserPage({
             const opened = await browserApi.openTab({
               url: "https://creator.xiaohongshu.com/publish/publish",
               bounds: b ?? undefined,
-              show: !obscured,
+              show: !effectiveObscured,
             });
             setBrowserState(opened);
           }
@@ -202,12 +218,12 @@ export function LiveBrowserPage({
         .catch((err) => setErrorMsg(err instanceof Error ? err.message : String(err)));
     }, 120);
     return () => window.clearTimeout(timer);
-  }, [active, isDesktop, incomingHandoff, measureHostBounds, obscured]);
+  }, [active, isDesktop, incomingHandoff, measureHostBounds, effectiveObscured]);
 
-  // 视图显隐与弹层避让：切走页面或打开 Ctrl+K / 快门弹窗时立即隐藏原生子 WebView2
+  // 视图显隐与弹层避让：切走页面或打开 Ctrl+K / 运营复盘抽屉时立即隐藏原生子 WebView2
   useEffect(() => {
     if (!isDesktop) return;
-    const shouldShow = active && !obscured && !browserState.detached;
+    const shouldShow = active && !effectiveObscured && !browserState.detached;
     void browserApi
       .setVisible(shouldShow)
       .then((st) => {
@@ -217,7 +233,7 @@ export function LiveBrowserPage({
         }
       })
       .catch(() => {});
-  }, [active, obscured, browserState.detached, isDesktop, syncBoundsToNative]);
+  }, [active, effectiveObscured, browserState.detached, isDesktop, syncBoundsToNative]);
 
   // 监听内嵌容器尺寸变化，实时同步原生 WebView2 位置与大小
   useEffect(() => {
@@ -333,6 +349,42 @@ export function LiveBrowserPage({
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : String(err));
     } finally {
+      setBusyMsg("");
+    }
+  };
+
+  // 一键被动读取当前已打开页面的可见运营数据（不发任何额外平台请求、不抓 Cookie）
+  const handleReadCurrentPageAnalytics = async () => {
+    setErrorMsg("");
+    if (!isDesktop) {
+      setOpsIncomingPreview(null);
+      setOpsDrawerOpen(true);
+      return;
+    }
+    setOpsReadingPage(true);
+    setBusyMsg("正在读取当前可见页面的运营指标（零额外请求）…");
+    try {
+      const [snap, decks] = await Promise.all([browserApi.snapshot(), listEditorialDecks()]);
+      setSnapshot(snap);
+      const parsed = await extractAnalyticsFromPageOrPaste({
+        rawText: snap.textSummary,
+        platformHint: "auto",
+        source: "browser-page",
+        sourceUrl: snap.url,
+        decks,
+        allowLlmFallback: true,
+      });
+      setOpsIncomingPreview({
+        items: parsed.items,
+        sourceUrl: snap.url,
+        method: parsed.method,
+        rawText: snap.textSummary,
+      });
+      setOpsDrawerOpen(true);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+    } finally {
+      setOpsReadingPage(false);
       setBusyMsg("");
     }
   };
@@ -735,6 +787,20 @@ export function LiveBrowserPage({
             <ExternalLink className="h-3.5 w-3.5" />
             <span>系统浏览器</span>
           </button>
+          <button
+            type="button"
+            disabled={opsReadingPage}
+            onClick={() => void handleReadCurrentPageAnalytics()}
+            className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg border border-[#FF7545]/45 bg-[#FFF6F2] px-2.5 text-[11.5px] font-medium text-[#C84A1E] transition hover:bg-[#FFECE4] disabled:opacity-50"
+            title="打开公众号「内容分析」或小红书「笔记分析」页面后点击：只读当前可见页面，0 封号风险"
+          >
+            {opsReadingPage ? (
+              <LoaderCircle className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <BarChart3 className="h-3.5 w-3.5" />
+            )}
+            <span>读取当前页数据</span>
+          </button>
         </div>
 
         {/* 快捷创作/发版平台书签栏 */}
@@ -832,7 +898,7 @@ export function LiveBrowserPage({
               </div>
             ) : (
               <div className="pointer-events-none text-[12px] text-ink-3">
-                {obscured ? "弹窗显示中，内置浏览器已自动避让层级…" : "正在加载内置浏览器视图…"}
+                {effectiveObscured ? "弹窗显示中，内置浏览器已自动避让层级…" : "正在加载内置浏览器视图…"}
               </div>
             )}
           </div>
@@ -1291,6 +1357,12 @@ export function LiveBrowserPage({
           )}
         </aside>
       </div>
+      <OpsAnalyticsDrawer
+        open={opsDrawerOpen}
+        onClose={() => setOpsDrawerOpen(false)}
+        initialTab="import"
+        incomingPreview={opsIncomingPreview}
+      />
     </div>
   );
 }

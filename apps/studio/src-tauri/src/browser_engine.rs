@@ -511,7 +511,14 @@ const SNAPSHOT_JS: &str = r#"(() => {
       disabled: Boolean(el.disabled || el.getAttribute('aria-disabled') === 'true')
     });
   }
-  const bodyText = (document.body ? (document.body.innerText || '') : '').replace(/\s+/g, ' ').trim();
+  const rawBody = document.body ? (document.body.innerText || '') : '';
+  const bodyText = rawBody
+    .replace(/\r\n/g, '\n')
+    .replace(/[ \f\v]+/g, ' ')
+    .replace(/\t+/g, '\t')
+    .replace(/[ ]*\n[ ]*/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
   const low = bodyText.toLowerCase();
   const hasCaptchaOrVerify =
     /验证码|滑块验证|人机验证|安全验证|拖动滑块|点选文字|captcha|recaptcha|turnstile|verify you are human|are you a robot/i.test(bodyText) ||
@@ -522,7 +529,7 @@ const SNAPSHOT_JS: &str = r#"(() => {
   return {
     url: location.href,
     title: document.title || location.hostname || '新标签页',
-    textSummary: bodyText.slice(0, 3200),
+    textSummary: bodyText.slice(0, 8000),
     hasCaptchaOrVerify,
     hasLoginPrompt,
     elements

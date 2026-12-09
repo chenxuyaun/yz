@@ -7,6 +7,7 @@
  * 5. rewriteSingleEditorialPage：局部精修单页，不碰其他页。
  */
 import { chatComplete } from "../../lib/api-chat";
+import { formatChannelRulesForPrompt, loadChannelRules } from "../creator-ade/channel-rules";
 import { BUILTIN_COMPLIANCE_RULES } from "../creator-flow/compliance-checker";
 import { cleanLocalAiCliches, researchTopicFacts } from "../creator-flow/script-planner";
 import {
@@ -123,6 +124,7 @@ export function buildFallbackAngles(topic: string): EditorialAngleProposal[] {
 export async function proposeEditorialAngles(
   topic: string,
   extraContext?: string,
+  options?: { opsContext?: string; useChannelRules?: boolean },
 ): Promise<{ angles: EditorialAngleProposal[]; factSummary: string }> {
   const cleanTopic = topic.trim();
   const kind = detectEditorialContentKind(cleanTopic);
@@ -132,6 +134,8 @@ export async function proposeEditorialAngles(
     items: [],
     summaryText: "",
   }));
+  const channelRulesBlock =
+    options?.useChannelRules === false ? "" : formatChannelRulesForPrompt(loadChannelRules());
 
   const sys = [
     "你是《纽约客》/《单读》/ 顶刊级小红书视觉主编，擅长把新闻事件写成有温度的杂志专题，或把干货做成高审美信息图。",
@@ -148,6 +152,8 @@ export async function proposeEditorialAngles(
     `主题：${cleanTopic}`,
     extraContext?.trim() ? `补充素材：\n${extraContext.trim().slice(0, 800)}` : "",
     research.summaryText ? `已核实的实时参考资料：\n${research.summaryText}` : "",
+    channelRulesBlock,
+    options?.opsContext?.trim() || "",
     "请直接输出 3 个差异化切入角的 JSON 数组：",
   ]
     .filter(Boolean)
@@ -428,9 +434,13 @@ export async function generateEditorialDeckFromAngle(input: {
   angle: EditorialAngleProposal;
   extraContext?: string;
   factSummary?: string;
+  opsContext?: string;
+  useChannelRules?: boolean;
 }): Promise<{ deck: EditorialDeck; usedFallback: boolean }> {
   const cleanTopic = input.topic.trim();
   const kind = detectEditorialContentKind(cleanTopic, input.angle.tag);
+  const channelRulesBlock =
+    input.useChannelRules === false ? "" : formatChannelRulesForPrompt(loadChannelRules());
 
   const layoutGuide =
     kind === "story-news"
@@ -496,6 +506,8 @@ export async function generateEditorialDeckFromAngle(input: {
     `选定切入角：${input.angle.tag} — ${input.angle.coverTitle.replace(/\n/g, " ")}（${input.angle.hook}）`,
     input.extraContext?.trim() ? `补充素材：\n${input.extraContext.trim().slice(0, 1200)}` : "",
     input.factSummary?.trim() ? `【实时查证资料（请严格基于这些事实撰写）】：\n${input.factSummary.trim()}` : "",
+    channelRulesBlock,
+    input.opsContext?.trim() || "",
     "请严格按 === PAGE 1 === 至 === POST === 格式直接输出：",
   ]
     .filter(Boolean)

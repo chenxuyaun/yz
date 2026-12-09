@@ -74,6 +74,9 @@ import {
   type EditorialDeck,
   type EditorialLayoutId,
 } from "./editorial-studio/editorial-types";
+import { computeOpsDiagnostics } from "./ops-analytics/ops-analytics-analyzer";
+import { listOpsRecords, OPS_ANALYTICS_UPDATED_EVENT } from "./ops-analytics/ops-analytics-store";
+import type { OpsAnalyticsRecord } from "./ops-analytics/ops-analytics-types";
 
 interface LiveEditorialStudioPageProps {
   active: boolean;
@@ -118,6 +121,19 @@ export function LiveEditorialStudioPage({
   const [proposingAngles, setProposingAngles] = useState(false);
   const [angles, setAngles] = useState<EditorialAngleProposal[]>([]);
   const [factSummary, setFactSummary] = useState("");
+  const [opsRecords, setOpsRecords] = useState<OpsAnalyticsRecord[]>([]);
+  const [useOpsFeedback, setUseOpsFeedback] = useState(true);
+
+  useEffect(() => {
+    const syncOps = () => {
+      void listOpsRecords().then(setOpsRecords);
+    };
+    syncOps();
+    window.addEventListener(OPS_ANALYTICS_UPDATED_EVENT, syncOps);
+    return () => window.removeEventListener(OPS_ANALYTICS_UPDATED_EVENT, syncOps);
+  }, []);
+
+  const opsDiagnostics = useMemo(() => computeOpsDiagnostics(opsRecords), [opsRecords]);
   const [buildingDeck, setBuildingDeck] = useState(false);
 
   // 当前页局部精修 & 配图 & 导出状态
@@ -225,7 +241,9 @@ export function LiveEditorialStudioPage({
     setProposingAngles(true);
     setAngles([]);
     try {
-      const res = await proposeEditorialAngles(clean, extraMaterial);
+      const res = await proposeEditorialAngles(clean, extraMaterial, {
+        opsContext: useOpsFeedback ? opsDiagnostics.promptDirective : "",
+      });
       setAngles(res.angles);
       setFactSummary(res.factSummary);
     } finally {
@@ -243,18 +261,24 @@ export function LiveEditorialStudioPage({
         angle,
         extraContext: extraMaterial,
         factSummary,
+        opsContext: useOpsFeedback ? opsDiagnostics.promptDirective : "",
       });
+      const topOpsStyleId = useOpsFeedback ? opsDiagnostics.topStyles[0]?.handrawStyleId : undefined;
+      const finalDeck: EditorialDeck =
+        topOpsStyleId && getStyleResource(topOpsStyleId)
+          ? { ...created, handrawStyleId: topOpsStyleId }
+          : created;
       dirtyRef.current = true;
-      setDeck(created);
+      setDeck(finalDeck);
       setActiveIndex(0);
       setOpenDrawer("none");
-      const saved = await saveEditorialDeck(created);
+      const saved = await saveEditorialDeck(finalDeck);
       setSavedDecks(saved);
       onDecksChangedRef.current?.();
       showToast(
         usedFallback
           ? "对话模型返回超时，已基于查证事实生成基础专题页（可点右侧局部重写润色）。"
-          : `${created.pages.length} 页杂志图文已生成，点击任意一页即可直接微调。`,
+          : `${finalDeck.pages.length} 页杂志图文已生成${topOpsStyleId ? `（已预选历史高表现画风 ${topOpsStyleId}）` : ""}，点击任意一页即可直接微调。`,
       );
     } finally {
       setBuildingDeck(false);
@@ -293,18 +317,21 @@ export function LiveEditorialStudioPage({
 
   const activeHandrawStyle = resolveHandrawStyle(deck.handrawStyleId);
 
-  // 右侧 6 格快捷画风条：用户收藏的招牌画风自动置顶，固定账号视觉 IP
+  // 右侧 6 格快捷画风条：收藏招牌画风置顶，其次自动推举真实运营数据高表现画风
   const quickHandrawStyles = useMemo(() => {
     const pinned = favStyleIds
       .map((id) => getStyleResource(id))
       .filter((s): s is NonNullable<typeof s> => Boolean(s));
+    const opsWinners = opsDiagnostics.topStyles
+      .map((item) => getStyleResource(item.handrawStyleId))
+      .filter((s): s is NonNullable<typeof s> => Boolean(s));
     const merged = [...pinned];
-    for (const s of CURATED_HANDRAW_STYLES) {
+    for (const s of [...opsWinners, ...CURATED_HANDRAW_STYLES]) {
       if (!merged.some((m) => m.id === s.id)) merged.push(s);
       if (merged.length >= 6) break;
     }
     return merged.slice(0, 6);
-  }, [favStyleIds]);
+  }, [favStyleIds, opsDiagnostics.topStyles]);
 
   const postComplianceHits = useMemo(() => scanEditorialPostCompliance(deck), [deck]);
 
@@ -727,6 +754,49 @@ export function LiveEditorialStudioPage({
               placeholder="可选：粘贴你自己的真实经历、产品卖点或参考资料（有真实细节会更像大V写的）"
               className="mt-2 w-full rounded-xl border border-[#ECE8E0] bg-[#FAF8F4] px-3 py-2 text-[12px] outline-none focus:border-[#17191D] focus:bg-white"
             />
+
+            {/* 运营复盘战绩自动反哺条 */}
+            <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#EFECE5] bg-[#FAF8F4] px-3 py-2 text-[11.5px]">
+              {opsDiagnostics.totalRecords > 0 ? (
+                <>
+                  <label className="flex cursor-pointer items-center gap-2 text-[#17191D]">
+                    <input
+                      type="checkbox"
+                      checked={useOpsFeedback}
+                      onChange={(e) => setUseOpsFeedback(e.target.checked)}
+                      className="h-3.5 w-3.5 accent-[#17191D]"
+                    />
+                    <span className="font-medium">
+                      参考本账号 {opsDiagnostics.totalRecords} 篇真实运营数据（公众号 {opsDiagnostics.wechat.count} · 小红书 {opsDiagnostics.xhs.count}）
+                    </span>
+                  </label>
+                  <div className="flex flex-wrap items-center gap-2 text-[#616672]">
+                    {opsDiagnostics.keyTakeaways[0] && (
+                      <span className="truncate max-w-[340px]" title={opsDiagnostics.keyTakeaways.join("；")}>
+                        {opsDiagnostics.keyTakeaways[0]}
+                      </span>
+                    )}
+                    {opsDiagnostics.topStyles[0] && getStyleResource(opsDiagnostics.topStyles[0].handrawStyleId) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const sid = opsDiagnostics.topStyles[0].handrawStyleId;
+                          updateDeck((p) => ({ ...p, handrawStyleId: sid }));
+                          showToast(`已切换为历史高表现画风 ${sid}`);
+                        }}
+                        className="rounded-full bg-[#FFF0E8] px-2.5 py-0.5 text-[11px] font-medium text-[#C84A1E] hover:bg-[#FFE3D4]"
+                      >
+                        套用高表现画风 {opsDiagnostics.topStyles[0].handrawStyleId}
+                      </button>
+                    )}
+                  </div>
+                </>
+              ) : (
+                <span className="text-[#777B83]">
+                  尚无运营复盘数据 · 打开「04 平台发布」点「读取当前页数据」或去「03 作品资产 → 运营复盘」导入后，构思时将自动参考你的真实战绩
+                </span>
+              )}
+            </div>
 
             {angles.length > 0 && (
               <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-3">

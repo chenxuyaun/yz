@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowUpRight,
+  BarChart3,
   BookOpen,
   Clapperboard,
   FileText,
@@ -36,6 +37,9 @@ import { CreationKanbanBoard } from "./creator-ade/CreationKanbanBoard";
 import { EditorialCardPoster } from "./editorial-studio/EditorialCardPoster";
 import { deleteEditorialDeck, listEditorialDecks } from "./editorial-studio/editorial-store";
 import { EDITORIAL_THEMES, type EditorialDeck } from "./editorial-studio/editorial-types";
+import { OpsAnalyticsDrawer } from "./ops-analytics/OpsAnalyticsDrawer";
+import { listOpsRecords, OPS_ANALYTICS_UPDATED_EVENT } from "./ops-analytics/ops-analytics-store";
+import { formatRecordInlineBadge, type OpsAnalyticsRecord } from "./ops-analytics/ops-analytics-types";
 import { runBacklogBatchPlan, type BatchPlanProgress } from "./creator-ade/batch-planner";
 import {
   deleteCreatorFlowDraft,
@@ -172,6 +176,10 @@ export function LiveWorksPage({
 }: Props) {
   const [snapshot, setSnapshot] = useState<CrossMediaWorkspaceSnapshot | null>(null);
   const [editorialDecks, setEditorialDecks] = useState<EditorialDeck[]>([]);
+  const [opsRecords, setOpsRecords] = useState<OpsAnalyticsRecord[]>([]);
+  const [opsDrawerOpen, setOpsDrawerOpen] = useState(false);
+  const [opsDrawerTab, setOpsDrawerTab] = useState<"overview" | "import" | "manual">("overview");
+  const [opsPreselectedDeck, setOpsPreselectedDeck] = useState<EditorialDeck | null>(null);
   const [creatorDrafts, setCreatorDrafts] = useState<CreatorFlowDraftRecord[]>([]);
   const [draftViewMode, setDraftViewMode] = useState<"kanban" | "grid">("kanban");
   const [batchPlanning, setBatchPlanning] = useState(false);
@@ -185,14 +193,16 @@ export function LiveWorksPage({
 
   const load = useCallback(async () => {
     try {
-      const [next, drafts, decks] = await Promise.all([
+      const [next, drafts, decks, ops] = await Promise.all([
         loadCrossMediaWorkspace(),
         listCreatorFlowDrafts(),
         listEditorialDecks(),
+        listOpsRecords(),
       ]);
       setSnapshot(next);
       setCreatorDrafts(drafts);
       setEditorialDecks(decks);
+      setOpsRecords(ops);
       onCountChange?.(next.works.length + drafts.length + decks.length);
       setError("");
     } catch (cause) {
@@ -210,14 +220,28 @@ export function LiveWorksPage({
   }, [load]);
 
   useEffect(() => {
+    const syncOps = () => {
+      void listOpsRecords().then(setOpsRecords);
+    };
+    window.addEventListener(OPS_ANALYTICS_UPDATED_EVENT, syncOps);
+    return () => window.removeEventListener(OPS_ANALYTICS_UPDATED_EVENT, syncOps);
+  }, []);
+
+  useEffect(() => {
     if (!active) return;
     let alive = true;
-    Promise.all([loadCrossMediaWorkspace(), listCreatorFlowDrafts(), listEditorialDecks()])
-      .then(([next, drafts, decks]) => {
+    Promise.all([
+      loadCrossMediaWorkspace(),
+      listCreatorFlowDrafts(),
+      listEditorialDecks(),
+      listOpsRecords(),
+    ])
+      .then(([next, drafts, decks, ops]) => {
         if (!alive) return;
         setSnapshot(next);
         setCreatorDrafts(drafts);
         setEditorialDecks(decks);
+        setOpsRecords(ops);
         setError("");
         onCountChange?.(next.works.length + drafts.length + decks.length);
       })
@@ -269,6 +293,23 @@ export function LiveWorksPage({
           </p>
         </div>
         <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              setOpsPreselectedDeck(null);
+              setOpsDrawerTab("overview");
+              setOpsDrawerOpen(true);
+            }}
+            className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[#FF7545]/45 bg-[#FFF6F2] px-3.5 text-[12.5px] font-medium text-[#C84A1E] transition hover:bg-[#FFECE4]"
+          >
+            <BarChart3 className="h-3.5 w-3.5" />
+            运营复盘
+            {opsRecords.length > 0 && (
+              <span className="rounded-full bg-[#FF7545] px-1.5 py-0.2 text-[10px] font-bold text-white">
+                {opsRecords.length}
+              </span>
+            )}
+          </button>
           <button
             type="button"
             onClick={() => void refresh()}
@@ -381,11 +422,37 @@ export function LiveWorksPage({
                               已导出 {deckItem.lastExportedFiles.length} 张 PNG
                             </span>
                           ) : null}
+                          {opsRecords
+                            .filter((r) => r.deckId === deckItem.id)
+                            .slice(0, 2)
+                            .map((rec) => (
+                              <div
+                                key={rec.id}
+                                className="mt-1 truncate rounded-md bg-[#FAF8F4] px-1.5 py-0.5 text-[10.5px] font-medium text-[#525866]"
+                                title={formatRecordInlineBadge(rec)}
+                              >
+                                {formatRecordInlineBadge(rec)}
+                              </div>
+                            ))}
                         </div>
                       </div>
                       <div className="mt-2.5 flex items-center justify-between border-t border-[#F0ECE4] pt-2 text-[11px] text-[#8C93A4]">
                         <span>{new Date(deckItem.updatedAt).toLocaleDateString()}</span>
                         <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setOpsPreselectedDeck(deckItem);
+                              setOpsDrawerTab("manual");
+                              setOpsDrawerOpen(true);
+                            }}
+                            className="inline-flex items-center gap-1 rounded-md border border-[#E7E3DA] bg-[#FAF8F4] px-2 py-0.5 text-[10.5px] font-medium text-[#525866] hover:border-[#FF7545]/50 hover:text-[#C84A1E]"
+                            title="记录这套图文在公众号或小红书的真实运营数据"
+                          >
+                            <BarChart3 className="h-3 w-3" />
+                            记数据
+                          </button>
                           <button
                             type="button"
                             onClick={(e) => {
@@ -642,6 +709,13 @@ export function LiveWorksPage({
           ) : null}
         </div>
       </div>
+      <OpsAnalyticsDrawer
+        open={opsDrawerOpen}
+        onClose={() => setOpsDrawerOpen(false)}
+        initialTab={opsDrawerTab}
+        preselectedDeck={opsPreselectedDeck}
+        onRecordsChanged={setOpsRecords}
+      />
     </section>
   );
 }
