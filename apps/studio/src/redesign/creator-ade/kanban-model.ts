@@ -43,12 +43,24 @@ const KANBAN_COLUMN_DEFS: Array<{
 ];
 
 /**
- * 将本地草稿列表转化为 Creation Kanban 4 列视图，自动过滤空白默认演示草稿并按更新时间倒序排列。
+ * 将本地草稿列表转化为 Creation Kanban 4 列视图，支持关键词实时过滤、自动剔除空白演示草稿并按更新时间倒序排列。
  */
-export function buildCreationKanbanColumns(drafts: CreatorFlowDraftRecord[]): KanbanColumnView[] {
+export function buildCreationKanbanColumns(
+  drafts: CreatorFlowDraftRecord[],
+  query = "",
+): KanbanColumnView[] {
+  const q = query.trim().toLowerCase();
   const tasks = drafts
     .filter((d) => !isBlankDemoDraft(d))
     .map((d) => migrateLegacyDraftToTask(d))
+    .filter((t) => {
+      if (!q) return true;
+      return (
+        t.topic.toLowerCase().includes(q) ||
+        (t.summary ?? "").toLowerCase().includes(q) ||
+        CREATION_STAGE_META[t.stage].label.toLowerCase().includes(q)
+      );
+    })
     .sort((a, b) => b.updatedAt - a.updatedAt);
 
   return KANBAN_COLUMN_DEFS.map((col) => ({

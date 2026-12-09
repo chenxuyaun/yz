@@ -1,16 +1,18 @@
 import { useMemo } from "react";
-import { ArrowRight, FolderOpen, Trash2 } from "lucide-react";
+import { ArrowRight, CheckCircle2, FolderOpen, Trash2 } from "lucide-react";
 import type { CreatorFlowDraftRecord } from "../creator-flow/creator-flow-store";
 import { revealVideo } from "../../lib/api-video";
 import { saiosAssetUrl } from "../../saios/saios-api";
-import { CREATION_STAGE_META } from "./contracts";
+import { CREATION_STAGE_META, type CreationStage } from "./contracts";
 import { buildCreationKanbanColumns } from "./kanban-model";
 
 interface CreationKanbanBoardProps {
   drafts: CreatorFlowDraftRecord[];
+  query?: string;
   onOpenDraft?: (draftId: string) => void;
   onPublishDraft?: (draft: CreatorFlowDraftRecord) => void;
   onDeleteDraft?: (draftId: string) => void;
+  onChangeStage?: (draft: CreatorFlowDraftRecord, nextStage: CreationStage) => void;
 }
 
 /**
@@ -19,11 +21,13 @@ interface CreationKanbanBoardProps {
  */
 export function CreationKanbanBoard({
   drafts,
+  query = "",
   onOpenDraft,
   onPublishDraft,
   onDeleteDraft,
+  onChangeStage,
 }: CreationKanbanBoardProps) {
-  const columns = useMemo(() => buildCreationKanbanColumns(drafts), [drafts]);
+  const columns = useMemo(() => buildCreationKanbanColumns(drafts, query), [drafts, query]);
 
   return (
     <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
@@ -116,6 +120,17 @@ export function CreationKanbanBoard({
                       </div>
 
                       <div className="flex items-center gap-1.5">
+                        {onChangeStage && task.sourceDraft && task.stage === "ready_to_publish" && (
+                          <button
+                            type="button"
+                            onClick={() => onChangeStage(task.sourceDraft!, "published")}
+                            title="标记为已发布复盘"
+                            className="inline-flex h-7 items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2 text-[10.5px] font-medium text-emerald-700 hover:bg-emerald-100"
+                          >
+                            <CheckCircle2 className="h-3 w-3" />
+                            <span>已发布</span>
+                          </button>
+                        )}
                         {onOpenDraft && (
                           <button
                             type="button"

@@ -154,6 +154,9 @@ describe("Creation ADE Foundation — Milestone 1 (task-machine & text-diff)", (
     expect(cols[1].tasks.map((t) => t.topic)).toEqual(["选题B：待审稿"]);
     expect(cols[2].tasks.map((t) => t.topic)).toEqual(["选题C：制作中"]);
     expect(cols[3].tasks.map((t) => t.topic)).toEqual(["选题D2：新成品", "选题D1：旧成品"]);
+
+    const filtered = buildCreationKanbanColumns([backlog, reviewScript, producing, readyOld, readyNew], "新成品");
+    expect(filtered.flatMap((c) => c.tasks).map((t) => t.topic)).toEqual(["选题D2：新成品"]);
   });
 
   it("computes exact xfade-compensated shot durations with zero cumulative audio/subtitle drift", () => {

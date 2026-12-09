@@ -1,6 +1,7 @@
 import { inTauri, invoke } from "../../lib/api-base";
 import { chatComplete } from "../../lib/api-chat";
 import type { VideoMotion } from "../../lib/api-video";
+import { executeProviderChain } from "../creator-ade/provider-registry";
 import type { AiDirectorProfile } from "./ai-directors";
 import type { CreatorPlatformId } from "./platform-presets";
 import { getPlatformPreset } from "./platform-presets";
@@ -548,51 +549,94 @@ export async function draftGroundedArticle(input: {
   }
 }
 
+export const DEFAULT_DESLOP_ENDPOINT = "http://172.168.10.160:18760/v1/deslop";
+export const BYOS_DESLOP_STORAGE_KEY = "yuncai:byos-deslop-url:v1";
+
+export function getConfiguredDeslopEndpoint(): string {
+  try {
+    const saved = localStorage.getItem(BYOS_DESLOP_STORAGE_KEY)?.trim();
+    if (saved) return saved;
+  } catch {
+    // ignore storage access errors in non-browser tests
+  }
+  return DEFAULT_DESLOP_ENDPOINT;
+}
+
 /**
- * 第 3 步：去 AI 味精修——优先调用 160 服务器上的 ronghua 去 AI 味微调模型，
- * 不可达时自动降级为独立去 AI 味 LLM 润色 + 本地禁词清理。
+ * 第 3 步：去 AI 味精修——通过 BYOS `executeProviderChain` 依次尝试：
+ * 1) 160 服务器去 AI 味接口（支持用户在顶部 ADE 槽位栏实时自定义地址）；
+ * 2) 模型中心对话模型去 AI 味润色；
+ * 3) 本地确定性反套话清理。
  */
 export async function deslopArticleText(
   article: string,
   director?: AiDirectorProfile,
-): Promise<{ text: string; engine: "ronghua-160" | "llm-deslop" | "local" }> {
+  overrideEndpoint?: string,
+): Promise<{ text: string; engine: "ronghua-160" | "llm-deslop" | "local"; fallbackReason?: string }> {
   const cleanIn = article.trim();
   if (!cleanIn) return { text: "", engine: "local" };
 
-  if (inTauri) {
-    try {
-      const res = await invoke<{ ok?: boolean; rewritten?: string; model?: string }>("creator_deslop_text", {
-        text: cleanIn,
-        mode: "short_video",
-      });
-      const rewritten = String(res?.rewritten ?? "").trim();
-      if (res?.ok && rewritten.length >= Math.max(20, Math.floor(cleanIn.length * 0.45))) {
-        return { text: cleanLocalAiCliches(rewritten), engine: "ronghua-160" };
-      }
-    } catch {
-      // 160 服务离线或超时时降级到对话模型精修
-    }
-  }
+  const endpoint = overrideEndpoint?.trim() || getConfiguredDeslopEndpoint();
+  const res = await executeProviderChain<string, { text: string; engine: "ronghua-160" | "llm-deslop" | "local" }>(
+    "deslop",
+    cleanIn,
+    [
+      {
+        id: "ronghua-160",
+        label: "160 去 AI 味服务",
+        timeoutMs: 32_000,
+        run: async (text) => {
+          if (!inTauri) throw new Error("非桌面端跳过内网 160 槽位");
+          const resp = await invoke<{ ok?: boolean; rewritten?: string }>("creator_deslop_text", {
+            text,
+            mode: "short_video",
+            endpoint,
+          });
+          const rewritten = String(resp?.rewritten ?? "").trim();
+          if (!resp?.ok || rewritten.length < Math.max(20, Math.floor(text.length * 0.45))) {
+            throw new Error("160 返回内容过短或失败");
+          }
+          return { text: cleanLocalAiCliches(rewritten), engine: "ronghua-160" };
+        },
+      },
+      {
+        id: "llm-deslop",
+        label: "模型中心去 AI 味润色",
+        timeoutMs: 28_000,
+        run: async (text) => {
+          const sys = [
+            "你是资深中文编辑，专门负责给文章【去 AI 味】。",
+            "规则：只保留事实、具体场景和观点；删掉所有套话（的背后是、情绪出口、真正改变的是、值得注意的是、归根结底、建议收藏、抄作业、刻意排比、强行升华）；把书面腔改成自然、克制、有呼吸感的人话。",
+            director?.bannedCliches?.length ? `严禁出现：${director.bannedCliches.join("、")}。` : "",
+            "保持原文事实与篇幅基本一致，直接输出改写后的正文，不要解释。",
+          ]
+            .filter(Boolean)
+            .join("\n");
+          const reply = await chatComplete(`请对下面这段口播稿做去 AI 味改写：\n\n${text}`, sys);
+          const out = reply?.text?.replace(/^```[\s\S]*?\n|```$/g, "").trim();
+          if (!out || out.length < Math.max(20, Math.floor(text.length * 0.45))) {
+            throw new Error("对话模型未返回有效精修稿");
+          }
+          return { text: cleanLocalAiCliches(out), engine: "llm-deslop" };
+        },
+      },
+      {
+        id: "local",
+        label: "本地反套话规则",
+        timeoutMs: 1000,
+        run: async (text) => ({ text: cleanLocalAiCliches(text), engine: "local" }),
+      },
+    ],
+  );
 
-  try {
-    const sys = [
-      "你是资深中文编辑，专门负责给文章【去 AI 味】。",
-      "规则：只保留事实、具体场景和观点；删掉所有套话（的背后是、情绪出口、真正改变的是、值得注意的是、归根结底、建议收藏、抄作业、刻意排比、强行升华）；把书面腔改成自然、克制、有呼吸感的人话。",
-      director?.bannedCliches?.length ? `严禁出现：${director.bannedCliches.join("、")}。` : "",
-      "保持原文事实与篇幅基本一致，直接输出改写后的正文，不要解释。",
-    ]
-      .filter(Boolean)
-      .join("\n");
-    const reply = await chatComplete(`请对下面这段口播稿做去 AI 味改写：\n\n${cleanIn}`, sys);
-    const out = reply?.text?.replace(/^```[\s\S]*?\n|```$/g, "").trim();
-    if (out && out.length >= Math.max(20, Math.floor(cleanIn.length * 0.45))) {
-      return { text: cleanLocalAiCliches(out), engine: "llm-deslop" };
-    }
-  } catch {
-    // fall back to local regex cleanup
+  if (res.ok && res.data) {
+    return {
+      text: res.data.text,
+      engine: res.data.engine,
+      fallbackReason: res.fallbackReason,
+    };
   }
-
-  return { text: cleanLocalAiCliches(cleanIn), engine: "local" };
+  return { text: cleanLocalAiCliches(cleanIn), engine: "local", fallbackReason: res.fallbackReason };
 }
 
 /**

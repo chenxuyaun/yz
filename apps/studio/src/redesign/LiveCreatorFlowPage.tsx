@@ -76,7 +76,9 @@ import {
 } from "./creator-flow/style-packs";
 import { AI_DIRECTORS, getAiDirectorById } from "./creator-flow/ai-directors";
 import { ByosSlotStatusBar } from "./creator-ade/ByosSlotStatusBar";
+import type { CreationStage } from "./creator-ade/contracts";
 import { ScriptDiffReviewPanel } from "./creator-ade/ScriptDiffReviewPanel";
+import { inferStageFromLegacyDraft } from "./creator-ade/task-machine";
 import { synthesizeCreatorVoiceover } from "./creator-flow/tts-voiceover";
 import { scoreCreatorPlan } from "./creator-flow/viral-scorer";
 
@@ -205,6 +207,7 @@ export function LiveCreatorFlowPage({
 }) {
   // 项目与草稿
   const [draftId, setDraftId] = useState<string>(() => `project-${Date.now()}`);
+  const [adeStage, setAdeStage] = useState<CreationStage>("backlog");
   const [drafts, setDrafts] = useState<CreatorFlowDraftRecord[]>([]);
   const [draftsOpen, setDraftsOpen] = useState(false);
   const [autoSaveLabel, setAutoSaveLabel] = useState<string>("");
@@ -338,6 +341,7 @@ export function LiveCreatorFlowPage({
     ].filter(Boolean);
 
     setDraftId(`project-${Date.now()}`);
+    setAdeStage("backlog");
     setTopic(cleanTitle);
     setTopicSummary(summaryParts.join(" · "));
     const mapped: "douyin" | "xhs" = incomingTopic.platform === "xiaohongshu" ? "xhs" : "douyin";
@@ -370,6 +374,7 @@ export function LiveCreatorFlowPage({
 
   const restoreDraftRecord = useCallback((found: CreatorFlowDraftRecord) => {
     setDraftId(found.id);
+    setAdeStage(inferStageFromLegacyDraft(found));
     setTopic(found.topic);
     setTopicSummary(found.plan.coverSubtitle || "");
     setPrimaryPlatform(found.primaryPlatform === "xhs" ? "xhs" : "douyin");
@@ -431,6 +436,7 @@ export function LiveCreatorFlowPage({
         stylePackId,
         subjectLock,
         anchorFirstImage,
+        adeStage,
         plan,
         shotImages,
         shotVideos,
@@ -447,6 +453,7 @@ export function LiveCreatorFlowPage({
     }, 1800);
     return () => window.clearTimeout(timer);
   }, [
+    adeStage,
     anchorFirstImage,
     anchorImagePath,
     draftId,
@@ -556,6 +563,7 @@ export function LiveCreatorFlowPage({
         },
       });
       setPlan(next);
+      setAdeStage("review_script");
       setUndoCompliancePlan(null);
       setShotMedia({});
       setAnchorImagePath(null);
@@ -633,6 +641,7 @@ export function LiveCreatorFlowPage({
         deslopEngine: plan.deslopEngine,
       });
       setPlan(next);
+      setAdeStage("producing");
       setShotMedia({});
       setAnchorImagePath(null);
       setVideoResult(null);
@@ -845,6 +854,9 @@ export function LiveCreatorFlowPage({
 
     setGeneratingBatch(false);
     setBatchProgress(null);
+    if (okCount > 0) {
+      setAdeStage("review_media");
+    }
     setStatusNote(
       cancelBatchRef.current
         ? `已取消剩余出图任务（已完成 ${okCount}/${plan.shots.length} 张）。`
@@ -1108,6 +1120,7 @@ export function LiveCreatorFlowPage({
         nextRenderId,
       );
       setVideoResult(res);
+      setAdeStage("ready_to_publish");
       setPreviewMode("rendered");
       setRenderPercent(100);
       setStatusNote(`成片已合成并自动归档至「03 作品资产」（${res.duration.toFixed(1)}s · ${res.width}×${res.height}）`);
@@ -1141,6 +1154,7 @@ export function LiveCreatorFlowPage({
       stylePackId,
       subjectLock,
       anchorFirstImage,
+      adeStage,
       plan,
       shotImages,
       shotVideos,

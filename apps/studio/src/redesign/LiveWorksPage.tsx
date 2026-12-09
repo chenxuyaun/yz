@@ -36,6 +36,7 @@ import { CreationKanbanBoard } from "./creator-ade/CreationKanbanBoard";
 import {
   deleteCreatorFlowDraft,
   listCreatorFlowDrafts,
+  saveCreatorFlowDraft,
   type CreatorFlowDraftRecord,
 } from "./creator-flow/creator-flow-store";
 
@@ -353,10 +354,14 @@ export function LiveWorksPage({
               {draftViewMode === "kanban" ? (
                 <CreationKanbanBoard
                   drafts={creatorDrafts}
+                  query={query}
                   onOpenDraft={onOpenCreatorDraft}
                   onPublishDraft={onPublishCreatorDraft}
                   onDeleteDraft={(id) => {
                     void deleteCreatorFlowDraft(id).then(setCreatorDrafts);
+                  }}
+                  onChangeStage={(draft, nextStage) => {
+                    void saveCreatorFlowDraft({ ...draft, adeStage: nextStage }).then(setCreatorDrafts);
                   }}
                 />
               ) : (
