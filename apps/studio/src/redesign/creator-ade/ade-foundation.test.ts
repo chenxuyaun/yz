@@ -15,6 +15,10 @@ import { executeProviderChain } from "./provider-registry";
 import { buildCreationKanbanColumns } from "./kanban-model";
 import { runBacklogBatchPlan } from "./batch-planner";
 import { computeRetroSummary } from "./retro-model";
+import { appendCheckpoint, createCheckpoint, restoreCheckpointToPlan } from "./checkpoint-store";
+import { appendTraceEvent, createTraceEvent, summarizeTraceEvents } from "./trace-log";
+import { BUILTIN_CHANNEL_PRESETS, formatChannelRulesForPrompt } from "./channel-rules";
+import { evaluateScriptQuality } from "./script-critic";
 import { computeExactAlignedDurations } from "../creator-flow/tts-voiceover";
 
 function makeLegacyDraft(overrides: Partial<CreatorFlowDraftRecord> = {}): CreatorFlowDraftRecord {
@@ -206,5 +210,79 @@ describe("Creation ADE Foundation — Milestone 1 (task-machine & text-diff)", (
     expect(summary.totalViews).toBe(15000);
     expect(summary.totalFavorites).toBe(300);
     expect(summary.avgSaveRatePct).toBe(2.0);
+  });
+
+  it("creates, deduplicates, and restores immutable creation checkpoints", () => {
+    const plan = makeLegacyDraft({ topic: "测试快照" }).plan;
+    plan.articleDraft = "第一版口播正文，保留关键细节。";
+    const originalShotCount = plan.shots.length;
+    const cp1 = createCheckpoint({ plan, stage: "review_script", trigger: "plan_generated", now: 1000 });
+    const list1 = appendCheckpoint([], cp1);
+    const dup = createCheckpoint({ plan, stage: "review_script", trigger: "plan_generated", now: 2000 });
+    expect(appendCheckpoint(list1, dup)).toHaveLength(1);
+
+    const edited = { ...plan, articleDraft: "改坏了的第二版", shots: plan.shots.slice(0, 1) };
+    const restored = restoreCheckpointToPlan(edited, cp1);
+    expect(restored.articleDraft).toBe("第一版口播正文，保留关键细节。");
+    expect(restored.shots).toHaveLength(originalShotCount);
+  });
+
+  it("tracks structured execution trace events and computes latency/fallback summary", () => {
+    let events = appendTraceEvent(
+      [],
+      createTraceEvent({
+        phase: "事实查证",
+        slot: "search",
+        providerId: "web_search_creator",
+        status: "ok",
+        durationMs: 1200,
+        summary: "命中 4 条实时资料",
+      }),
+    );
+    events = appendTraceEvent(
+      events,
+      createTraceEvent({
+        phase: "去 AI 味精修",
+        slot: "deslop",
+        providerId: "local-rules",
+        status: "fallback",
+        durationMs: 85,
+        summary: "160 超时，自动降级规则清理",
+      }),
+    );
+    const summary = summarizeTraceEvents(events);
+    expect(summary.totalEvents).toBe(2);
+    expect(summary.okCount).toBe(1);
+    expect(summary.fallbackCount).toBe(1);
+    expect(summary.totalDurationMs).toBe(1285);
+  });
+
+  it("formats channel rules profile into a structured prompt block", () => {
+    const promptBlock = formatChannelRulesForPrompt(BUILTIN_CHANNEL_PRESETS[0]);
+    expect(promptBlock).toContain("CREATOR_RULES");
+    expect(promptBlock).toContain("深度纪实");
+    expect(promptBlock).toContain("情绪出口");
+  });
+
+  it("evaluates script quality across hook, deslop, density, and compliance including channel forbidden words", () => {
+    const cleanScript =
+      "凌晨 4 点，北京五环外的菜市场已经亮起 300 盏白炽灯。没有网红滤镜，只有摊主手里沾满泥土的冬笋和一笔笔现金账。很多人觉得实体菜场正在消失，但连续 6 个月蹲点记录后，我发现这里的复购率反而比线上生鲜高出两成。";
+    const goodReport = evaluateScriptQuality({
+      article: cleanScript,
+      researchFacts: [{ title: "北京菜市场清晨纪实", snippet: "复购率上升", source: "news" }],
+      extraForbiddenWords: ["绝绝子"],
+    });
+    expect(goodReport.overallScore).toBeGreaterThanOrEqual(85);
+    expect(goodReport.flaggedWords).toHaveLength(0);
+
+    const badScript =
+      "大家好，今天我们来聊聊这件事。这件事情的背后是情绪出口，值得注意的是，全网第一的玩法让你月入过万，绝绝子，赶紧抄作业，加微信领取！";
+    const badReport = evaluateScriptQuality({
+      article: badScript,
+      extraForbiddenWords: ["绝绝子"],
+    });
+    expect(badReport.overallScore).toBeLessThan(55);
+    expect(badReport.flaggedWords).toEqual(expect.arrayContaining(["的背后是", "全网第一", "加微信", "绝绝子"]));
+    expect(badReport.suggestions.length).toBeGreaterThan(0);
   });
 });

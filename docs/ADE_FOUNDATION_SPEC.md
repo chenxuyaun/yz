@@ -1,7 +1,7 @@
 # 云章 Creation ADE 基础底座架构规范（ADE Foundation Spec）
 
-> 状态：Draft → 待确认后按 TDD 逐模块落地（底座 ① → 底座 ② → 底座 ③ → 底座 ④）
-> 定位：把云章从「单页大组件 AI 抽卡工具」升级为「内容创作领域的 Agentic Development Environment（Creation ADE）」，借鉴开源顶流 ADE（Orca / Zed ACP / T3 Code / Vibe Kanban / Paradev）的核心工程模式。
+> 状态：✅ Phase 1–6（全部 8 大 Creation ADE 核心支柱）已落地并通过 Vitest TDD + 独立桌面端构建
+> 定位：把云章从「单页大组件 AI 抽卡工具」升级为「内容创作领域的 Agentic Development Environment（Creation ADE）」，系统性吸收开源顶流 ADE（Orca / Zed ACP / T3 Code / Vibe Kanban / Paradev / Traycer / Emdash / Paseo / Warp）的 8 大核心工程模式。
 
 ---
 
@@ -119,5 +119,11 @@ export type CreationStage =
 ## Further Notes
 
 - 实施节奏分 2 个独立可验收里程碑：
-  - **Milestone 1（底座 ① + 底座 ②）**：`contracts` + `task-machine` + `text-diff` + 创作工坊 Plan/Build 闸门与 Diff 审校面板（全套 Vitest TDD 通过）。
-  - **Milestone 2（底座 ③ + 底座 ④）**：`provider-registry` BYOS 槽位抽象 + 「03 作品资产」Creation Kanban 看板 + 「01 选题发现」一键入看板，最后统一编译新版 `yuncai-studio.exe`。
+- **Milestone 1（底座 ① + 底座 ②）**：`contracts` + `task-machine` + `text-diff` + 创作工坊 Plan/Build 闸门与 Diff 审校面板（✅ 已落地）。
+- **Milestone 2（底座 ③ + 底座 ④）**：`provider-registry` BYOS 槽位抽象 + 「03 作品资产」Creation Kanban 看板 + 「01 选题发现」一键入看板（✅ 已落地）。
+- **Phase 2–4（精确对时 + BYOS 热配 + 批量采编 + 复盘闭环）**：逐镜 TTS + `ffprobe` 0ms 音画精确对时、BYOS 160 地址热配、看板选题池批量采编（支持停止与异常隔离）与发布后真实数据复盘汇总（✅ 已落地）。
+- **Phase 5–6（底座 ⑤–⑧：补齐开源 ADE 其余 4 大核心支柱）**：
+  - **⑤ 版本快照与一键回滚（Checkpoints）**（借鉴 T3 Code / Warp / Paradev）：`checkpoint-store.ts`，在采编/去 AI 味/定稿拆镜/手动保存/回滚前自动留档，支持零风险一键回滚。
+  - **⑥ 结构化执行轨迹（Trace Timeline）**（借鉴 Zed ACP / T3 Code / Paseo）：`trace-log.ts` + `AdeWorkspaceToolbar.tsx`，记录每次查证/撰稿/去 AI 味/拆镜的真实槽位、耗时与降级原因。
+  - **⑦ 频道人设宪法（`CREATOR_RULES`）**（借鉴 Traycer `AGENTS.md` / Paradev Workspace Rules）：`channel-rules.ts`，3 套内置频道模板 + 自定义受众/口吻/开头纪律/禁用词，自动注入撰稿与合规扫描。
+  - **⑧ 实时 4 维自动质检（Script Critic）**（借鉴 Traycer Agent Peer-Review / Vibe Kanban Inline Review）：`script-critic.ts`，零额外 API 成本，从「3 秒钩子 / 去 AI 味 / 事实密度 / 合规安全」实时打分并给出改稿建议。

@@ -75,10 +75,19 @@ import {
   SHOT_SCALE_META,
 } from "./creator-flow/style-packs";
 import { AI_DIRECTORS, getAiDirectorById } from "./creator-flow/ai-directors";
+import { AdeWorkspaceToolbar } from "./creator-ade/AdeWorkspaceToolbar";
 import { ByosSlotStatusBar } from "./creator-ade/ByosSlotStatusBar";
+import { loadChannelRules, type ChannelRulesProfile } from "./creator-ade/channel-rules";
+import {
+  appendCheckpoint,
+  createCheckpoint,
+  restoreCheckpointToPlan,
+  type CreationCheckpoint,
+} from "./creator-ade/checkpoint-store";
 import type { CreationStage } from "./creator-ade/contracts";
 import { ScriptDiffReviewPanel } from "./creator-ade/ScriptDiffReviewPanel";
 import { inferStageFromLegacyDraft } from "./creator-ade/task-machine";
+import { appendTraceEvent, createTraceEvent, type CreationTraceEvent } from "./creator-ade/trace-log";
 import { synthesizeCreatorVoiceover } from "./creator-flow/tts-voiceover";
 import { scoreCreatorPlan } from "./creator-flow/viral-scorer";
 
@@ -208,6 +217,9 @@ export function LiveCreatorFlowPage({
   // 项目与草稿
   const [draftId, setDraftId] = useState<string>(() => `project-${Date.now()}`);
   const [adeStage, setAdeStage] = useState<CreationStage>("backlog");
+  const [checkpoints, setCheckpoints] = useState<CreationCheckpoint[]>([]);
+  const [traceEvents, setTraceEvents] = useState<CreationTraceEvent[]>([]);
+  const [channelRules, setChannelRules] = useState<ChannelRulesProfile>(() => loadChannelRules());
   const [drafts, setDrafts] = useState<CreatorFlowDraftRecord[]>([]);
   const [draftsOpen, setDraftsOpen] = useState(false);
   const [autoSaveLabel, setAutoSaveLabel] = useState<string>("");
@@ -342,6 +354,8 @@ export function LiveCreatorFlowPage({
 
     setDraftId(`project-${Date.now()}`);
     setAdeStage("backlog");
+    setCheckpoints([]);
+    setTraceEvents([]);
     setTopic(cleanTitle);
     setTopicSummary(summaryParts.join(" · "));
     const mapped: "douyin" | "xhs" = incomingTopic.platform === "xiaohongshu" ? "xhs" : "douyin";
@@ -375,6 +389,8 @@ export function LiveCreatorFlowPage({
   const restoreDraftRecord = useCallback((found: CreatorFlowDraftRecord) => {
     setDraftId(found.id);
     setAdeStage(inferStageFromLegacyDraft(found));
+    setCheckpoints(Array.isArray(found.checkpoints) ? found.checkpoints : []);
+    setTraceEvents(Array.isArray(found.traceEvents) ? found.traceEvents : []);
     setTopic(found.topic);
     setTopicSummary(found.plan.coverSubtitle || "");
     setPrimaryPlatform(found.primaryPlatform === "xhs" ? "xhs" : "douyin");
@@ -437,6 +453,8 @@ export function LiveCreatorFlowPage({
         subjectLock,
         anchorFirstImage,
         adeStage,
+        checkpoints,
+        traceEvents,
         plan,
         shotImages,
         shotVideos,
@@ -456,6 +474,7 @@ export function LiveCreatorFlowPage({
     adeStage,
     anchorFirstImage,
     anchorImagePath,
+    checkpoints,
     draftId,
     plan,
     primaryPlatform,
@@ -463,6 +482,7 @@ export function LiveCreatorFlowPage({
     stylePackId,
     subjectLock,
     topic,
+    traceEvents,
     videoResult?.duration,
     videoResult?.path,
     viralReport?.totalScore,
@@ -546,6 +566,7 @@ export function LiveCreatorFlowPage({
     setPlanning(true);
     setPlanningStage("① 联网查资料…");
     setStatusNote("① 正在联网查证选题事实，随后撰写口播原稿、160 去 AI 味精修并按定稿拆镜…");
+    const planStart = Date.now();
     try {
       const promptInput = topicSummary.trim() ? `${cleanTopic}\n补充切入点：${topicSummary.trim()}` : cleanTopic;
       const next = await generateCreatorContentPlan({
@@ -564,6 +585,22 @@ export function LiveCreatorFlowPage({
       });
       setPlan(next);
       setAdeStage("review_script");
+      setCheckpoints((prev) =>
+        appendCheckpoint(prev, createCheckpoint({ plan: next, stage: "review_script", trigger: "plan_generated" })),
+      );
+      setTraceEvents((prev) =>
+        appendTraceEvent(
+          prev,
+          createTraceEvent({
+            phase: "4 步采编 Plan",
+            slot: "writer",
+            providerId: next.source === "llm" ? (next.deslopEngine ?? "llm") : "local-fallback",
+            status: next.source === "llm" ? "ok" : "fallback",
+            durationMs: Date.now() - planStart,
+            summary: `查证 ${next.researchFacts?.length ?? 0} 条 · 拆出 ${next.shots.length} 镜 · 去AI味(${next.deslopEngine ?? "rules"})`,
+          }),
+        ),
+      );
       setUndoCompliancePlan(null);
       setShotMedia({});
       setAnchorImagePath(null);
@@ -598,9 +635,30 @@ export function LiveCreatorFlowPage({
     if (!baseText) return;
     setDesloppingArticle(true);
     setStatusNote("正在调用 160 服务器去 AI 味模型深度改写完整口播稿…");
+    const deslopStart = Date.now();
     try {
       const res = await deslopArticleText(baseText, activeDirector);
-      setPlan((prev) => (prev ? { ...prev, articleDraft: res.text, deslopEngine: res.engine } : prev));
+      setPlan((prev) => {
+        if (!prev) return prev;
+        const updated = { ...prev, articleDraft: res.text, deslopEngine: res.engine };
+        setCheckpoints((cps) =>
+          appendCheckpoint(cps, createCheckpoint({ plan: updated, stage: adeStage, trigger: "deslop_applied" })),
+        );
+        return updated;
+      });
+      setTraceEvents((prev) =>
+        appendTraceEvent(
+          prev,
+          createTraceEvent({
+            phase: "去 AI 味精修",
+            slot: "deslop",
+            providerId: res.engine,
+            status: res.engine === "ronghua-160" ? "ok" : "fallback",
+            durationMs: Date.now() - deslopStart,
+            summary: res.engine === "ronghua-160" ? "160 服务器改写完成" : `自动降级至 ${res.engine}`,
+          }),
+        ),
+      );
       setStatusNote(
         res.engine === "ronghua-160"
           ? "160 服务器去 AI 味精修完成！核对正文满意后，点「按定稿重新拆镜」即可同步到分镜列表。"
@@ -609,7 +667,7 @@ export function LiveCreatorFlowPage({
     } finally {
       setDesloppingArticle(false);
     }
-  }, [activeDirector, desloppingArticle, plan]);
+  }, [activeDirector, adeStage, desloppingArticle, plan]);
 
   const handleResplitFromArticle = useCallback(async () => {
     if (!plan || resplittingArticle) return;
@@ -620,6 +678,7 @@ export function LiveCreatorFlowPage({
     }
     setResplittingArticle(true);
     setStatusNote(`正在严格按你定稿的口播正文拆解 ${activeDurationTier.shotCount} 镜分镜…`);
+    const splitStart = Date.now();
     try {
       const next = await splitArticleIntoCreatorPlan({
         topic: topic.trim() || plan.topic,
@@ -642,6 +701,22 @@ export function LiveCreatorFlowPage({
       });
       setPlan(next);
       setAdeStage("producing");
+      setCheckpoints((prev) =>
+        appendCheckpoint(prev, createCheckpoint({ plan: next, stage: "producing", trigger: "script_approved" })),
+      );
+      setTraceEvents((prev) =>
+        appendTraceEvent(
+          prev,
+          createTraceEvent({
+            phase: "批准定稿拆镜 Build",
+            slot: "writer",
+            providerId: next.source === "llm" ? "llm-split" : "local-split",
+            status: next.source === "llm" ? "ok" : "fallback",
+            durationMs: Date.now() - splitStart,
+            summary: `按定稿正文拆解 ${next.shots.length} 个宏观景别分镜`,
+          }),
+        ),
+      );
       setShotMedia({});
       setAnchorImagePath(null);
       setVideoResult(null);
@@ -1155,6 +1230,8 @@ export function LiveCreatorFlowPage({
       subjectLock,
       anchorFirstImage,
       adeStage,
+      checkpoints,
+      traceEvents,
       plan,
       shotImages,
       shotVideos,
@@ -1276,6 +1353,12 @@ export function LiveCreatorFlowPage({
           </header>
 
           <ByosSlotStatusBar onOpenSettings={onOpenSettings} />
+          <AdeWorkspaceToolbar
+            channelRules={channelRules}
+            onChangeChannelRules={setChannelRules}
+            traceEvents={traceEvents}
+            onClearTrace={() => setTraceEvents([])}
+          />
 
           {/* 草稿抽屉条 */}
           {draftsOpen && (
@@ -1763,6 +1846,28 @@ export function LiveCreatorFlowPage({
                       deslopping={desloppingArticle}
                       resplitting={resplittingArticle}
                       planning={planning}
+                      extraForbiddenWords={channelRules.forbiddenWords}
+                      checkpoints={checkpoints}
+                      onSaveCheckpoint={() => {
+                        setCheckpoints((prev) =>
+                          appendCheckpoint(
+                            prev,
+                            createCheckpoint({ plan, stage: adeStage, trigger: "manual_save" }),
+                          ),
+                        );
+                        setStatusNote("已保存当前文稿与分镜快照，可随时一键回滚。");
+                      }}
+                      onRestoreCheckpoint={(cp) => {
+                        setCheckpoints((prev) =>
+                          appendCheckpoint(
+                            prev,
+                            createCheckpoint({ plan, stage: adeStage, trigger: "before_restore" }),
+                          ),
+                        );
+                        setPlan(restoreCheckpointToPlan(plan, cp));
+                        setAdeStage(cp.stage);
+                        setStatusNote(`已回滚到快照「${cp.label}」（回滚前版本已自动备份）。`);
+                      }}
                       onChangeArticle={(val) => setPlan({ ...plan, articleDraft: val })}
                       onRunDeslop={() => { void handleDeslopArticle(); }}
                       onApproveAndSplit={() => { void handleResplitFromArticle(); }}

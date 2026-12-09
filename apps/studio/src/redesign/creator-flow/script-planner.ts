@@ -2,6 +2,7 @@ import { inTauri, invoke } from "../../lib/api-base";
 import { chatComplete } from "../../lib/api-chat";
 import type { VideoMotion } from "../../lib/api-video";
 import { executeProviderChain } from "../creator-ade/provider-registry";
+import { formatChannelRulesForPrompt, loadChannelRules } from "../creator-ade/channel-rules";
 import type { AiDirectorProfile } from "./ai-directors";
 import type { CreatorPlatformId } from "./platform-presets";
 import { getPlatformPreset } from "./platform-presets";
@@ -517,8 +518,10 @@ export async function draftGroundedArticle(input: {
   const targetChars =
     tier.id === "fast15" ? "100–140 字" : tier.id === "deep55" ? "260–340 字" : "180–250 字";
   const director = input.director;
+  const channelRulesBlock = formatChannelRulesForPrompt(loadChannelRules());
   const systemPrompt = [
     director ? director.scriptSystemDirective : "你是具备宏观视野与纪实深度的纪录片/专题片总撰稿。",
+    channelRulesBlock,
     "任务：先写一篇完整的中文口播文稿（纯正文段落，不要输出 JSON、不要写镜头编号、不要写【】标记、不要加小标题）。",
     `篇幅严格控制在 ${targetChars}（按 4.5 字/秒折合 ${tier.rangeLabel}）。`,
     "硬性采编与宏观立意纪律：",
