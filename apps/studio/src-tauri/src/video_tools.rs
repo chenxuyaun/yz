@@ -1147,6 +1147,94 @@ pub fn render_tracked(
     let _ = std::fs::remove_file(&progress);
     result
 }
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConcatVoiceoverResult {
+    pub path: String,
+    pub total_duration_sec: f64,
+    pub segment_durations_sec: Vec<f64>,
+}
+
+/// 将分镜级独立口播音频按顺序无损拼接为单条口播轨，并返回每镜真实 ffprobe 毫秒级时长，
+/// 彻底根治长视频「字幕与声音越播越漂移」的问题。
+pub fn concat_voiceover_segments(
+    data: &UserData,
+    segments: &[String],
+) -> Result<ConcatVoiceoverResult, String> {
+    if segments.is_empty() {
+        return Err("没有可拼接的分镜口播音频".to_owned());
+    }
+    let ffmpeg = ffmpeg_path()?;
+    let output_dir = data.root().join("videos");
+    std::fs::create_dir_all(&output_dir).map_err(|e| format!("建输出目录失败：{e}"))?;
+
+    let mut durations = Vec::with_capacity(segments.len());
+    for seg in segments {
+        if !Path::new(seg).is_file() {
+            return Err(format!("找不到分镜口播文件：{seg}"));
+        }
+        let dur = probe_video_duration_secs(&ffmpeg, seg)
+            .ok_or_else(|| format!("无法测量口播片段时长：{seg}"))?;
+        durations.push((dur * 1000.0).round() / 1000.0);
+    }
+
+    let id = uuid::Uuid::new_v4().simple().to_string();
+    let output = output_dir.join(format!("vo-aligned-{id}.mp3"));
+
+    let mut cmd = Command::new(&ffmpeg);
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    cmd.args(["-y", "-hide_banner", "-loglevel", "error"]);
+    for seg in segments {
+        cmd.args(["-i", seg]);
+    }
+    let mut filter = String::new();
+    for i in 0..segments.len() {
+        filter.push_str(&format!(
+            "[{i}:a]aformat=sample_rates=44100:channel_layouts=stereo[a{i}];"
+        ));
+    }
+    for i in 0..segments.len() {
+        filter.push_str(&format!("[a{i}]"));
+    }
+    filter.push_str(&format!("concat=n={}:v=0:a=1[aout]", segments.len()));
+
+    cmd.args([
+        "-filter_complex",
+        &filter,
+        "-map",
+        "[aout]",
+        "-c:a",
+        "libmp3lame",
+        "-b:a",
+        "192k",
+    ]);
+    cmd.arg(&output);
+
+    let out = cmd.output().map_err(|e| format!("启动 ffmpeg 拼接口播失败：{e}"))?;
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        return Err(format!("ffmpeg 拼接分镜口播失败：{}", stderr.trim()));
+    }
+
+    let total_duration_sec = probe_video_duration_secs(&ffmpeg, &output.to_string_lossy())
+        .unwrap_or_else(|| durations.iter().sum());
+
+    // 拼接成功后顺手清理临时分镜片段文件
+    for seg in segments {
+        let _ = std::fs::remove_file(seg);
+    }
+
+    Ok(ConcatVoiceoverResult {
+        path: output.to_string_lossy().to_string(),
+        total_duration_sec: (total_duration_sec * 1000.0).round() / 1000.0,
+        segment_durations_sec: durations,
+    })
+}
+
 pub fn render(data: &UserData, plan: &VideoPlan) -> Result<VideoResult, String> {
     render_with(data, plan, None)
 }

@@ -75,6 +75,7 @@ import {
   SHOT_SCALE_META,
 } from "./creator-flow/style-packs";
 import { AI_DIRECTORS, getAiDirectorById } from "./creator-flow/ai-directors";
+import { ByosSlotStatusBar } from "./creator-ade/ByosSlotStatusBar";
 import { ScriptDiffReviewPanel } from "./creator-ade/ScriptDiffReviewPanel";
 import { synthesizeCreatorVoiceover } from "./creator-flow/tts-voiceover";
 import { scoreCreatorPlan } from "./creator-flow/viral-scorer";
@@ -1030,9 +1031,16 @@ export function LiveCreatorFlowPage({
     setSynthesizingVoice(true);
     setVoiceError(null);
     setVoiceSuccessNote(null);
-    setStatusNote("正在调用云章语音服务合成口播，并按真实音频时长自动对时…");
+    setStatusNote("正在执行分镜级逐句口播合成与毫秒级音画对齐…");
     try {
-      const res = await synthesizeCreatorVoiceover(plan.shots, selectedVoice || undefined);
+      const overlapSec =
+        transition === "none" || transition === "fade" ? 0 : transition === "flash" ? 0.25 : 0.4;
+      const res = await synthesizeCreatorVoiceover(plan.shots, selectedVoice || undefined, {
+        transitionOverlapSec: overlapSec,
+        onProgress: (done, total) => {
+          setStatusNote(`正在逐镜合成口播并精准对时（${done}/${total} 镜）…`);
+        },
+      });
       setVoiceoverPath(res.savedPath);
       setVoiceoverPreviewUrl(res.previewUrl);
       setPlan((prev) =>
@@ -1046,7 +1054,9 @@ export function LiveCreatorFlowPage({
             }
           : prev,
       );
-      const okMsg = `口播已就绪（${res.durationSec.toFixed(1)}s），已自动校准 ${plan.shots.length} 镜时长`;
+      const okMsg = res.exactAligned
+        ? `口播已就绪（${res.durationSec.toFixed(1)}s · 分镜级 0ms 精准对齐 ${plan.shots.length} 镜）`
+        : `口播已就绪（${res.durationSec.toFixed(1)}s），已校准 ${plan.shots.length} 镜时长`;
       setVoiceSuccessNote(okMsg);
       setStatusNote(`${okMsg}，可直接点上方预览试听或合成 MP4！`);
     } catch (err) {
@@ -1056,7 +1066,7 @@ export function LiveCreatorFlowPage({
     } finally {
       setSynthesizingVoice(false);
     }
-  }, [plan, selectedVoice, synthesizingVoice]);
+  }, [plan, selectedVoice, synthesizingVoice, transition]);
 
   const handleRenderShortVideo = useCallback(async () => {
     if (!plan || renderingVideo) return;
@@ -1250,6 +1260,8 @@ export function LiveCreatorFlowPage({
               </button>
             </div>
           </header>
+
+          <ByosSlotStatusBar onOpenSettings={onOpenSettings} />
 
           {/* 草稿抽屉条 */}
           {draftsOpen && (

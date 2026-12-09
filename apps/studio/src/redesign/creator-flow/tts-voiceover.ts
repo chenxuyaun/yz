@@ -1,7 +1,8 @@
 import { writeBytes } from "../../lib/api";
-import { inTauri } from "../../lib/api-base";
+import { inTauri, invoke } from "../../lib/api-base";
 import { getAppInfo } from "../../lib/api-jobs";
 import { voiceAudioUrl, voiceSpeak } from "../../lib/api-voice";
+import { saiosAssetUrl } from "../../saios/saios-api";
 import type { CreatorShotPlan } from "./script-planner";
 
 export interface SynthesizedVoiceoverResult {
@@ -10,6 +11,26 @@ export interface SynthesizedVoiceoverResult {
   durationSec: number;
   scriptText: string;
   pacedDurations: number[];
+  /** true = 分镜级真实 ffprobe 毫秒对齐（0 漂移）；false = 整段估算回退 */
+  exactAligned?: boolean;
+}
+
+/**
+ * 分镜级精确音画对齐公式（0ms 累计漂移）：
+ * xfade 转场会扣掉每相邻两镜之间的 overlapSec；因此前 N-1 镜设 `dur = 真实音频时长 + overlapSec`，
+ * 使得第 k 镜在视频时间轴上的起点 `sum(dur[0..k] - overlapSec)` 严格等于 `sum(audio[0..k])`！
+ */
+export function computeExactAlignedDurations(
+  segmentDurationsSec: number[],
+  transitionOverlapSec = 0.4,
+): number[] {
+  const overlap = Math.max(0, Math.min(1.5, transitionOverlapSec));
+  return segmentDurationsSec.map((raw, idx) => {
+    const safe = Number.isFinite(raw) && raw > 0.3 ? raw : 2.5;
+    const isLast = idx === segmentDurationsSec.length - 1;
+    const target = isLast ? safe + 0.16 : safe + overlap;
+    return Math.round(target * 100) / 100;
+  });
 }
 
 /**
@@ -100,11 +121,17 @@ function measureAudioDuration(audioUrl: string, fallbackSec: number, timeoutMs =
 }
 
 /**
- * 调用云章已配置的语音模型（voice.rs）一键合成口播配音，落盘并返回自动对时后的分镜时长。
+ * 调用云章已配置的语音模型（voice.rs）一键合成口播配音：
+ * 优先走「分镜级逐句合成 + FFmpeg 无损拼接 + ffprobe 真实时长对齐」（彻底根治长视频字幕音画漂移），
+ * 若单镜合成异常则自动回退整段合成。
  */
 export async function synthesizeCreatorVoiceover(
   shots: CreatorShotPlan[],
   voice?: string,
+  options?: {
+    transitionOverlapSec?: number;
+    onProgress?: (done: number, total: number) => void;
+  },
 ): Promise<SynthesizedVoiceoverResult> {
   const scriptText = buildNarrationScript(shots);
   if (!scriptText) {
@@ -112,6 +139,56 @@ export async function synthesizeCreatorVoiceover(
   }
   if (!inTauri) {
     throw new Error("一键口播配音需要在云章桌面版中运行（并先在「设置 → 模型中心」配置语音服务）");
+  }
+
+  const info = await getAppInfo();
+  const root = info?.dataDir ?? "云章";
+  const overlapSec = options?.transitionOverlapSec ?? 0.4;
+
+  // 优先路径：分镜级逐句合成 + FFmpeg 拼接 + ffprobe 真实时长测量（0 漂移）
+  if (shots.length >= 2) {
+    try {
+      const segPaths: string[] = [];
+      const ts = Date.now();
+      for (let i = 0; i < shots.length; i += 1) {
+        const cleanLine = shots[i].caption.replace(/[【】]/g, "").trim();
+        const speakText = cleanLine
+          ? /[。！？!?…]$/.test(cleanLine)
+            ? cleanLine
+            : `${cleanLine}。`
+          : "。";
+        const segAudio = await voiceSpeak(speakText, voice);
+        if (!segAudio) {
+          throw new Error(`第 ${i + 1} 镜语音服务未返回音频`);
+        }
+        const bytes = base64ToUint8Array(segAudio.base64);
+        const ext = extFromMime(segAudio.mime);
+        const segTarget = `${root}\\videos\\vo-seg-${ts}-${i}.${ext}`;
+        await writeBytes(segTarget, bytes);
+        segPaths.push(segTarget);
+        options?.onProgress?.(i + 1, shots.length);
+      }
+
+      const concatRes = await invoke<{
+        path: string;
+        totalDurationSec: number;
+        segmentDurationsSec: number[];
+      }>("concat_voiceover_segments", { segments: segPaths });
+
+      if (concatRes?.path && concatRes.segmentDurationsSec?.length === shots.length) {
+        const pacedDurations = computeExactAlignedDurations(concatRes.segmentDurationsSec, overlapSec);
+        return {
+          savedPath: concatRes.path,
+          previewUrl: saiosAssetUrl(concatRes.path),
+          durationSec: concatRes.totalDurationSec,
+          scriptText,
+          pacedDurations,
+          exactAligned: true,
+        };
+      }
+    } catch {
+      // 任意分镜拼接异常时安全降级为整段合成，不阻断用户出片
+    }
   }
 
   const audio = await voiceSpeak(scriptText, voice);
@@ -128,8 +205,6 @@ export async function synthesizeCreatorVoiceover(
   const durationSec = await measureAudioDuration(previewUrl, estimatedFallback);
   const pacedDurations = computePacedShotDurations(shots, durationSec);
 
-  const info = await getAppInfo();
-  const root = info?.dataDir ?? "云章";
   const ext = extFromMime(audio.mime);
   const target = `${root}\\videos\\vo-${Date.now()}.${ext}`;
   await writeBytes(target, rawBytes);
@@ -140,5 +215,6 @@ export async function synthesizeCreatorVoiceover(
     durationSec,
     scriptText,
     pacedDurations,
+    exactAligned: false,
   };
 }

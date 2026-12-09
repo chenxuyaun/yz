@@ -2433,6 +2433,56 @@ async fn creator_deslop_text(
     .map_err(|e| e.to_string())?
 }
 
+/// 探活 160 去 AI 味服务状态（供 BYOS 能力槽位状态条显示）。
+#[tauri::command]
+async fn creator_deslop_health(endpoint: Option<String>) -> Result<serde_json::Value, String> {
+    let base = endpoint
+        .map(|u| u.trim().to_owned())
+        .filter(|u| !u.is_empty())
+        .or_else(|| std::env::var("YC_DESLOP_URL").ok().map(|u| u.trim().to_owned()).filter(|u| !u.is_empty()))
+        .unwrap_or_else(|| "http://172.168.10.160:18760/v1/deslop".to_owned());
+    let health_url = if let Some(prefix) = base.strip_suffix("/v1/deslop") {
+        format!("{prefix}/health")
+    } else {
+        format!("{}/health", base.trim_end_matches('/'))
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        let agent = ureq::AgentBuilder::new()
+            .timeout_connect(std::time::Duration::from_secs(3))
+            .timeout_read(std::time::Duration::from_secs(3))
+            .build();
+        match agent.get(&health_url).call() {
+            Ok(resp) => {
+                let val = resp.into_json::<serde_json::Value>().unwrap_or_else(|_| serde_json::json!({"ok": true}));
+                Ok::<_, String>(serde_json::json!({
+                    "ok": val.get("ok").and_then(|v| v.as_bool()).unwrap_or(true),
+                    "model": val.get("model").and_then(|v| v.as_str()).unwrap_or("160-deslop"),
+                    "url": health_url,
+                }))
+            }
+            Err(err) => Ok::<_, String>(serde_json::json!({
+                "ok": false,
+                "error": err.to_string(),
+                "url": health_url,
+            })),
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// 分镜级口播音频拼接 + 真实 ffprobe 时长测量（0ms 音画对齐核心命令）。
+#[tauri::command]
+async fn concat_voiceover_segments(
+    state: tauri::State<'_, AppState>,
+    segments: Vec<String>,
+) -> Result<video_tools::ConcatVoiceoverResult, String> {
+    let data = state.data.clone();
+    tauri::async_runtime::spawn_blocking(move || video_tools::concat_voiceover_segments(&data, &segments))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
 async fn push_wechat_draft(
     state: tauri::State<'_, AppState>,
@@ -4607,6 +4657,8 @@ pub fn run() {
             refresh_creator_hotspots,
             web_search_creator,
             creator_deslop_text,
+            creator_deslop_health,
+            concat_voiceover_segments,
             baoyu_wechat_status,
             save_baoyu_wechat_credentials,
             push_wechat_draft,

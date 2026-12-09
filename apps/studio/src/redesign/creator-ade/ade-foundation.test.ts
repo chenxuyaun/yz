@@ -13,6 +13,7 @@ import {
 import { computeChineseTextDiff } from "./text-diff";
 import { executeProviderChain } from "./provider-registry";
 import { buildCreationKanbanColumns } from "./kanban-model";
+import { computeExactAlignedDurations } from "../creator-flow/tts-voiceover";
 
 function makeLegacyDraft(overrides: Partial<CreatorFlowDraftRecord> = {}): CreatorFlowDraftRecord {
   const topic = overrides.topic ?? "大雪过后北京实现雪人自由";
@@ -153,5 +154,20 @@ describe("Creation ADE Foundation — Milestone 1 (task-machine & text-diff)", (
     expect(cols[1].tasks.map((t) => t.topic)).toEqual(["选题B：待审稿"]);
     expect(cols[2].tasks.map((t) => t.topic)).toEqual(["选题C：制作中"]);
     expect(cols[3].tasks.map((t) => t.topic)).toEqual(["选题D2：新成品", "选题D1：旧成品"]);
+  });
+
+  it("computes exact xfade-compensated shot durations with zero cumulative audio/subtitle drift", () => {
+    const audioSegs = [3.42, 4.18, 2.95, 5.11, 3.84, 4.02, 3.33, 4.65];
+    const overlap = 0.4;
+    const shotDurs = computeExactAlignedDurations(audioSegs, overlap);
+    expect(shotDurs).toHaveLength(audioSegs.length);
+
+    let videoStart = 0;
+    let audioStart = 0;
+    for (let i = 0; i < audioSegs.length; i += 1) {
+      expect(Math.abs(videoStart - audioStart)).toBeLessThan(0.015);
+      audioStart += audioSegs[i];
+      videoStart += shotDurs[i] - overlap;
+    }
   });
 });
