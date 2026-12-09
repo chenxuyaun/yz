@@ -76,7 +76,6 @@ import {
   SHOT_SCALE_META,
 } from "./creator-flow/style-packs";
 import { AI_DIRECTORS, getAiDirectorById } from "./creator-flow/ai-directors";
-import { AdeWorkspaceToolbar } from "./creator-ade/AdeWorkspaceToolbar";
 import { AssetBibleBar } from "./creator-ade/AssetBibleBar";
 import {
   extractInitialAssetBible,
@@ -84,10 +83,9 @@ import {
   type ShotReferenceBinding,
   type StoryAssetCard,
 } from "./creator-ade/asset-bible";
-import { ByosSlotStatusBar } from "./creator-ade/ByosSlotStatusBar";
 import { applyCanvasAgentCommand } from "./creator-ade/canvas-agent";
 import { ShotCanvasGraphView } from "./creator-ade/ShotCanvasGraphView";
-import { StoryMarketingDrawer } from "./creator-ade/StoryMarketingDrawer";
+import { StudioCompactBar } from "./creator-ade/StudioCompactBar";
 import { loadChannelRules, type ChannelRulesProfile } from "./creator-ade/channel-rules";
 import {
   appendCheckpoint,
@@ -242,6 +240,7 @@ export function LiveCreatorFlowPage({
   const [assetBible, setAssetBible] = useState<StoryAssetCard[]>([]);
   const [shotBindings, setShotBindings] = useState<Record<string, ShotReferenceBinding>>({});
   const [storyboardViewMode, setStoryboardViewMode] = useState<"list" | "canvas">("list");
+  const [studioStepTab, setStudioStepTab] = useState<"script" | "shots">("shots");
   const [drafts, setDrafts] = useState<CreatorFlowDraftRecord[]>([]);
   const [draftsOpen, setDraftsOpen] = useState(false);
   const [autoSaveLabel, setAutoSaveLabel] = useState<string>("");
@@ -671,6 +670,7 @@ export function LiveCreatorFlowPage({
       setPlan(finalPlan);
       setBlockedReason(nextBlockedReason);
       setAdeStage("review_script");
+      setStudioStepTab("script");
       setCheckpoints((prev) =>
         appendCheckpoint(prev, createCheckpoint({ plan: finalPlan, stage: "review_script", trigger: "plan_generated" })),
       );
@@ -843,6 +843,7 @@ export function LiveCreatorFlowPage({
       });
       setPlan(next);
       setAdeStage("producing");
+      setStudioStepTab("shots");
       setCheckpoints((prev) =>
         appendCheckpoint(prev, createCheckpoint({ plan: next, stage: "producing", trigger: "script_approved" })),
       );
@@ -1511,16 +1512,14 @@ export function LiveCreatorFlowPage({
             </div>
           </header>
 
-          <ByosSlotStatusBar onOpenSettings={onOpenSettings} />
-          <AdeWorkspaceToolbar
+          <StudioCompactBar
+            onOpenSettings={onOpenSettings}
             channelRules={channelRules}
             onChangeChannelRules={setChannelRules}
             reactionPolicy={reactionPolicy}
             onChangeReactionPolicy={setReactionPolicy}
             traceEvents={traceEvents}
             onClearTrace={() => setTraceEvents([])}
-          />
-          <StoryMarketingDrawer
             primaryPlatform={primaryPlatform}
             stylePack={stylePack}
             shotCount={activeDurationTier.shotCount}
@@ -1535,6 +1534,7 @@ export function LiveCreatorFlowPage({
               setShotMedia({});
               setAnchorImagePath(null);
               setVideoResult(null);
+              setStudioStepTab("shots");
               setStoryboardViewMode("canvas");
               setCheckpoints([
                 createCheckpoint({
@@ -2039,6 +2039,65 @@ export function LiveCreatorFlowPage({
                   </div>
                 ) : (
                   <>
+                    {/* 清爽 2 步切换：先专注审稿定稿，再专注分镜与连镜出图 */}
+                    <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-[#EFECE6] pb-2.5">
+                      <div className="inline-flex rounded-xl bg-[#F5F2EC] p-1 text-[12px]">
+                        <button
+                          type="button"
+                          onClick={() => setStudioStepTab("script")}
+                          className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1 font-medium transition-colors ${
+                            studioStepTab === "script"
+                              ? "bg-white text-[#17191D] shadow-xs"
+                              : "text-[#525866] hover:text-[#17191D]"
+                          }`}
+                        >
+                          <span>① 审校定稿</span>
+                          {blockedReason && (
+                            <span className="h-1.5 w-1.5 rounded-full bg-rose-500" />
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setStudioStepTab("shots")}
+                          className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1 font-medium transition-colors ${
+                            studioStepTab === "shots"
+                              ? "bg-white text-[#17191D] shadow-xs"
+                              : "text-[#525866] hover:text-[#17191D]"
+                          }`}
+                        >
+                          <span>② 分镜与出图 ({plan.shots.length} 镜)</span>
+                        </button>
+                      </div>
+
+                      {studioStepTab === "shots" && (
+                        <div className="inline-flex rounded-lg border border-[#E5E2DB] bg-[#FAF8F4] p-0.5 text-[11px]">
+                          <button
+                            type="button"
+                            onClick={() => setStoryboardViewMode("list")}
+                            className={`rounded-md px-2.5 py-0.5 font-medium transition-colors ${
+                              storyboardViewMode === "list"
+                                ? "bg-[#17191D] text-white"
+                                : "text-[#525866] hover:text-[#17191D]"
+                            }`}
+                          >
+                            列表视图
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setStoryboardViewMode("canvas")}
+                            className={`rounded-md px-2.5 py-0.5 font-medium transition-colors ${
+                              storyboardViewMode === "canvas"
+                                ? "bg-[#17191D] text-white"
+                                : "text-[#525866] hover:text-[#17191D]"
+                            }`}
+                          >
+                            连镜视图
+                          </button>
+                        </div>
+                      )}
+                    </div>
+
+                    {studioStepTab === "script" ? (
                     <ScriptDiffReviewPanel
                       researchFacts={plan.researchFacts ?? []}
                       rawArticle={plan.rawArticleDraft ?? plan.articleDraft ?? ""}
@@ -2082,7 +2141,8 @@ export function LiveCreatorFlowPage({
                       onRunCriticHeal={() => { void handleRunCriticHeal(); }}
                       onApproveAndSplit={() => { void handleResplitFromArticle(); }}
                     />
-
+                    ) : (
+                    <>
                     <AssetBibleBar
                       assets={assetBible}
                       onChangeAssets={setAssetBible}
@@ -2092,36 +2152,6 @@ export function LiveCreatorFlowPage({
                         setStatusNote(`已自动提取 ${extracted.length} 张连镜资产卡（角色/场景/道具），可上传商品图或切换「连镜视图」按镜绑定。`);
                       }}
                     />
-
-                    <div className="mb-2 flex items-center justify-between">
-                      <span className="text-[11.5px] font-medium text-[#525866]">
-                        分镜编排（支持列表编辑与「连镜」上游参考连线）
-                      </span>
-                      <div className="inline-flex rounded-lg border border-[#E5E2DB] bg-[#FAF8F4] p-0.5 text-[11px]">
-                        <button
-                          type="button"
-                          onClick={() => setStoryboardViewMode("list")}
-                          className={`rounded-md px-2.5 py-0.5 font-medium transition-colors ${
-                            storyboardViewMode === "list"
-                              ? "bg-[#17191D] text-white"
-                              : "text-[#525866] hover:text-[#17191D]"
-                          }`}
-                        >
-                          列表视图
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setStoryboardViewMode("canvas")}
-                          className={`rounded-md px-2.5 py-0.5 font-medium transition-colors ${
-                            storyboardViewMode === "canvas"
-                              ? "bg-[#17191D] text-white"
-                              : "text-[#525866] hover:text-[#17191D]"
-                          }`}
-                        >
-                          连镜视图
-                        </button>
-                      </div>
-                    </div>
 
                     {storyboardViewMode === "canvas" ? (
                       <ShotCanvasGraphView
@@ -2449,6 +2479,8 @@ export function LiveCreatorFlowPage({
                         预计总时长 {totalPreviewDuration.toFixed(1)}s · 已出图 {readyImagePaths.length}/{plan.shots.length} · 真视频 {readyVideoCount}/{plan.shots.length}
                       </span>
                     </div>
+                    </>
+                    )}
                   </>
                 )}
               </section>

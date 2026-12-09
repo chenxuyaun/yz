@@ -44,6 +44,7 @@ export function ShotCanvasGraphView({
   onRunCanvasCommand,
 }: ShotCanvasGraphViewProps) {
   const [commandInput, setCommandInput] = useState("");
+  const [commandBarOpen, setCommandBarOpen] = useState(false);
 
   const submitCommand = (cmd: string) => {
     const clean = cmd.trim();
@@ -69,10 +70,26 @@ export function ShotCanvasGraphView({
     <div className="rounded-2xl border border-[#ECE8E0] bg-[#F6F4EF] p-3">
       <div className="mb-2 flex items-center justify-between text-[11px] text-[#525866]">
         <span>连镜节点流（横滑查看全部镜头 · 上游已出图自动作为下游参考输入）</span>
-        <span>共 {shots.length} 个分镜节点</span>
+        <div className="flex items-center gap-2">
+          <span>共 {shots.length} 镜</span>
+          {onRunCanvasCommand && (
+            <button
+              type="button"
+              onClick={() => setCommandBarOpen((prev) => !prev)}
+              className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10.5px] font-medium transition-colors ${
+                commandBarOpen
+                  ? "border-[#FF7545] bg-[#FFF8F4] text-[#D95525]"
+                  : "border-[#E5E2DB] bg-white text-[#525866] hover:border-[#FF7545] hover:text-[#17191D]"
+              }`}
+            >
+              <Sparkles className="h-3 w-3 text-[#FF7545]" />
+              <span>{commandBarOpen ? "收起指令" : "画布指令"}</span>
+            </button>
+          )}
+        </div>
       </div>
 
-      {onRunCanvasCommand && (
+      {onRunCanvasCommand && commandBarOpen && (
         <div className="mb-2.5 rounded-xl border border-[#E5E2DB] bg-white p-2 text-[11px]">
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="inline-flex items-center gap-1 font-medium text-[#17191D]">

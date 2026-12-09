@@ -67,7 +67,7 @@ export function ScriptDiffReviewPanel({
   onRunCriticHeal,
   onApproveAndSplit,
 }: ScriptDiffReviewPanelProps) {
-  const [showDiff, setShowDiff] = useState(true);
+  const [showDiff, setShowDiff] = useState(false);
   const [showCheckpoints, setShowCheckpoints] = useState(false);
 
   const diff = useMemo(

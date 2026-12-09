@@ -24,7 +24,7 @@ export function AssetBibleBar({
   onChangeAssets,
   onAutoExtract,
 }: AssetBibleBarProps) {
-  const [expanded, setExpanded] = useState(assets.length > 0);
+  const [expanded, setExpanded] = useState(false);
 
   const addAsset = (kind: StoryAssetKind) => {
     const next = [...assets, createStoryAssetCard({ kind, name: ASSET_KIND_META[kind].label })];
