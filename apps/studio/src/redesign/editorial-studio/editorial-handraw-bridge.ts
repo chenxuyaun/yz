@@ -1,0 +1,264 @@
+/**
+ * 图文工坊 × Handraw 手绘风桥接层：
+ * 1. 把云章内置的 Handraw 几百套精选画风样图（public/handraw/v1/images/...）直接转成生图模型的参考图 sourceImage；
+ * 2. 复用 buildHandrawPrompt（含参考图风格剥离协议 referenceIsolationZh，只学笔触/线条/色彩，绝不抄样图内容）与 generateHandrawImage；
+ * 3. 提供无损版式转换（切换版式时绝不把假模板废话塞进用户的真实选题里）。
+ */
+import {
+  FREE_LAYOUT_ID,
+  HANDRAW_STYLES,
+  getStyleResource,
+  handrawImageSrc,
+  type HandrawStyleResource,
+} from "../../saios/pages/toolkit/handraw/handraw-resources";
+import { saiosRpc } from "../../saios/saios-api";
+import { generateHandrawImage } from "../handraw/handraw-api";
+import { buildHandrawPrompt } from "../handraw/handraw-engine";
+import { defaultRecipeConfig } from "../handraw/handraw-store";
+import type {
+  EditorialCardPage,
+  EditorialLayoutId,
+} from "./editorial-types";
+
+/** 精选 6 套最适合小红书图文/科普/杂志的 Handraw 招牌画风 */
+const CURATED_STYLE_IDS = ["FE-006", "FA-002", "FB-007", "FA-018", "FD-018", "FE-001"];
+
+export function getCuratedHandrawStyles(): HandrawStyleResource[] {
+  const picked: HandrawStyleResource[] = [];
+  for (const id of CURATED_STYLE_IDS) {
+    const found = getStyleResource(id);
+    if (found) picked.push(found);
+  }
+  if (picked.length < 6) {
+    for (const s of HANDRAW_STYLES) {
+      if (!picked.some((p) => p.id === s.id)) {
+        picked.push(s);
+        if (picked.length >= 6) break;
+      }
+    }
+  }
+  return picked;
+}
+
+export function resolveHandrawStyle(styleId?: string): HandrawStyleResource {
+  return (
+    (styleId ? getStyleResource(styleId) : undefined) ??
+    getStyleResource("FE-006") ??
+    HANDRAW_STYLES[0]
+  );
+}
+
+const uploadedStyleRefCache = new Map<string, string>();
+
+/**
+ * 把内置 Handraw 画风样图（/handraw/v1/...）读出并上传到云章本地目录，
+ * 返回可供 submit_job.sourceImage 直接使用的本地文件路径（按 styleId 会话级缓存）。
+ */
+export async function resolveHandrawStyleReferencePath(styleId: string): Promise<string | null> {
+  const style = resolveHandrawStyle(styleId);
+  if (!style?.image) return null;
+  const cached = uploadedStyleRefCache.get(style.id);
+  if (cached) return cached;
+
+  try {
+    const url = handrawImageSrc(style.image);
+    const resp = await fetch(url);
+    if (!resp.ok) return null;
+    const blob = await resp.blob();
+    const dataUrl = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ""));
+      reader.onerror = () => reject(new Error("读取 Handraw 样图失败"));
+      reader.readAsDataURL(blob);
+    });
+    const base64 = dataUrl.includes(",") ? dataUrl.split(",")[1] : dataUrl;
+    if (!base64) return null;
+    const saved = await saiosRpc<string | { path?: string; filePath?: string }>("upload_image_base64", {
+      dataBase64: base64,
+      prefix: `handraw-ref-${style.id.toLowerCase()}`,
+    });
+    const filePath = typeof saved === "string" ? saved : saved.filePath || saved.path || "";
+    if (filePath) {
+      uploadedStyleRefCache.set(style.id, filePath);
+      return filePath;
+    }
+  } catch {
+    // 浏览器预览或样图缺失时优雅降级为纯文本风格提示词
+  }
+  return null;
+}
+
+export type EditorialHandrawMode = "illustration" | "graphic-text";
+
+/**
+ * 为杂志图文的某一页编译 Handraw 生图提示词：
+ * - illustration：纯插画配图（无画面乱码文字，适合嵌进封面/清单/证据页的画框里）
+ * - graphic-text：3:4 图文一体整张手绘信息图卡（把本页标题+核心要点融入构图直接成图）
+ */
+export function compileEditorialPageHandrawPrompt(input: {
+  page: EditorialCardPage;
+  deckTopic: string;
+  styleId: string;
+  mode: EditorialHandrawMode;
+  hasStyleReferenceImage: boolean;
+}): { prompt: string; negativePrompt: string; style: HandrawStyleResource } {
+  const style = resolveHandrawStyle(input.styleId);
+  const { page, deckTopic, mode } = input;
+
+  const bulletSummary = [
+    ...(page.items ?? []).slice(0, 4).map((it) => `${it.title}（${it.detail}）`),
+    ...(page.comparisons ?? []).slice(0, 3).map((c) => `误区：${c.left} vs 正解：${c.right}`),
+    ...(page.metrics ?? []).slice(0, 3).map((m) => `${m.label} ${m.valueText}`),
+  ]
+    .filter(Boolean)
+    .join("；");
+
+  const themeDescription =
+    mode === "graphic-text"
+      ? [
+          `小红书 3:4 竖版手绘信息图卡片，主题：${deckTopic}`,
+          `画面大标题：「${page.title.replace(/\n/g, " ")}」`,
+          page.subtitle ? `副标题：${page.subtitle}` : "",
+          bulletSummary ? `核心图文要点：${bulletSummary}` : "",
+          page.body ? `结尾金句：${page.body}` : "",
+        ]
+          .filter(Boolean)
+          .join("。")
+      : [
+          page.imagePrompt?.trim() || `${deckTopic}：${page.title.replace(/\n/g, " ")}`,
+          page.subtitle ? `场景氛围：${page.subtitle}` : "",
+          "构图干净克制，主体明确，画面中不要出现任何文字、字母或水印",
+        ]
+          .filter(Boolean)
+          .join("。");
+
+  const built = buildHandrawPrompt({
+    theme: themeDescription,
+    hasUploadedRef: input.hasStyleReferenceImage,
+    config: {
+      ...defaultRecipeConfig(),
+      styleId: style.id,
+      layoutId: mode === "graphic-text" ? "SC-001" : FREE_LAYOUT_ID,
+      ratio: mode === "graphic-text" ? "3:4" : "4:3",
+      mode: mode === "graphic-text" ? "graphic-text" : "pure-image",
+      useReferenceIsolation: input.hasStyleReferenceImage,
+      whitespace: "均衡透气",
+      text: mode === "graphic-text" ? page.title.replace(/\n/g, " ") : "",
+      language: "zh",
+    },
+  });
+
+  // graphic-text 模式下若带了样图参考，也强制附带风格剥离指令，确保绝不抄样图原主体
+  let finalPrompt = built.forGeneration;
+  if (
+    input.hasStyleReferenceImage &&
+    mode === "graphic-text" &&
+    !finalPrompt.includes("仅用于参考画风")
+  ) {
+    finalPrompt = `参考图仅用于提取画风、线条、笔触、材质与配色倾向，严禁复制参考图中的原主体、场景与原文字。${finalPrompt}`;
+  }
+
+  return {
+    prompt: finalPrompt,
+    negativePrompt:
+      mode === "graphic-text"
+        ? "水印, 二维码, 错别字, 畸变, 模糊低清, 廉价塑料质感"
+        : "文字, 字母, 数字, 水印, 签名, 畸变, 廉价塑料3D",
+    style,
+  };
+}
+
+/**
+ * 端到端使用 Handraw 画风样图作为参考图生成本页真实图片（直连云章后端 submit_job / query_jobs）。
+ */
+export async function generateEditorialPageWithHandrawStyle(input: {
+  page: EditorialCardPage;
+  deckTopic: string;
+  styleId: string;
+  mode: EditorialHandrawMode;
+  signal?: AbortSignal;
+  onStatus?: (text: string) => void;
+}): Promise<{ imagePath: string; style: HandrawStyleResource; usedStyleRef: boolean }> {
+  input.onStatus?.("正在载入 Handraw 画风参考样图…");
+  const refPath = await resolveHandrawStyleReferencePath(input.styleId);
+  const compiled = compileEditorialPageHandrawPrompt({
+    page: input.page,
+    deckTopic: input.deckTopic,
+    styleId: input.styleId,
+    mode: input.mode,
+    hasStyleReferenceImage: Boolean(refPath),
+  });
+
+  const asset = await generateHandrawImage({
+    prompt: compiled.prompt,
+    negativePrompt: compiled.negativePrompt,
+    ratio: input.mode === "graphic-text" ? "3:4" : "4:3",
+    sourceImage: refPath,
+    signal: input.signal,
+    onStatus: input.onStatus,
+  });
+
+  return {
+    imagePath: asset.imagePath,
+    style: compiled.style,
+    usedStyleRef: Boolean(refPath),
+  };
+}
+
+/**
+ * 无损版式切换：把当前页的真实标题/要点映射到目标版式，绝不塞回硬编码的「想到哪写到哪」假示例！
+ */
+export function convertPageLayoutPreservingContent(
+  page: EditorialCardPage,
+  nextLayout: EditorialLayoutId,
+): EditorialCardPage {
+  if (page.layout === nextLayout) return page;
+
+  // 提取当前页所有可用真实条目
+  const derivedItems =
+    page.items && page.items.length > 0
+      ? page.items
+      : page.comparisons && page.comparisons.length > 0
+        ? page.comparisons.map((c, i) => ({
+            title: c.right.slice(0, 14) || `要点 0${i + 1}`,
+            detail: `避开「${c.left}」→ ${c.right}`,
+          }))
+        : page.metrics && page.metrics.length > 0
+          ? page.metrics.map((m) => ({
+              title: `${m.label}（${m.valueText}）`,
+              detail: page.subtitle || page.title,
+            }))
+          : [
+              { title: page.title.replace(/\n/g, " ").slice(0, 16) || "核心观点", detail: page.subtitle || "补充具体细节" },
+            ];
+
+  const derivedComparisons =
+    page.comparisons && page.comparisons.length > 0
+      ? page.comparisons
+      : derivedItems.slice(0, 3).map((it) => ({
+          left: `忽略「${it.title}」的常见误判`,
+          right: it.detail || it.title,
+        }));
+
+  const derivedMetrics =
+    page.metrics && page.metrics.length > 0
+      ? page.metrics
+      : derivedItems.slice(0, 3).map((it, idx) => ({
+          label: it.title.slice(0, 16),
+          valueText: `${Math.max(20, 80 - idx * 20)}%`,
+          percent: Math.max(25, 85 - idx * 22),
+        }));
+
+  return {
+    ...page,
+    layout: nextLayout,
+    items: derivedItems,
+    leftHeading: page.leftHeading || "常见误区",
+    rightHeading: page.rightHeading || "关键正解",
+    comparisons: derivedComparisons,
+    bigStat: page.bigStat || "TOP 1",
+    bigStatLabel: page.bigStatLabel || page.subtitle || page.title.replace(/\n/g, " "),
+    metrics: derivedMetrics,
+    body: page.body || page.subtitle || derivedItems.map((i) => `${i.title}：${i.detail}`).join("；"),
+  };
+}

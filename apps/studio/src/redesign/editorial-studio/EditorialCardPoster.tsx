@@ -47,6 +47,21 @@ export function EditorialCardPoster({
   const pageNum = `${String(pageIndex + 1).padStart(2, "0")} / ${String(totalPages).padStart(2, "0")}`;
   const imgUrl = page.imagePath ? saiosAssetUrl(page.imagePath) : null;
 
+  // Handraw 手绘整图直出模式：有图时 3:4 无遮挡铺满整张画布
+  if (page.layout === "handraw-full" && imgUrl) {
+    return (
+      <div
+        style={{ width, height, backgroundColor: theme.paper }}
+        onClick={onClickImageSlot}
+        className={`relative shrink-0 overflow-hidden select-none shadow-[0_14px_40px_rgba(15,15,15,0.14)] ${
+          onClickImageSlot ? "cursor-pointer" : ""
+        }`}
+      >
+        <img src={imgUrl} alt={page.title} className="h-full w-full object-cover" />
+      </div>
+    );
+  }
+
   return (
     <div
       style={{ width, height }}
@@ -212,38 +227,51 @@ export function EditorialCardPoster({
             <>
               <div>
                 <h2
-                  className="text-[31px] leading-[1.24] font-bold tracking-[-0.015em]"
+                  className="text-[30px] leading-[1.24] font-bold tracking-[-0.015em]"
                   style={{ fontFamily: displayFont }}
                 >
                   {page.title}
                 </h2>
                 {page.subtitle && (
-                  <p className="mt-2 text-[14.5px] leading-relaxed" style={{ color: theme.muted }}>
+                  <p className="mt-1.5 text-[14px] leading-relaxed" style={{ color: theme.muted }}>
                     {page.subtitle}
                   </p>
                 )}
               </div>
 
-              <div className="my-4 flex flex-1 flex-col justify-center">
-                {(page.items ?? []).slice(0, 5).map((it, idx) => (
+              {imgUrl && (
+                <div
+                  onClick={onClickImageSlot}
+                  className={`mt-3 h-[146px] w-full shrink-0 overflow-hidden ${onClickImageSlot ? "cursor-pointer" : ""}`}
+                  style={{ border: `1px solid ${theme.line}`, backgroundColor: theme.paperAlt }}
+                >
+                  <img src={imgUrl} alt="" className="h-full w-full object-cover" />
+                </div>
+              )}
+
+              <div className="my-3 flex flex-1 flex-col justify-center">
+                {(page.items ?? []).slice(0, imgUrl ? 4 : 5).map((it, idx) => (
                   <div
                     key={idx}
-                    className="flex items-start gap-4 py-3.5"
+                    className={`flex items-start gap-4 ${imgUrl ? "py-2.5" : "py-3.5"}`}
                     style={{
                       borderTop: `1px solid ${theme.line}`,
-                      borderBottom: idx === (page.items?.length ?? 1) - 1 ? `1px solid ${theme.line}` : "none",
+                      borderBottom:
+                        idx === Math.min(page.items?.length ?? 1, imgUrl ? 4 : 5) - 1
+                          ? `1px solid ${theme.line}`
+                          : "none",
                     }}
                   >
                     <span
-                      className="mt-0.5 shrink-0 text-[18px] font-bold leading-none"
+                      className="mt-0.5 shrink-0 text-[17px] font-bold leading-none"
                       style={{ fontFamily: monoFont, color: theme.accent }}
                     >
                       {String(idx + 1).padStart(2, "0")}
                     </span>
                     <div className="min-w-0 flex-1">
-                      <div className="text-[17px] font-bold leading-snug">{it.title}</div>
+                      <div className="text-[16px] font-bold leading-snug">{it.title}</div>
                       {it.detail && (
-                        <p className="mt-1 text-[13.5px] leading-[1.5]" style={{ color: theme.muted }}>
+                        <p className="mt-0.5 text-[13px] leading-[1.45]" style={{ color: theme.muted }}>
                           {it.detail}
                         </p>
                       )}
@@ -258,19 +286,29 @@ export function EditorialCardPoster({
             <>
               <div>
                 <h2
-                  className="text-[30px] leading-[1.24] font-bold tracking-[-0.015em]"
+                  className="text-[29px] leading-[1.24] font-bold tracking-[-0.015em]"
                   style={{ fontFamily: displayFont }}
                 >
                   {page.title}
                 </h2>
                 {page.subtitle && (
-                  <p className="mt-2 text-[14.5px]" style={{ color: theme.muted }}>
+                  <p className="mt-1.5 text-[14px]" style={{ color: theme.muted }}>
                     {page.subtitle}
                   </p>
                 )}
               </div>
 
-              <div className="my-4 flex flex-1 flex-col justify-center">
+              {imgUrl && (
+                <div
+                  onClick={onClickImageSlot}
+                  className={`mt-3 h-[142px] w-full shrink-0 overflow-hidden ${onClickImageSlot ? "cursor-pointer" : ""}`}
+                  style={{ border: `1px solid ${theme.line}`, backgroundColor: theme.paperAlt }}
+                >
+                  <img src={imgUrl} alt="" className="h-full w-full object-cover" />
+                </div>
+              )}
+
+              <div className="my-3 flex flex-1 flex-col justify-center">
                 {/* 列头 */}
                 <div
                   className="grid grid-cols-2 gap-4 pb-2.5 text-[12.5px] font-bold tracking-wide"
@@ -424,18 +462,27 @@ export function EditorialCardPoster({
 
           {page.layout === "quote" && (
             <div className="flex flex-1 flex-col justify-center">
+              {imgUrl && (
+                <div
+                  onClick={onClickImageSlot}
+                  className={`mb-6 h-[196px] w-full shrink-0 overflow-hidden ${onClickImageSlot ? "cursor-pointer" : ""}`}
+                  style={{ border: `1px solid ${theme.line}`, backgroundColor: theme.paperAlt }}
+                >
+                  <img src={imgUrl} alt="" className="h-full w-full object-cover" />
+                </div>
+              )}
               <div
                 className="pl-6"
                 style={{ borderLeft: `5px solid ${theme.accent}` }}
               >
                 <blockquote
-                  className="text-[34px] leading-[1.35] font-bold tracking-[-0.015em]"
+                  className={`${imgUrl ? "text-[28px]" : "text-[34px]"} leading-[1.35] font-bold tracking-[-0.015em]`}
                   style={{ fontFamily: displayFont }}
                 >
                   {page.title}
                 </blockquote>
                 {page.subtitle && (
-                  <p className="mt-5 text-[16px] leading-[1.65]" style={{ color: theme.muted }}>
+                  <p className="mt-4 text-[15.5px] leading-[1.65]" style={{ color: theme.muted }}>
                     {page.subtitle}
                   </p>
                 )}
@@ -443,12 +490,32 @@ export function EditorialCardPoster({
 
               {page.body && (
                 <div
-                  className="mt-10 pt-5 text-[14.5px] leading-[1.7]"
+                  className="mt-8 pt-5 text-[14px] leading-[1.7]"
                   style={{ borderTop: `1px solid ${theme.line}`, color: theme.muted }}
                 >
                   {page.body}
                 </div>
               )}
+            </div>
+          )}
+
+          {page.layout === "handraw-full" && !imgUrl && (
+            <div className="flex flex-1 flex-col items-center justify-center text-center">
+              <div
+                className="flex w-full flex-col items-center gap-3 px-6 py-10"
+                style={{
+                  backgroundColor: theme.dark ? "rgba(255,255,255,0.03)" : theme.paperAlt,
+                  border: `1px dashed ${theme.line}`,
+                }}
+              >
+                <ImagePlus className="h-9 w-9 opacity-60" style={{ color: theme.accent }} />
+                <div className="text-[22px] font-bold" style={{ fontFamily: displayFont }}>
+                  {page.title}
+                </div>
+                <p className="max-w-[340px] text-[13.5px] leading-relaxed" style={{ color: theme.muted }}>
+                  点击右侧「Handraw 手绘整图直出」，将按所选 Handraw 画风样图把本页标题与要点画成 3:4 整张手绘信息图。
+                </p>
+              </div>
             </div>
           )}
         </main>

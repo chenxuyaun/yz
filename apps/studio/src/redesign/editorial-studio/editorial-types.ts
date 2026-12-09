@@ -19,7 +19,8 @@ export type EditorialLayoutId =
   | "comparison"
   | "evidence"
   | "data"
-  | "quote";
+  | "quote"
+  | "handraw-full";
 
 export interface EditorialTheme {
   id: EditorialThemeId;
@@ -174,9 +175,10 @@ export const EDITORIAL_LAYOUTS: EditorialLayoutMeta[] = [
   { id: "cover", label: "杂志封面", desc: "刊头大字 + 配图框 + 要点条" },
   { id: "checklist", label: "干货清单", desc: "编号账本行，高收藏干货" },
   { id: "comparison", label: "双栏对比", desc: "误区 vs 真相，强冲突易讨论" },
-  { id: "evidence", label: "实拍/截图", desc: "大图证据框 + 核心解读" },
+  { id: "evidence", label: "实拍/插画", desc: "大图视觉框 + 核心解读" },
   { id: "data", label: "数据柱图", desc: "大字指标 + 瑞士比例条" },
   { id: "quote", label: "留白金句", desc: "核心观点收尾 + 出处栏" },
+  { id: "handraw-full", label: "手绘整图", desc: "Handraw 画风直出 3:4 整页图文" },
 ];
 
 export interface ChecklistItem {
@@ -239,6 +241,8 @@ export interface EditorialDeck {
   topic: string;
   angleTitle: string;
   themeId: EditorialThemeId;
+  /** 选中的 Handraw 参考画风编号（如 FE-006 / FA-002），生图时直接把其样图作为视觉参考 */
+  handrawStyleId?: string;
   issueLabel: string;
   authorMark: string;
   pages: EditorialCardPage[];
@@ -331,6 +335,21 @@ export function createBlankEditorialPage(
       subtitle: "少做 10 个半吊子模板，不如打磨 1 套真正拿得出手的视觉表达。",
       body: "如果这组卡片对你有启发，可以先收藏备用；也可以在评论区写下你最想拆解的主题，下一期直接做给你看。",
       footerNote: "云章编辑部 · 原创图文笔记",
+    };
+  }
+  if (layout === "handraw-full") {
+    return {
+      id,
+      layout,
+      kicker: `PART ${num} · 手绘整图`,
+      title: "手绘风整页信息图",
+      subtitle: "点击右侧「按 Handraw 画风整图直出」，生成 3:4 图文一体手绘卡片。",
+      items: [
+        { title: "要点 1", detail: "提炼画面核心信息" },
+        { title: "要点 2", detail: "手绘线条与文字一体构图" },
+      ],
+      footerNote: "Handraw 手绘风格直出",
+      imagePath: null,
     };
   }
   return {

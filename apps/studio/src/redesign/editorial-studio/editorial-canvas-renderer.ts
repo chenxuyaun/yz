@@ -171,6 +171,12 @@ export async function renderEditorialPageToDataUrl(input: {
     if (url) loadedImg = await loadImage(url);
   }
 
+  // Handraw 手绘整图直出：有图时直接 1080×1440 无遮挡满画幅导出
+  if (page.layout === "handraw-full" && loadedImg) {
+    drawCoverImage(ctx, loadedImg, 0, 0, OUT_W, OUT_H);
+    return canvas.toDataURL("image/png");
+  }
+
   let y = headerLineY + 56;
 
   // 3. 主体按 6 种版式精确绘制
@@ -265,8 +271,18 @@ export async function renderEditorialPageToDataUrl(input: {
         y += 42;
       }
     }
-    y += 38;
-    const items = (page.items ?? []).slice(0, 5);
+    if (loadedImg) {
+      y += 20;
+      const bannerH = 268;
+      drawCoverImage(ctx, loadedImg, PAD_X, y, contentW, bannerH);
+      ctx.strokeStyle = theme.line;
+      ctx.lineWidth = 2;
+      ctx.strokeRect(PAD_X, y, contentW, bannerH);
+      y += bannerH + 26;
+    } else {
+      y += 38;
+    }
+    const items = (page.items ?? []).slice(0, loadedImg ? 4 : 5);
     const rowH = Math.floor((footerLineY - y - 24) / Math.max(1, items.length));
     items.forEach((it, idx) => {
       ctx.strokeStyle = theme.line;
@@ -302,9 +318,19 @@ export async function renderEditorialPageToDataUrl(input: {
       ctx.font = `400 28px ${bodyFont}`;
       ctx.fillStyle = theme.muted;
       ctx.fillText(page.subtitle.slice(0, 34), PAD_X, y);
-      y += 58;
+      y += 48;
     }
-    y += 18;
+    if (loadedImg) {
+      y += 14;
+      const bannerH = 256;
+      drawCoverImage(ctx, loadedImg, PAD_X, y, contentW, bannerH);
+      ctx.strokeStyle = theme.line;
+      ctx.lineWidth = 2;
+      ctx.strokeRect(PAD_X, y, contentW, bannerH);
+      y += bannerH + 26;
+    } else {
+      y += 18;
+    }
     const colW = (contentW - 44) / 2;
     ctx.font = `700 25px ${bodyFont}`;
     ctx.fillStyle = theme.muted;
@@ -418,11 +444,20 @@ export async function renderEditorialPageToDataUrl(input: {
     if (loadedImg) {
       drawCoverImage(ctx, loadedImg, PAD_X, y, contentW, imgH);
     } else {
-      ctx.font = `500 28px ${bodyFont}`;
-      ctx.fillStyle = theme.muted;
-      const tip = "（暂未放配图，建议上传实拍图或截图）";
-      const tw = ctx.measureText(tip).width;
-      ctx.fillText(tip, PAD_X + (contentW - tw) / 2, y + imgH / 2 - 14);
+      // 无配图时改为克制的杂志提要卡，绝不把丑陋的“暂未放配图”提示导出到成品 PNG 里
+      ctx.fillStyle = theme.accent;
+      ctx.fillRect(PAD_X, y, 8, imgH);
+      ctx.font = `700 44px ${displayFont}`;
+      ctx.fillStyle = theme.ink;
+      const fallbackLines = wrapLines(ctx, page.title, contentW - 110, 3);
+      fallbackLines.forEach((l, li) => ctx.fillText(l, PAD_X + 54, y + 170 + li * 66));
+      if (page.subtitle) {
+        ctx.font = `400 28px ${bodyFont}`;
+        ctx.fillStyle = theme.muted;
+        wrapLines(ctx, page.subtitle, contentW - 110, 3).forEach((l, li) =>
+          ctx.fillText(l, PAD_X + 54, y + 390 + li * 42),
+        );
+      }
     }
     ctx.strokeStyle = theme.line;
     ctx.lineWidth = 2;
@@ -441,20 +476,29 @@ export async function renderEditorialPageToDataUrl(input: {
       wrapLines(ctx, it.detail, colW, 3).forEach((l, li) => ctx.fillText(l, cx, y + 40 + li * 36));
     });
   } else {
-    // quote
-    y = headerLineY + 220;
-    ctx.font = `700 68px ${displayFont}`;
+    // quote / handraw-full (fallback without image)
+    y = loadedImg ? headerLineY + 72 : headerLineY + 220;
+    if (loadedImg) {
+      const bannerH = 380;
+      drawCoverImage(ctx, loadedImg, PAD_X, y, contentW, bannerH);
+      ctx.strokeStyle = theme.line;
+      ctx.lineWidth = 2;
+      ctx.strokeRect(PAD_X, y, contentW, bannerH);
+      y += bannerH + 56;
+    }
+    ctx.font = `700 ${loadedImg ? 56 : 68}px ${displayFont}`;
     ctx.fillStyle = theme.ink;
+    const lineStep = loadedImg ? 78 : 94;
     const qLines = wrapLines(ctx, page.title, contentW - 56, 4);
-    const blockH = qLines.length * 94 + (page.subtitle ? 120 : 20);
+    const blockH = qLines.length * lineStep + (page.subtitle ? 110 : 20);
     ctx.fillStyle = theme.accent;
     ctx.fillRect(PAD_X, y, 10, blockH);
 
     ctx.fillStyle = theme.ink;
     qLines.forEach((line, i) => {
-      ctx.fillText(line, PAD_X + 46, y + i * 94);
+      ctx.fillText(line, PAD_X + 46, y + i * lineStep);
     });
-    let qy = y + qLines.length * 94 + 28;
+    let qy = y + qLines.length * lineStep + 26;
     if (page.subtitle) {
       ctx.font = `400 32px ${bodyFont}`;
       ctx.fillStyle = theme.muted;

@@ -12,7 +12,9 @@ import {
   FolderOpen,
   ImagePlus,
   Loader2,
+  Palette,
   Plus,
+  Search,
   Send,
   Sparkles,
   Trash2,
@@ -22,11 +24,22 @@ import {
 import type { TopicHandoffContext } from "../features/topic-discovery/types/topic";
 import { inTauri } from "../lib/api-base";
 import { pickImage } from "../lib/api-files";
-import { queryJob, submitJob } from "../lib/api-jobs";
 import { revealVideo } from "../lib/api-video";
+import {
+  HANDRAW_STYLES,
+  handrawImageSrc,
+  searchHandrawStyles,
+} from "../saios/pages/toolkit/handraw/handraw-resources";
 import type { BrowserHandoffPayload } from "./browser/browser-types";
 import { EditorialCardPoster } from "./editorial-studio/EditorialCardPoster";
 import { exportEditorialDeckToPngs } from "./editorial-studio/editorial-canvas-renderer";
+import {
+  convertPageLayoutPreservingContent,
+  generateEditorialPageWithHandrawStyle,
+  getCuratedHandrawStyles,
+  resolveHandrawStyle,
+  type EditorialHandrawMode,
+} from "./editorial-studio/editorial-handraw-bridge";
 import {
   generateEditorialDeckFromAngle,
   proposeEditorialAngles,
@@ -57,21 +70,7 @@ interface LiveEditorialStudioPageProps {
   onDecksChanged?: () => void;
 }
 
-async function waitForSingleImageJob(jobId: string, timeoutMs = 180_000): Promise<string | null> {
-  const start = Date.now();
-  while (Date.now() - start < timeoutMs) {
-    const res = await queryJob(jobId).catch(() => null);
-    const job = res?.job;
-    if (job?.status === "succeeded" && job.resultPath) {
-      return job.resultPath;
-    }
-    if (job?.status === "failed" || job?.status === "cancelled") {
-      return null;
-    }
-    await new Promise((r) => setTimeout(r, 1400));
-  }
-  return null;
-}
+const CURATED_HANDRAW_STYLES = getCuratedHandrawStyles();
 
 /**
  * 云章「高颜值图文工坊」主工作台：
@@ -89,8 +88,11 @@ export function LiveEditorialStudioPage({
   const [savedDecks, setSavedDecks] = useState<EditorialDeck[]>([]);
   const [activeIndex, setActiveIndex] = useState(0);
 
-  // 顶部清爽抽屉：新建构思（3 角度拍板）/ 我的图文 / 小红书正文
-  const [openDrawer, setOpenDrawer] = useState<"none" | "new" | "decks" | "copy">("none");
+  // 顶部清爽抽屉：新建构思（3 角度拍板）/ 我的图文 / 小红书正文 / Handraw 全套画风库
+  const [openDrawer, setOpenDrawer] = useState<"none" | "new" | "decks" | "copy" | "handraw">("none");
+  const [handrawQuery, setHandrawQuery] = useState("");
+  const [batchImgProgress, setBatchImgProgress] = useState<{ done: number; total: number } | null>(null);
+  const batchAbortRef = useRef<AbortController | null>(null);
 
   // 构思 3 个切入角状态
   const [ideaInput, setIdeaInput] = useState("");
@@ -239,18 +241,7 @@ export function LiveEditorialStudioPage({
 
   const handleSwitchLayout = (nextLayout: EditorialLayoutId) => {
     if (!currentPage || currentPage.layout === nextLayout) return;
-    const template = createBlankEditorialPage(nextLayout, activeIndex + 1);
-    updateCurrentPage({
-      layout: nextLayout,
-      items: currentPage.items?.length ? currentPage.items : template.items,
-      leftHeading: currentPage.leftHeading || template.leftHeading,
-      rightHeading: currentPage.rightHeading || template.rightHeading,
-      comparisons: currentPage.comparisons?.length ? currentPage.comparisons : template.comparisons,
-      bigStat: currentPage.bigStat || template.bigStat,
-      bigStatLabel: currentPage.bigStatLabel || template.bigStatLabel,
-      metrics: currentPage.metrics?.length ? currentPage.metrics : template.metrics,
-      body: currentPage.body || template.body,
-    });
+    updateCurrentPage(convertPageLayoutPreservingContent(currentPage, nextLayout));
   };
 
   const handleRewriteCurrentPage = async (instruction: string) => {
@@ -278,40 +269,99 @@ export function LiveEditorialStudioPage({
     showToast("已放入你的实拍/截图素材。");
   };
 
-  const handleGenerateAiImage = async () => {
+  const activeHandrawStyle = resolveHandrawStyle(deck.handrawStyleId);
+
+  const handleGenerateHandrawForCurrentPage = async (mode: EditorialHandrawMode) => {
     if (!currentPage || generatingImg) return;
     if (!inTauri) {
-      showToast("AI 配图需在桌面端运行，你可以先点击「上传实拍/截图」。");
+      showToast("AI 生图需在桌面端运行，你可以先点击「上传实拍/截图」。");
       return;
     }
     setGeneratingImg(true);
-    showToast("正在为本页生成杂志感配图…");
+    const modeLabel = mode === "graphic-text" ? "手绘整图直出" : "手绘插画";
+    showToast(`正在参考 Handraw「${activeHandrawStyle.id}」生成本页${modeLabel}…`);
     try {
-      const prompt =
-        currentPage.imagePrompt?.trim() ||
-        `杂志摄影质感实拍，${deck.topic}，${currentPage.title}，自然柔光，构图极简克制，无文字无水印`;
-      const ids = await submitJob({
-        prompt,
-        negativePrompt: "文字, 字母, 水印, 廉价霓虹, 塑料感, 畸变",
-        ratio: "4:3",
-        longEdge: 1024,
-        count: 1,
-        sourceImage: null,
+      const res = await generateEditorialPageWithHandrawStyle({
+        page: currentPage,
+        deckTopic: deck.topic,
+        styleId: activeHandrawStyle.id,
+        mode,
+        onStatus: (s) => showToast(`${activeHandrawStyle.id} ${modeLabel}：${s}`),
       });
-      const jobId = ids?.[0];
-      if (!jobId) {
-        showToast("图片服务暂未配置，建议优先上传你的实拍图或截图。");
-        return;
-      }
-      const imgPath = await waitForSingleImageJob(jobId);
-      if (imgPath) {
-        updateCurrentPage({ imagePath: imgPath });
-        showToast("本页配图已生成并自动入框。");
-      } else {
-        showToast("生成超时，可重试或直接上传实拍图。");
-      }
+      updateCurrentPage({
+        imagePath: res.imagePath,
+        ...(mode === "graphic-text" ? { layout: "handraw-full" } : {}),
+      });
+      showToast(
+        res.usedStyleRef
+          ? `已参考 Handraw「${res.style.id}」样图生成本页${modeLabel}！`
+          : `已按 Handraw「${res.style.id}」风格生成本页${modeLabel}！`,
+      );
+    } catch (err) {
+      showToast(`生图未成功：${err instanceof Error ? err.message : String(err)}`);
     } finally {
       setGeneratingImg(false);
+    }
+  };
+
+  const handleBatchGenerateHandrawForDeck = async (mode: EditorialHandrawMode) => {
+    if (batchImgProgress) {
+      batchAbortRef.current?.abort();
+      batchAbortRef.current = null;
+      setBatchImgProgress(null);
+      showToast("已停止全套配图。");
+      return;
+    }
+    if (!inTauri) {
+      showToast("批量生图需在桌面端运行。");
+      return;
+    }
+    const ctrl = new AbortController();
+    batchAbortRef.current = ctrl;
+    const total = deck.pages.length;
+    setBatchImgProgress({ done: 0, total });
+    const modeLabel = mode === "graphic-text" ? "手绘整图" : "手绘插画";
+    let okCount = 0;
+
+    try {
+      for (let i = 0; i < total; i += 1) {
+        if (ctrl.signal.aborted) break;
+        const targetPage = deck.pages[i];
+        setActiveIndex(i);
+        setBatchImgProgress({ done: i, total });
+        showToast(`正在按 Handraw「${activeHandrawStyle.id}」绘制第 ${i + 1}/${total} 页${modeLabel}…`);
+        try {
+          const res = await generateEditorialPageWithHandrawStyle({
+            page: targetPage,
+            deckTopic: deck.topic,
+            styleId: activeHandrawStyle.id,
+            mode,
+            signal: ctrl.signal,
+          });
+          okCount += 1;
+          updateDeck((prev) => ({
+            ...prev,
+            pages: prev.pages.map((p) =>
+              p.id === targetPage.id
+                ? {
+                    ...p,
+                    imagePath: res.imagePath,
+                    ...(mode === "graphic-text" ? { layout: "handraw-full" } : {}),
+                  }
+                : p,
+            ),
+          }));
+        } catch (err) {
+          if (ctrl.signal.aborted) break;
+          showToast(`第 ${i + 1} 页跳过：${err instanceof Error ? err.message : "生图失败"}`);
+        }
+      }
+      if (!ctrl.signal.aborted) {
+        showToast(`已完成 ${okCount}/${total} 页 Handraw「${activeHandrawStyle.id}」${modeLabel}！可直接点「导出高清套图」。`);
+      }
+    } finally {
+      batchAbortRef.current = null;
+      setBatchImgProgress(null);
     }
   };
 
@@ -469,8 +519,44 @@ export function LiveEditorialStudioPage({
           })}
         </div>
 
-        {/* 右侧：文案 + 导出 + 备用短视频入口 */}
+        {/* 右侧：画风配图 + 文案 + 导出 + 备用短视频入口 */}
         <div className="flex shrink-0 items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setOpenDrawer((d) => (d === "handraw" ? "none" : "handraw"))}
+            title="从云章 Handraw 百套手绘样图库选择参考画风"
+            className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-[12px] font-medium transition-colors ${
+              openDrawer === "handraw"
+                ? "border-[#17191D] bg-[#17191D] text-white"
+                : "border-[#E5E2DB] bg-[#FAF8F4] text-[#17191D] hover:border-[#17191D]"
+            }`}
+          >
+            <img
+              src={handrawImageSrc(activeHandrawStyle.image)}
+              alt={activeHandrawStyle.id}
+              className="h-4 w-4 rounded-sm object-cover ring-1 ring-black/15"
+            />
+            <span className="hidden xl:inline">画风 {activeHandrawStyle.id}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => { void handleBatchGenerateHandrawForDeck("illustration"); }}
+            title="以当前 Handraw 画风样图为参考，为整套 6 页批量生成统一手绘插画"
+            className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-[12px] font-medium transition-colors ${
+              batchImgProgress
+                ? "border-rose-300 bg-rose-50 text-rose-700 hover:bg-rose-100"
+                : "border-[#FFD9C7] bg-[#FFF8F4] text-[#D95525] hover:bg-[#FFF0E8]"
+            }`}
+          >
+            {batchImgProgress ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Palette className="h-3.5 w-3.5" />}
+            <span>
+              {batchImgProgress
+                ? `停止配图 (${batchImgProgress.done}/${batchImgProgress.total})`
+                : "全套画风配图"}
+            </span>
+          </button>
+
           <button
             type="button"
             onClick={() => setOpenDrawer((d) => (d === "copy" ? "none" : "copy"))}
@@ -717,6 +803,95 @@ export function LiveEditorialStudioPage({
         </section>
       )}
 
+      {/* 可折叠抽屉 4：Handraw 手绘参考画风库（直接看样图选画风） */}
+      {openDrawer === "handraw" && (
+        <section className="shrink-0 border-b border-[#E5E1D8] bg-white px-6 py-4 shadow-xs">
+          <div className="mx-auto max-w-6xl">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-[13.5px] font-bold text-[#17191D]">
+                  选择 Handraw 参考画风（生图时直接把样图作为视觉参考，只学笔触材质不抄内容）
+                </h2>
+                <p className="text-[11.5px] text-[#777B83]">
+                  当前已选：{activeHandrawStyle.id} · {activeHandrawStyle.enName}（{activeHandrawStyle.category}）
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <label className="relative">
+                  <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-[#8C93A4]" />
+                  <input
+                    value={handrawQuery}
+                    onChange={(e) => setHandrawQuery(e.target.value)}
+                    placeholder={`搜索全部 ${HANDRAW_STYLES.length} 套画风（如 水彩 / 线条 / 社论）`}
+                    className="h-8 w-64 rounded-lg border border-[#E5E2DB] bg-[#FAF8F4] pl-8 pr-2.5 text-[11.5px] outline-none focus:border-[#17191D] focus:bg-white"
+                  />
+                </label>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOpenDrawer("none");
+                    void handleBatchGenerateHandrawForDeck("graphic-text");
+                  }}
+                  className="inline-flex h-8 items-center gap-1 rounded-lg bg-[#17191D] px-3 text-[11.5px] font-semibold text-white hover:opacity-90"
+                >
+                  <Sparkles className="h-3.5 w-3.5 text-[#FF7545]" />
+                  <span>按此画风全套手绘整图直出</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setOpenDrawer("none")}
+                  className="rounded-lg p-1 text-[#8C93A4] hover:bg-[#F3F1EC] hover:text-[#17191D]"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+
+            <div className="grid max-h-[260px] grid-cols-2 gap-2.5 overflow-y-auto pr-1 sm:grid-cols-4 md:grid-cols-6">
+              {(handrawQuery.trim()
+                ? searchHandrawStyles({ query: handrawQuery, limit: 24 })
+                : HANDRAW_STYLES.slice(0, 24)
+              ).map((style) => {
+                const selected = activeHandrawStyle.id === style.id;
+                return (
+                  <button
+                    key={style.id}
+                    type="button"
+                    onClick={() => {
+                      updateDeck((p) => ({ ...p, handrawStyleId: style.id }));
+                      showToast(`已切换参考画风：${style.id} ${style.enName}`);
+                    }}
+                    className={`group flex flex-col overflow-hidden rounded-xl border text-left transition-all ${
+                      selected
+                        ? "border-[#17191D] ring-2 ring-[#17191D]"
+                        : "border-[#E5E2DB] hover:border-[#17191D]"
+                    }`}
+                  >
+                    <div className="h-24 w-full overflow-hidden bg-[#FAF8F4]">
+                      <img
+                        src={handrawImageSrc(style.image)}
+                        alt={style.id}
+                        loading="lazy"
+                        className="h-full w-full object-cover transition-transform group-hover:scale-105"
+                      />
+                    </div>
+                    <div className="p-2">
+                      <div className="flex items-center justify-between text-[10.5px]">
+                        <span className="font-mono font-bold text-[#17191D]">{style.id}</span>
+                        <span className="truncate text-[#8C93A4]">{style.category}</span>
+                      </div>
+                      <div className="mt-0.5 truncate text-[11px] font-medium text-[#383E4A]">
+                        {style.enName}
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </section>
+      )}
+
       {/* 核心 3 栏所见即所得作品区 */}
       <div className="flex min-h-0 flex-1 overflow-hidden">
         {/* 左栏：页面缩略轨（Keynote / Figma 风格） */}
@@ -929,40 +1104,88 @@ export function LiveEditorialStudioPage({
                 </div>
               </div>
 
-              {/* 3. 配图区（仅在 封面 / 实拍证据页 显示） */}
-              {(currentPage.layout === "cover" || currentPage.layout === "evidence") && (
-                <div className="rounded-xl border border-[#ECE8E0] bg-white p-3">
-                  <div className="mb-2 text-[12px] font-bold text-[#17191D]">本页配图</div>
-                  <div className="flex flex-wrap gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => { void handlePickLocalImage(); }}
-                      className="inline-flex h-8 flex-1 items-center justify-center gap-1 rounded-lg bg-[#17191D] px-2.5 text-[11.5px] font-medium text-white hover:opacity-90"
-                    >
-                      <ImagePlus className="h-3.5 w-3.5" />
-                      <span>上传实拍/截图</span>
-                    </button>
-                    <button
-                      type="button"
-                      disabled={generatingImg}
-                      onClick={() => { void handleGenerateAiImage(); }}
-                      className="inline-flex h-8 items-center justify-center gap-1 rounded-lg border border-[#E5E2DB] bg-[#FAF8F4] px-2.5 text-[11.5px] font-medium text-[#17191D] hover:border-[#17191D] disabled:opacity-45"
-                    >
-                      {generatingImg ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5 text-[#FF7545]" />}
-                      <span>AI 配图</span>
-                    </button>
-                    {currentPage.imagePath && (
-                      <button
-                        type="button"
-                        onClick={() => updateCurrentPage({ imagePath: null })}
-                        className="inline-flex h-8 items-center rounded-lg px-2 text-[11px] text-rose-600 hover:bg-rose-50"
-                      >
-                        移除
-                      </button>
-                    )}
-                  </div>
+              {/* 3. 配图与 Handraw 参考画风区（所有页面均可一键按 Handraw 样图生插画或整图直出） */}
+              <div className="rounded-xl border border-[#ECE8E0] bg-white p-3">
+                <div className="mb-2 flex items-center justify-between">
+                  <span className="text-[12px] font-bold text-[#17191D]">Handraw 画风配图</span>
+                  <button
+                    type="button"
+                    onClick={() => setOpenDrawer("handraw")}
+                    className="text-[11px] font-medium text-[#D95525] hover:underline"
+                  >
+                    全部 {HANDRAW_STYLES.length} 套画风 →
+                  </button>
                 </div>
-              )}
+
+                {/* 6 套精选画风真实样图快捷切换 */}
+                <div className="mb-2.5 grid grid-cols-6 gap-1">
+                  {CURATED_HANDRAW_STYLES.map((st) => {
+                    const selected = activeHandrawStyle.id === st.id;
+                    return (
+                      <button
+                        key={st.id}
+                        type="button"
+                        title={`${st.id} · ${st.enName}（${st.category}）`}
+                        onClick={() => updateDeck((p) => ({ ...p, handrawStyleId: st.id }))}
+                        className={`relative h-10 overflow-hidden rounded-md border transition-all ${
+                          selected ? "border-[#17191D] ring-2 ring-[#17191D]" : "border-[#E5E2DB] opacity-80 hover:opacity-100"
+                        }`}
+                      >
+                        <img
+                          src={handrawImageSrc(st.image)}
+                          alt={st.id}
+                          className="h-full w-full object-cover"
+                        />
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="mb-2 truncate text-[10.5px] text-[#777B83]">
+                  参考样图：<span className="font-mono font-semibold text-[#17191D]">{activeHandrawStyle.id}</span> · {activeHandrawStyle.enName}
+                </div>
+
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    disabled={generatingImg || Boolean(batchImgProgress)}
+                    onClick={() => { void handleGenerateHandrawForCurrentPage("illustration"); }}
+                    className="inline-flex h-8 items-center justify-center gap-1 rounded-lg bg-[#17191D] px-2 text-[11px] font-semibold text-white hover:opacity-90 disabled:opacity-45"
+                  >
+                    {generatingImg ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5 text-[#FF7545]" />}
+                    <span>按画风生插画</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={generatingImg || Boolean(batchImgProgress)}
+                    onClick={() => { void handleGenerateHandrawForCurrentPage("graphic-text"); }}
+                    title="直接把本页标题与要点按所选 Handraw 画风画成整张 3:4 图文一体手绘卡"
+                    className="inline-flex h-8 items-center justify-center gap-1 rounded-lg border border-[#FFD9C7] bg-[#FFF8F4] px-2 text-[11px] font-semibold text-[#D95525] hover:bg-[#FFF0E8] disabled:opacity-45"
+                  >
+                    <Palette className="h-3.5 w-3.5" />
+                    <span>手绘整图直出</span>
+                  </button>
+                </div>
+
+                <div className="mt-1.5 flex items-center justify-between gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => { void handlePickLocalImage(); }}
+                    className="inline-flex h-7 flex-1 items-center justify-center gap-1 rounded-lg border border-[#E5E2DB] bg-[#FAF8F4] px-2 text-[11px] font-medium text-[#525866] hover:border-[#17191D] hover:text-[#17191D]"
+                  >
+                    <ImagePlus className="h-3 w-3" />
+                    <span>或上传本地实拍/截图</span>
+                  </button>
+                  {currentPage.imagePath && (
+                    <button
+                      type="button"
+                      onClick={() => updateCurrentPage({ imagePath: null })}
+                      className="inline-flex h-7 items-center rounded-lg px-2 text-[11px] text-rose-600 hover:bg-rose-50"
+                    >
+                      移除图
+                    </button>
+                  )}
+                </div>
+              </div>
 
               {/* 4. 本页内容直接编辑（所见即所得） */}
               <div className="space-y-2.5">
