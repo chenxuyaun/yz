@@ -77,7 +77,15 @@ import {
 } from "./creator-flow/style-packs";
 import { AI_DIRECTORS, getAiDirectorById } from "./creator-flow/ai-directors";
 import { AdeWorkspaceToolbar } from "./creator-ade/AdeWorkspaceToolbar";
+import { AssetBibleBar } from "./creator-ade/AssetBibleBar";
+import {
+  extractInitialAssetBible,
+  resolveShotVisualInput,
+  type ShotReferenceBinding,
+  type StoryAssetCard,
+} from "./creator-ade/asset-bible";
 import { ByosSlotStatusBar } from "./creator-ade/ByosSlotStatusBar";
+import { ShotCanvasGraphView } from "./creator-ade/ShotCanvasGraphView";
 import { loadChannelRules, type ChannelRulesProfile } from "./creator-ade/channel-rules";
 import {
   appendCheckpoint,
@@ -229,6 +237,9 @@ export function LiveCreatorFlowPage({
   const [reactionPolicy, setReactionPolicy] = useState<ReactionPolicy>(() => loadReactionPolicy());
   const [blockedReason, setBlockedReason] = useState<string | null>(null);
   const [healingArticle, setHealingArticle] = useState(false);
+  const [assetBible, setAssetBible] = useState<StoryAssetCard[]>([]);
+  const [shotBindings, setShotBindings] = useState<Record<string, ShotReferenceBinding>>({});
+  const [storyboardViewMode, setStoryboardViewMode] = useState<"list" | "canvas">("list");
   const [drafts, setDrafts] = useState<CreatorFlowDraftRecord[]>([]);
   const [draftsOpen, setDraftsOpen] = useState(false);
   const [autoSaveLabel, setAutoSaveLabel] = useState<string>("");
@@ -366,6 +377,8 @@ export function LiveCreatorFlowPage({
     setCheckpoints([]);
     setTraceEvents([]);
     setBlockedReason(null);
+    setAssetBible([]);
+    setShotBindings({});
     setTopic(cleanTitle);
     setTopicSummary(summaryParts.join(" · "));
     const mapped: "douyin" | "xhs" = incomingTopic.platform === "xiaohongshu" ? "xhs" : "douyin";
@@ -402,6 +415,8 @@ export function LiveCreatorFlowPage({
     setCheckpoints(Array.isArray(found.checkpoints) ? found.checkpoints : []);
     setTraceEvents(Array.isArray(found.traceEvents) ? found.traceEvents : []);
     setBlockedReason(found.blockedReason ?? null);
+    setAssetBible(Array.isArray(found.assetBible) ? found.assetBible : []);
+    setShotBindings(found.shotBindings && typeof found.shotBindings === "object" ? found.shotBindings : {});
     setTopic(found.topic);
     setTopicSummary(found.plan.coverSubtitle || "");
     setPrimaryPlatform(found.primaryPlatform === "xhs" ? "xhs" : "douyin");
@@ -467,6 +482,8 @@ export function LiveCreatorFlowPage({
         checkpoints,
         traceEvents,
         blockedReason,
+        assetBible,
+        shotBindings,
         plan,
         shotImages,
         shotVideos,
@@ -486,11 +503,13 @@ export function LiveCreatorFlowPage({
     adeStage,
     anchorFirstImage,
     anchorImagePath,
+    assetBible,
     blockedReason,
     checkpoints,
     draftId,
     plan,
     primaryPlatform,
+    shotBindings,
     shotMedia,
     stylePackId,
     subjectLock,
@@ -919,9 +938,23 @@ export function LiveCreatorFlowPage({
       const activeAnchor = anchorFirstImage ? (overrideAnchor ?? anchorImagePath) : null;
       const scaleMeta = shot.shotScale ? SHOT_SCALE_META[shot.shotScale] : null;
       const shouldBindSubject = shot.includeSubject ?? (scaleMeta ? scaleMeta.defaultIncludeSubject : true);
-      const useAnchorForShot = Boolean(activeAnchor && shotIndex > 0 && shouldBindSubject);
+      const shotImgMap: Record<string, string | undefined> = {};
+      for (const [sid, st] of Object.entries(shotMedia)) {
+        if (st?.imagePath) shotImgMap[sid] = st.imagePath;
+      }
+      const resolvedVisual = resolveShotVisualInput({
+        shot,
+        shotIndex,
+        allShots: plan?.shots ?? [shot],
+        shotImageMap: shotImgMap,
+        assetBible,
+        binding: shotBindings[shot.id],
+        fallbackAnchorPath: activeAnchor,
+        allowFallbackAnchor: Boolean(activeAnchor && shouldBindSubject),
+      });
+      const useAnchorForShot = Boolean(resolvedVisual.sourceImage);
       const locked = buildStyleLockedPrompt({
-        scenePrompt: shot.visualPrompt,
+        scenePrompt: resolvedVisual.composedScenePrompt,
         stylePack,
         subjectLock: subjectLock || plan?.subjectLock,
         shotIndex,
@@ -940,7 +973,7 @@ export function LiveCreatorFlowPage({
           ratio: primaryPreset.imageRatio,
           longEdge: primaryPreset.imageLongEdge,
           count: 1,
-          sourceImage: useAnchorForShot ? activeAnchor : null,
+          sourceImage: resolvedVisual.sourceImage,
         });
         const jobId = ids?.[0];
         if (!jobId) {
@@ -985,7 +1018,7 @@ export function LiveCreatorFlowPage({
         return null;
       }
     },
-    [anchorFirstImage, anchorImagePath, plan?.subjectLock, primaryPreset.imageLongEdge, primaryPreset.imageRatio, stylePack, subjectLock],
+    [anchorFirstImage, anchorImagePath, assetBible, plan?.shots, plan?.subjectLock, primaryPreset.imageLongEdge, primaryPreset.imageRatio, shotBindings, shotMedia, stylePack, subjectLock],
   );
 
   const handleBatchGenerateImages = useCallback(async () => {
@@ -1354,6 +1387,8 @@ export function LiveCreatorFlowPage({
       checkpoints,
       traceEvents,
       blockedReason,
+      assetBible,
+      shotBindings,
       plan,
       shotImages,
       shotVideos,
@@ -2004,6 +2039,69 @@ export function LiveCreatorFlowPage({
                       onApproveAndSplit={() => { void handleResplitFromArticle(); }}
                     />
 
+                    <AssetBibleBar
+                      assets={assetBible}
+                      onChangeAssets={setAssetBible}
+                      onAutoExtract={() => {
+                        const extracted = extractInitialAssetBible({ plan, subjectLock });
+                        setAssetBible(extracted);
+                        setStatusNote(`已自动提取 ${extracted.length} 张连镜资产卡（角色/场景/道具），可上传商品图或切换「连镜视图」按镜绑定。`);
+                      }}
+                    />
+
+                    <div className="mb-2 flex items-center justify-between">
+                      <span className="text-[11.5px] font-medium text-[#525866]">
+                        分镜编排（支持列表编辑与「连镜」上游参考连线）
+                      </span>
+                      <div className="inline-flex rounded-lg border border-[#E5E2DB] bg-[#FAF8F4] p-0.5 text-[11px]">
+                        <button
+                          type="button"
+                          onClick={() => setStoryboardViewMode("list")}
+                          className={`rounded-md px-2.5 py-0.5 font-medium transition-colors ${
+                            storyboardViewMode === "list"
+                              ? "bg-[#17191D] text-white"
+                              : "text-[#525866] hover:text-[#17191D]"
+                          }`}
+                        >
+                          列表视图
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setStoryboardViewMode("canvas")}
+                          className={`rounded-md px-2.5 py-0.5 font-medium transition-colors ${
+                            storyboardViewMode === "canvas"
+                              ? "bg-[#17191D] text-white"
+                              : "text-[#525866] hover:text-[#17191D]"
+                          }`}
+                        >
+                          连镜视图
+                        </button>
+                      </div>
+                    </div>
+
+                    {storyboardViewMode === "canvas" ? (
+                      <ShotCanvasGraphView
+                        shots={plan.shots}
+                        shotImageMap={Object.fromEntries(
+                          Object.entries(shotMedia).map(([sid, st]) => [sid, st?.imagePath]),
+                        )}
+                        shotRunningMap={Object.fromEntries(
+                          Object.entries(shotMedia).map(([sid, st]) => [sid, st?.status === "running"]),
+                        )}
+                        assetBible={assetBible}
+                        shotBindings={shotBindings}
+                        fallbackAnchorPath={anchorImagePath}
+                        anchorFirstImage={anchorFirstImage}
+                        activeShotIndex={activeShotIndex}
+                        onSelectShot={setActiveShotIndex}
+                        onUpdateBinding={(shotId, next) =>
+                          setShotBindings((prev) => ({ ...prev, [shotId]: next }))
+                        }
+                        onGenerateShot={(shot, idx) => {
+                          void generateSingleShot(shot, idx, plan.shots.length);
+                        }}
+                      />
+                    ) : (
                     <div className="space-y-2.5">
                     {plan.shots.map((shot, idx) => {
                       const media = shotMedia[shot.id];
@@ -2255,6 +2353,8 @@ export function LiveCreatorFlowPage({
                         </div>
                       );
                     })}
+                    </div>
+                    )}
 
                     <div className="flex items-center justify-between pt-1">
                       <button
@@ -2269,7 +2369,6 @@ export function LiveCreatorFlowPage({
                         预计总时长 {totalPreviewDuration.toFixed(1)}s · 已出图 {readyImagePaths.length}/{plan.shots.length} · 真视频 {readyVideoCount}/{plan.shots.length}
                       </span>
                     </div>
-                  </div>
                   </>
                 )}
               </section>

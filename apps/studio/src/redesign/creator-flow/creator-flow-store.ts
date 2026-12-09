@@ -5,6 +5,7 @@ import { getAppInfo } from "../../lib/api-jobs";
 import { readText, writeText } from "../../lib/api-files";
 import { inTauri } from "../../lib/api-base";
 import type { CreationStage } from "../creator-ade/contracts";
+import type { ShotReferenceBinding, StoryAssetCard } from "../creator-ade/asset-bible";
 import type { CreationCheckpoint } from "../creator-ade/checkpoint-store";
 import type { PublishRetroRecord } from "../creator-ade/retro-model";
 import type { CreationTraceEvent } from "../creator-ade/trace-log";
@@ -40,6 +41,10 @@ export interface CreatorFlowDraftRecord {
   traceEvents?: CreationTraceEvent[];
   /** Reactions 自愈引擎熔断原因（非空时正交活动态自动派生为 blocked） */
   blockedReason?: string | null;
+  /** 「连镜」角色 / 场景 / 道具资产圣经 */
+  assetBible?: StoryAssetCard[];
+  /** 分镜级上游连镜与资产绑定 */
+  shotBindings?: Record<string, ShotReferenceBinding>;
 }
 
 const MAX_DRAFTS = 30;

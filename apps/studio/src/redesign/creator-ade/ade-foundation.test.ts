@@ -13,6 +13,11 @@ import {
 } from "./task-machine";
 import { canAutomationActOnActivity } from "./contracts";
 import { runScriptHealReaction } from "./reactions-engine";
+import {
+  createStoryAssetCard,
+  extractInitialAssetBible,
+  resolveShotVisualInput,
+} from "./asset-bible";
 import { computeChineseTextDiff } from "./text-diff";
 import { executeProviderChain } from "./provider-registry";
 import { buildCreationKanbanColumns } from "./kanban-model";
@@ -338,5 +343,51 @@ describe("Creation ADE Foundation — Milestone 1 (task-machine & text-diff)", (
     expect(guardRes.outcome).toBe("skipped_blocked");
     expect(deriveActivityState({ stage: "review_script", blockedReason: "质检未过" })).toBe("blocked");
     expect(deriveActivityState({ stage: "review_script", blockedReason: null })).toBe("waiting_input");
+  });
+
+  it("extracts asset bible cards and resolves upstream shot-chaining & asset reference priority", () => {
+    const draft = makeLegacyDraft({ topic: "冬日手冲咖啡馆纪实" });
+    const bible = extractInitialAssetBible({ plan: draft.plan, subjectLock: "穿驼色大衣的咖啡师" });
+    expect(bible.some((c) => c.kind === "character")).toBe(true);
+    expect(bible.some((c) => c.kind === "scene")).toBe(true);
+
+    const propCard = createStoryAssetCard({
+      kind: "prop",
+      name: "铜制手冲壶",
+      visualPrompt: "复古锤纹铜壶特写",
+      refImagePath: "C:/assets/kettle.png",
+    });
+    const allAssets = [...bible, propCard];
+    const [shot1, shot2] = draft.plan.shots;
+
+    // Priority 1: explicit upstream refShotId with generated image
+    const chained = resolveShotVisualInput({
+      shot: shot2,
+      shotIndex: 1,
+      allShots: draft.plan.shots,
+      shotImageMap: { [shot1.id]: "C:/out/shot1.png" },
+      assetBible: allAssets,
+      binding: { refShotId: shot1.id, assetIds: [propCard.id] },
+      fallbackAnchorPath: "C:/out/anchor.png",
+      allowFallbackAnchor: true,
+    });
+    expect(chained.referenceSource).toBe("upstream_shot");
+    expect(chained.sourceImage).toBe("C:/out/shot1.png");
+    expect(chained.composedScenePrompt).toContain("复古锤纹铜壶特写");
+
+    // Priority 2: asset card refImagePath when no upstream shot is bound
+    const byAsset = resolveShotVisualInput({
+      shot: shot2,
+      shotIndex: 1,
+      allShots: draft.plan.shots,
+      shotImageMap: {},
+      assetBible: allAssets,
+      binding: { refShotId: null, assetIds: [propCard.id] },
+      fallbackAnchorPath: "C:/out/anchor.png",
+      allowFallbackAnchor: true,
+    });
+    expect(byAsset.referenceSource).toBe("asset_card");
+    expect(byAsset.sourceImage).toBe("C:/assets/kettle.png");
+    expect(byAsset.referenceLabel).toContain("铜制手冲壶");
   });
 });
