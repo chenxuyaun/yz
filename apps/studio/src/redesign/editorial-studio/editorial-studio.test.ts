@@ -16,6 +16,7 @@ import {
   compileEditorialPageHandrawPrompt,
   convertPageLayoutPreservingContent,
   getCuratedHandrawStyles,
+  isSoftRefusalImageError,
 } from "./editorial-handraw-bridge";
 
 describe("Editorial Studio — Magazine & Swiss Social Card Engine", () => {
@@ -148,5 +149,40 @@ POST_TAGS: 真实故事 人物纪实 深度观察
     expect(parsed?.postTitle).toContain("中国厨师默哀");
     expect(JSON.stringify(parsed)).not.toContain("先避坑");
     expect(JSON.stringify(parsed)).not.toContain("照着做的");
+  });
+
+  it("detects image-model soft refusals and strips dense body text on simplifyBody retry", () => {
+    expect(isSoftRefusalImageError("图生图错误（HTTP 502）：模型未生成媒体，仅返回文本: 这一张我没能生成出来")).toBe(
+      true,
+    );
+    expect(isSoftRefusalImageError("Connection refused")).toBe(false);
+
+    const compPage = createBlankEditorialPage("comparison", 5);
+    compPage.title = "热搜上的惊叹号，卷宗里的句号";
+    compPage.subtitle = "同一件事，在信息流里是一个数字，在现实里是许多人的许多年。";
+    compPage.comparisons = [{ left: "极刑被读作解气", right: "层层复核与漫长追赃" }];
+
+    const fullPrompt = compileEditorialPageHandrawPrompt({
+      page: compPage,
+      deckTopic: "热点司法事件",
+      pageIndex: 4,
+      styleId: "FE-006",
+      mode: "graphic-text",
+      hasStyleReferenceImage: true,
+    });
+    expect(fullPrompt.prompt).toContain("层层复核");
+
+    const simplifiedPrompt = compileEditorialPageHandrawPrompt({
+      page: compPage,
+      deckTopic: "热点司法事件",
+      pageIndex: 4,
+      styleId: "FE-006",
+      mode: "graphic-text",
+      hasStyleReferenceImage: true,
+      simplifyBody: true,
+    });
+    expect(simplifiedPrompt.prompt).toContain("热搜上的惊叹号，卷宗里的句号");
+    expect(simplifiedPrompt.prompt).not.toContain("层层复核");
+    expect(simplifiedPrompt.prompt).not.toContain("极刑被读作解气");
   });
 });

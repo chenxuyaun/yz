@@ -105,6 +105,8 @@ export function compileEditorialPageHandrawPrompt(input: {
   colorId?: string;
   mode: EditorialHandrawMode;
   hasStyleReferenceImage: boolean;
+  /** 遇到上游生图模型软拒出图时开启：仅保留干净视觉场景 + 主标题 + 副标，去掉长正文/敏感细节 */
+  simplifyBody?: boolean;
 }): { prompt: string; negativePrompt: string; style: HandrawStyleResource } {
   const style = resolveHandrawStyle(input.styleId);
   const { page, deckTopic, mode } = input;
@@ -113,8 +115,8 @@ export function compileEditorialPageHandrawPrompt(input: {
 
   // 严格按当前页实际结构提取精炼文字，绝不把旧版式残留的 items/comparisons/metrics 全混在一页里！
   let conciseCopyBlock = "";
-  if (isCover) {
-    // 封面只留主标题 + 1 句副标，绝不把清单或百分比塞进封面画成教程
+  if (isCover || input.simplifyBody) {
+    // 封面或软拦截降噪重绘模式：只留主标题 + 1 句副标，大幅留白画面
     conciseCopyBlock = "";
   } else if (page.layout === "comparison" && page.comparisons?.length) {
     conciseCopyBlock = page.comparisons
@@ -219,8 +221,15 @@ export function compileEditorialPageHandrawPrompt(input: {
   };
 }
 
+export function isSoftRefusalImageError(errorMessage: string): boolean {
+  return /模型未生成媒体|仅返回文本|未返回图片|安全|敏感|无法生成|没能生成|policy|safety|content/i.test(
+    errorMessage,
+  );
+}
+
 /**
  * 端到端使用 Handraw 画风样图作为参考图生成本页真实图片（直连云章后端 submit_job / query_jobs）。
+ * 若遭遇上游生图模型内容安全软拦截（仅返回文本未出图），自动以「视觉场景 + 主标题 + 副标题」简化重试 1 次。
  */
 export async function generateEditorialPageWithHandrawStyle(input: {
   page: EditorialCardPage;
@@ -232,7 +241,12 @@ export async function generateEditorialPageWithHandrawStyle(input: {
   mode: EditorialHandrawMode;
   signal?: AbortSignal;
   onStatus?: (text: string) => void;
-}): Promise<{ imagePath: string; style: HandrawStyleResource; usedStyleRef: boolean }> {
+}): Promise<{
+  imagePath: string;
+  style: HandrawStyleResource;
+  usedStyleRef: boolean;
+  retriedSimplified?: boolean;
+}> {
   input.onStatus?.("正在载入 Handraw 画风参考样图…");
   const refPath = await resolveHandrawStyleReferencePath(input.styleId);
   const compiled = compileEditorialPageHandrawPrompt({
@@ -246,20 +260,57 @@ export async function generateEditorialPageWithHandrawStyle(input: {
     hasStyleReferenceImage: Boolean(refPath),
   });
 
-  const asset = await generateHandrawImage({
-    prompt: compiled.prompt,
-    negativePrompt: compiled.negativePrompt,
-    ratio: input.mode === "graphic-text" ? "3:4" : "4:3",
-    sourceImage: refPath,
-    signal: input.signal,
-    onStatus: input.onStatus,
-  });
+  try {
+    const asset = await generateHandrawImage({
+      prompt: compiled.prompt,
+      negativePrompt: compiled.negativePrompt,
+      ratio: input.mode === "graphic-text" ? "3:4" : "4:3",
+      sourceImage: refPath,
+      signal: input.signal,
+      onStatus: input.onStatus,
+    });
 
-  return {
-    imagePath: asset.imagePath,
-    style: compiled.style,
-    usedStyleRef: Boolean(refPath),
-  };
+    return {
+      imagePath: asset.imagePath,
+      style: compiled.style,
+      usedStyleRef: Boolean(refPath),
+    };
+  } catch (err) {
+    if (input.signal?.aborted) throw err;
+    const msg = err instanceof Error ? err.message : String(err);
+    if (!isSoftRefusalImageError(msg)) {
+      throw err;
+    }
+
+    input.onStatus?.("检测到生图模型软拦截，自动简化正文仅保留标题与主视觉重试…");
+    const simplified = compileEditorialPageHandrawPrompt({
+      page: input.page,
+      deckTopic: input.deckTopic,
+      pageIndex: input.pageIndex,
+      styleId: input.styleId,
+      layoutId: input.layoutId,
+      colorId: input.colorId,
+      mode: input.mode,
+      hasStyleReferenceImage: Boolean(refPath),
+      simplifyBody: true,
+    });
+
+    const retryAsset = await generateHandrawImage({
+      prompt: simplified.prompt,
+      negativePrompt: simplified.negativePrompt,
+      ratio: input.mode === "graphic-text" ? "3:4" : "4:3",
+      sourceImage: refPath,
+      signal: input.signal,
+      onStatus: input.onStatus,
+    });
+
+    return {
+      imagePath: retryAsset.imagePath,
+      style: simplified.style,
+      usedStyleRef: Boolean(refPath),
+      retriedSimplified: true,
+    };
+  }
 }
 
 /**
