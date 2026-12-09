@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  AlertTriangle,
   ArrowDown,
   ArrowRight,
   ArrowUp,
@@ -8,6 +9,7 @@ import {
   ChevronRight,
   Copy,
   Download,
+  ExternalLink,
   FileText,
   FolderOpen,
   ImagePlus,
@@ -15,7 +17,9 @@ import {
   Palette,
   Plus,
   Send,
+  ShieldCheck,
   Sparkles,
+  Star,
   Trash2,
   Video,
   X,
@@ -26,8 +30,11 @@ import { pickImage } from "../lib/api-files";
 import { revealVideo } from "../lib/api-video";
 import {
   HANDRAW_STYLES,
+  getStyleResource,
   handrawImageSrc,
+  readHandrawFavorites,
 } from "../saios/pages/toolkit/handraw/handraw-resources";
+import { browserApi } from "./browser/browser-api";
 import type { BrowserHandoffPayload } from "./browser/browser-types";
 import { EditorialCardPoster } from "./editorial-studio/EditorialCardPoster";
 import { exportEditorialDeckToPngs } from "./editorial-studio/editorial-canvas-renderer";
@@ -39,6 +46,14 @@ import {
   type EditorialHandrawMode,
 } from "./editorial-studio/editorial-handraw-bridge";
 import { HandrawStyleGalleryDrawer } from "./editorial-studio/HandrawStyleGalleryDrawer";
+import {
+  deriveWechatShortTitle,
+  exportWechatCoverPairToPngs,
+  fixEditorialPostCompliance,
+  renderWechatCoverPair,
+  scanEditorialPostCompliance,
+  type WechatCoverPairResult,
+} from "./editorial-studio/wechat-cover-composer";
 import {
   generateEditorialDeckFromAngle,
   proposeEditorialAngles,
@@ -87,8 +102,13 @@ export function LiveEditorialStudioPage({
   const [savedDecks, setSavedDecks] = useState<EditorialDeck[]>([]);
   const [activeIndex, setActiveIndex] = useState(0);
 
-  // 顶部清爽抽屉：新建构思（3 角度拍板）/ 我的图文 / 小红书正文 / Handraw 全套画风库
+  // 顶部清爽抽屉：新建构思（3 角度拍板）/ 我的图文 / 发布与双封面 / Handraw 全套画风库
   const [openDrawer, setOpenDrawer] = useState<"none" | "new" | "decks" | "copy" | "handraw">("none");
+  const [copyTab, setCopyTab] = useState<"xhs" | "wechat">("xhs");
+  const [favStyleIds, setFavStyleIds] = useState<string[]>(() => readHandrawFavorites().style);
+  const [wechatShortTitle, setWechatShortTitle] = useState("");
+  const [wechatPreview, setWechatPreview] = useState<WechatCoverPairResult | null>(null);
+  const [exportingWechat, setExportingWechat] = useState(false);
   const [batchImgProgress, setBatchImgProgress] = useState<{ done: number; total: number } | null>(null);
   const batchAbortRef = useRef<AbortController | null>(null);
 
@@ -272,6 +292,60 @@ export function LiveEditorialStudioPage({
   };
 
   const activeHandrawStyle = resolveHandrawStyle(deck.handrawStyleId);
+
+  // 右侧 6 格快捷画风条：用户收藏的招牌画风自动置顶，固定账号视觉 IP
+  const quickHandrawStyles = useMemo(() => {
+    const pinned = favStyleIds
+      .map((id) => getStyleResource(id))
+      .filter((s): s is NonNullable<typeof s> => Boolean(s));
+    const merged = [...pinned];
+    for (const s of CURATED_HANDRAW_STYLES) {
+      if (!merged.some((m) => m.id === s.id)) merged.push(s);
+      if (merged.length >= 6) break;
+    }
+    return merged.slice(0, 6);
+  }, [favStyleIds]);
+
+  const postComplianceHits = useMemo(() => scanEditorialPostCompliance(deck), [deck]);
+
+  // 打开公众号双封面标签时实时渲染 21:9 + 1:1 预览
+  useEffect(() => {
+    if (openDrawer !== "copy" || copyTab !== "wechat") return;
+    let alive = true;
+    const defaultShort = deriveWechatShortTitle(deck.pages[0]?.title || deck.postTitle || deck.topic);
+    if (!wechatShortTitle) setWechatShortTitle(defaultShort);
+    void renderWechatCoverPair({
+      deck,
+      shortTitleOverride: wechatShortTitle || defaultShort,
+    }).then((res) => {
+      if (alive) setWechatPreview(res);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [copyTab, deck, openDrawer, wechatShortTitle]);
+
+  const handleExportWechatCovers = async () => {
+    if (exportingWechat) return;
+    setExportingWechat(true);
+    try {
+      const res = await exportWechatCoverPairToPngs({
+        deck,
+        shortTitleOverride: wechatShortTitle || undefined,
+      });
+      setWechatPreview(res.preview);
+      showToast(
+        res.folderPath
+          ? `已导出公众号 21:9 + 1:1 双封面至 ${res.folderPath}`
+          : "已下载公众号 21:9 + 1:1 双封面 PNG",
+      );
+      if (inTauri && res.filePaths[0]) {
+        void revealVideo(res.filePaths[0]).catch(() => {});
+      }
+    } finally {
+      setExportingWechat(false);
+    }
+  };
 
   const handleGenerateHandrawForCurrentPage = async (mode: EditorialHandrawMode) => {
     if (!currentPage || generatingImg) return;
@@ -575,7 +649,7 @@ export function LiveEditorialStudioPage({
             }`}
           >
             <FileText className="h-3.5 w-3.5" />
-            <span>小红书正文</span>
+            <span>发布与双封面</span>
           </button>
 
           <button
@@ -742,71 +816,195 @@ export function LiveEditorialStudioPage({
         </section>
       )}
 
-      {/* 可折叠抽屉 3：配套小红书笔记文案 */}
+      {/* 可折叠抽屉 3：发布与双封面（小红书防封核验发布 + 公众号 21:9 / 1:1 配套双封面） */}
       {openDrawer === "copy" && (
-        <section className="shrink-0 border-b border-[#E5E1D8] bg-white px-6 py-4">
-          <div className="mx-auto max-w-4xl space-y-2.5">
-            <div className="flex items-center justify-between">
-              <span className="text-[13.5px] font-bold">配套小红书笔记标题、正文与标签</span>
-              <div className="flex items-center gap-2">
+        <section className="shrink-0 border-b border-[#E5E1D8] bg-white px-6 py-4 shadow-xs">
+          <div className="mx-auto max-w-5xl space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="inline-flex rounded-xl bg-[#F5F2EC] p-1 text-[12px]">
                 <button
                   type="button"
-                  onClick={() => { void handleCopyXhsPost(); }}
-                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#E5E2DB] bg-[#FAF8F4] px-3 text-[12px] font-medium hover:border-[#17191D]"
+                  onClick={() => setCopyTab("xhs")}
+                  className={`rounded-lg px-3 py-1 font-semibold transition-colors ${
+                    copyTab === "xhs" ? "bg-[#17191D] text-white" : "text-[#525866] hover:text-[#17191D]"
+                  }`}
                 >
-                  {copiedCopy ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
-                  <span>{copiedCopy ? "已复制" : "一键复制全文"}</span>
+                  小红书文案与发布
                 </button>
-                {onSendToBrowser && (
-                  <button
-                    type="button"
-                    onClick={() => { void handleSendToPublish(); }}
-                    className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#17191D] px-3 text-[12px] font-semibold text-white hover:opacity-90"
-                  >
-                    <Send className="h-3.5 w-3.5" />
-                    <span>带图去小红书发布</span>
-                  </button>
-                )}
-                <button type="button" onClick={() => setOpenDrawer("none")} className="p-1 text-[#8C93A4] hover:text-[#17191D]">
-                  <X className="h-4 w-4" />
+                <button
+                  type="button"
+                  onClick={() => setCopyTab("wechat")}
+                  className={`rounded-lg px-3 py-1 font-semibold transition-colors ${
+                    copyTab === "wechat" ? "bg-[#17191D] text-white" : "text-[#525866] hover:text-[#17191D]"
+                  }`}
+                >
+                  公众号 21:9 + 1:1 双封面
                 </button>
               </div>
+              <button type="button" onClick={() => setOpenDrawer("none")} className="p-1 text-[#8C93A4] hover:text-[#17191D]">
+                <X className="h-4 w-4" />
+              </button>
             </div>
 
-            <div className="flex items-center gap-2">
-              <input
-                value={deck.postTitle}
-                onChange={(e) => updateDeck((p) => ({ ...p, postTitle: e.target.value }))}
-                placeholder="小红书标题（建议 20 字以内）"
-                className="h-9 flex-1 rounded-xl border border-[#E5E2DB] px-3 text-[13px] font-semibold outline-none focus:border-[#17191D]"
-              />
-              <span className={`text-[11px] font-mono ${deck.postTitle.length > 20 ? "text-rose-600" : "text-[#8C93A4]"}`}>
-                {deck.postTitle.length}/20
-              </span>
-            </div>
+            {copyTab === "xhs" ? (
+              <div className="space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    {postComplianceHits.length === 0 ? (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-medium text-emerald-700 ring-1 ring-emerald-200">
+                        <ShieldCheck className="h-3.5 w-3.5" />
+                        未检出平台限流/违禁词
+                      </span>
+                    ) : (
+                      <>
+                        <span className="inline-flex items-center gap-1 rounded-full bg-rose-50 px-2.5 py-0.5 text-[11px] font-medium text-rose-700 ring-1 ring-rose-200">
+                          <AlertTriangle className="h-3.5 w-3.5" />
+                          命中 {postComplianceHits.length} 处限流风险词（{postComplianceHits.slice(0, 3).map((h) => h.word).join("、")}）
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            updateDeck((p) => fixEditorialPostCompliance(p));
+                            showToast("已一键将风险词替换为安全表达。");
+                          }}
+                          className="rounded-lg bg-rose-600 px-2.5 py-0.5 text-[11px] font-semibold text-white hover:bg-rose-700"
+                        >
+                          一键安全替换
+                        </button>
+                      </>
+                    )}
+                  </div>
 
-            <textarea
-              rows={4}
-              value={deck.postBody}
-              onChange={(e) => updateDeck((p) => ({ ...p, postBody: e.target.value }))}
-              placeholder="小红书正文…"
-              className="w-full rounded-xl border border-[#E5E2DB] px-3 py-2 text-[12.5px] leading-relaxed outline-none focus:border-[#17191D]"
-            />
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => { void handleCopyXhsPost(); }}
+                      className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#E5E2DB] bg-[#FAF8F4] px-3 text-[12px] font-medium hover:border-[#17191D]"
+                    >
+                      {copiedCopy ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
+                      <span>{copiedCopy ? "已复制" : "一键复制全文"}</span>
+                    </button>
+                    {deck.lastExportedFiles?.[0] && inTauri && (
+                      <button
+                        type="button"
+                        onClick={() => { void revealVideo(deck.lastExportedFiles![0]).catch(() => {}); }}
+                        className="inline-flex h-8 items-center gap-1 rounded-lg border border-[#E5E2DB] bg-white px-2.5 text-[12px] font-medium hover:border-[#17191D]"
+                      >
+                        <FolderOpen className="h-3.5 w-3.5" />
+                        <span>打开套图目录</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void handleCopyXhsPost();
+                        void browserApi
+                          .openExternal("https://creator.xiaohongshu.com/publish/publish")
+                          .catch(() => window.open("https://creator.xiaohongshu.com/publish/publish", "_blank"));
+                        showToast("已复制文案并在系统浏览器打开小红书发布页（安全防封）。");
+                      }}
+                      className="inline-flex h-8 items-center gap-1 rounded-lg border border-[#FFD9C7] bg-[#FFF8F4] px-3 text-[12px] font-medium text-[#D95525] hover:bg-[#FFF0E8]"
+                    >
+                      <ExternalLink className="h-3.5 w-3.5" />
+                      <span>系统浏览器发布</span>
+                    </button>
+                    {onSendToBrowser && (
+                      <button
+                        type="button"
+                        onClick={() => { void handleSendToPublish(); }}
+                        className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#17191D] px-3 text-[12px] font-semibold text-white hover:opacity-90"
+                      >
+                        <Send className="h-3.5 w-3.5" />
+                        <span>内置浏览器填草稿</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
 
-            <input
-              value={deck.postTags.join(" ")}
-              onChange={(e) =>
-                updateDeck((p) => ({
-                  ...p,
-                  postTags: e.target.value
-                    .split(/[\s,，#]+/)
-                    .map((s) => s.trim())
-                    .filter(Boolean),
-                }))
-              }
-              placeholder="话题标签（空格分隔）"
-              className="h-8 w-full rounded-lg border border-[#ECE8E0] bg-[#FAF8F4] px-3 text-[12px] text-[#525866] outline-none focus:border-[#17191D] focus:bg-white"
-            />
+                <div className="flex items-center gap-2">
+                  <input
+                    value={deck.postTitle}
+                    onChange={(e) => updateDeck((p) => ({ ...p, postTitle: e.target.value }))}
+                    placeholder="小红书标题（建议 20 字以内）"
+                    className="h-9 flex-1 rounded-xl border border-[#E5E2DB] px-3 text-[13px] font-semibold outline-none focus:border-[#17191D]"
+                  />
+                  <span className={`text-[11px] font-mono ${deck.postTitle.length > 20 ? "text-rose-600" : "text-[#8C93A4]"}`}>
+                    {deck.postTitle.length}/20
+                  </span>
+                </div>
+
+                <textarea
+                  rows={4}
+                  value={deck.postBody}
+                  onChange={(e) => updateDeck((p) => ({ ...p, postBody: e.target.value }))}
+                  placeholder="小红书正文…"
+                  className="w-full rounded-xl border border-[#E5E2DB] px-3 py-2 text-[12.5px] leading-relaxed outline-none focus:border-[#17191D]"
+                />
+
+                <input
+                  value={deck.postTags.join(" ")}
+                  onChange={(e) =>
+                    updateDeck((p) => ({
+                      ...p,
+                      postTags: e.target.value
+                        .split(/[\s,，#]+/)
+                        .map((s) => s.trim())
+                        .filter(Boolean),
+                    }))
+                  }
+                  placeholder="话题标签（空格分隔）"
+                  className="h-8 w-full rounded-lg border border-[#ECE8E0] bg-[#FAF8F4] px-3 text-[12px] text-[#525866] outline-none focus:border-[#17191D] focus:bg-white"
+                />
+              </div>
+            ) : (
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-[12px] text-[#525866]">1:1 分享方图短标题（≤12字）：</span>
+                    <input
+                      value={wechatShortTitle}
+                      onChange={(e) => setWechatShortTitle(e.target.value)}
+                      placeholder="大字短标题"
+                      className="h-8 w-56 rounded-lg border border-[#E5E2DB] bg-[#FAF8F4] px-2.5 text-[12.5px] font-semibold outline-none focus:border-[#17191D] focus:bg-white"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    disabled={exportingWechat}
+                    onClick={() => { void handleExportWechatCovers(); }}
+                    className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#17191D] px-3.5 text-[12px] font-semibold text-white hover:opacity-90 disabled:opacity-45"
+                  >
+                    {exportingWechat ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
+                    <span>导出 21:9 + 1:1 双封面 PNG</span>
+                  </button>
+                </div>
+
+                {wechatPreview && (
+                  <div className="flex flex-wrap items-center gap-4 rounded-2xl border border-[#ECE8E0] bg-[#FAF8F4] p-3">
+                    <div className="min-w-[260px] flex-1">
+                      <div className="mb-1 text-[11px] font-medium text-[#777B83]">
+                        2.35:1 头条主封面（1175×500 · 自动嵌入封面主视觉）
+                      </div>
+                      <img
+                        src={wechatPreview.wideDataUrl}
+                        alt="公众号 21:9 主封面"
+                        className="w-full rounded-lg border border-[#E5E2DB] shadow-xs"
+                      />
+                    </div>
+                    <div className="w-[180px] shrink-0">
+                      <div className="mb-1 text-[11px] font-medium text-[#777B83]">
+                        1:1 分享方图（900×900）
+                      </div>
+                      <img
+                        src={wechatPreview.squareDataUrl}
+                        alt="公众号 1:1 方形封面"
+                        className="h-[180px] w-[180px] rounded-lg border border-[#E5E2DB] shadow-xs"
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         </section>
       )}
@@ -828,6 +1026,10 @@ export function LiveEditorialStudioPage({
           onSelectColor={(colorId, label) => {
             updateDeck((p) => ({ ...p, handrawColorId: colorId }));
             showToast(`已切换主题配色：${label}`);
+          }}
+          onFavoritesChanged={(ids) => {
+            setFavStyleIds(ids);
+            showToast(ids.length > 0 ? `已收藏 ${ids.length} 套招牌画风，自动置顶到右侧快捷栏。` : "已清空收藏画风。");
           }}
           onBatchFullGraphicText={() => {
             setOpenDrawer("none");
@@ -1062,15 +1264,16 @@ export function LiveEditorialStudioPage({
                   </button>
                 </div>
 
-                {/* 6 套精选画风真实样图快捷切换 */}
+                {/* 6 套常用/收藏画风真实样图快捷切换（收藏的招牌画风自动排前面） */}
                 <div className="mb-2.5 grid grid-cols-6 gap-1">
-                  {CURATED_HANDRAW_STYLES.map((st) => {
+                  {quickHandrawStyles.map((st) => {
                     const selected = activeHandrawStyle.id === st.id;
+                    const isFav = favStyleIds.includes(st.id);
                     return (
                       <button
                         key={st.id}
                         type="button"
-                        title={`${st.id} · ${st.enName}（${st.category}）`}
+                        title={`${isFav ? "★ 已收藏 · " : ""}${st.id} · ${st.enName}（${st.category}）`}
                         onClick={() => updateDeck((p) => ({ ...p, handrawStyleId: st.id }))}
                         className={`relative h-10 overflow-hidden rounded-md border transition-all ${
                           selected ? "border-[#17191D] ring-2 ring-[#17191D]" : "border-[#E5E2DB] opacity-80 hover:opacity-100"
@@ -1081,6 +1284,9 @@ export function LiveEditorialStudioPage({
                           alt={st.id}
                           className="h-full w-full object-cover"
                         />
+                        {isFav && (
+                          <Star className="absolute right-0.5 top-0.5 h-2.5 w-2.5 fill-amber-400 text-amber-500 drop-shadow" />
+                        )}
                       </button>
                     );
                   })}

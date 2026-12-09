@@ -18,6 +18,11 @@ import {
   getCuratedHandrawStyles,
   isSoftRefusalImageError,
 } from "./editorial-handraw-bridge";
+import {
+  deriveWechatShortTitle,
+  fixEditorialPostCompliance,
+  scanEditorialPostCompliance,
+} from "./wechat-cover-composer";
 
 describe("Editorial Studio — Magazine & Swiss Social Card Engine", () => {
   it("ships 8 curated Editorial + Swiss themes and 6 complete layout recipes", () => {
@@ -184,5 +189,23 @@ POST_TAGS: 真实故事 人物纪实 深度观察
     expect(simplifiedPrompt.prompt).toContain("热搜上的惊叹号，卷宗里的句号");
     expect(simplifiedPrompt.prompt).not.toContain("层层复核");
     expect(simplifiedPrompt.prompt).not.toContain("极刑被读作解气");
+  });
+
+  it("derives crisp <=12 char WeChat 1:1 short titles and cleans post compliance risks", () => {
+    expect(deriveWechatShortTitle("22亿之后，\n极刑落下的那一次")).toBe("22亿之后");
+    expect(deriveWechatShortTitle("「为什么你的图文一眼像 AI 做的？」").length).toBeLessThanOrEqual(12);
+
+    const dirty = {
+      postTitle: "全网第一的小红书排版攻略",
+      postBody: "跟着学让你月入过万，加微信领资料！",
+      postTags: ["干货", "稳赚不赔"],
+    };
+    const hits = scanEditorialPostCompliance(dirty);
+    expect(hits.length).toBeGreaterThanOrEqual(3);
+
+    const fixed = fixEditorialPostCompliance(dirty);
+    expect(scanEditorialPostCompliance(fixed)).toHaveLength(0);
+    expect(fixed.postTitle).not.toContain("全网第一");
+    expect(fixed.postBody).not.toContain("加微信");
   });
 });

@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Search, Sparkles, X } from "lucide-react";
+import { Search, Sparkles, Star, X } from "lucide-react";
 import {
   HANDRAW_COLORS,
   HANDRAW_LAYOUTS,
@@ -8,9 +8,11 @@ import {
   handrawImageSrc,
   handrawLayoutCategories,
   handrawStyleCategories,
+  readHandrawFavorites,
   searchHandrawColors,
   searchHandrawLayouts,
   searchHandrawStyles,
+  toggleHandrawFavorite,
 } from "../../saios/pages/toolkit/handraw/handraw-resources";
 
 interface HandrawStyleGalleryDrawerProps {
@@ -20,13 +22,14 @@ interface HandrawStyleGalleryDrawerProps {
   onSelectStyle: (styleId: string, label: string) => void;
   onSelectLayout: (layoutId: string | undefined, label: string) => void;
   onSelectColor: (colorId: string | undefined, label: string) => void;
+  onFavoritesChanged?: (favoriteStyleIds: string[]) => void;
   onBatchFullGraphicText: () => void;
   onClose: () => void;
 }
 
 /**
  * 全量 Handraw 样式库浏览器（同步自 yang0/handraw-style 最新版）：
- * 完整开放 372 套画风（9 大分类 FA–FI）+ 170 套图型版式（SC/IG/SB/EC/IP）+ 36 套主题色，无 24 条截断。
+ * 完整开放 372 套画风（9 大分类 FA–FI）+ 170 套图型版式（SC/IG/SB/EC/IP）+ 36 套主题色 + 常用画风收藏夹。
  */
 export function HandrawStyleGalleryDrawer({
   activeStyleId,
@@ -35,12 +38,15 @@ export function HandrawStyleGalleryDrawer({
   onSelectStyle,
   onSelectLayout,
   onSelectColor,
+  onFavoritesChanged,
   onBatchFullGraphicText,
   onClose,
 }: HandrawStyleGalleryDrawerProps) {
   const [tab, setTab] = useState<"style" | "layout" | "color">("style");
   const [query, setQuery] = useState("");
   const [styleCat, setStyleCat] = useState<string>("");
+  const [favoritesOnly, setFavoritesOnly] = useState(false);
+  const [favStyleIds, setFavStyleIds] = useState<string[]>(() => readHandrawFavorites().style);
   const [layoutCat, setLayoutCat] = useState<string>("");
   const [colorCat, setColorCat] = useState<string>("");
 
@@ -49,8 +55,12 @@ export function HandrawStyleGalleryDrawer({
   const colorCategories = useMemo(() => handrawColorCategories(), []);
 
   const filteredStyles = useMemo(
-    () => searchHandrawStyles({ query, category: styleCat || undefined }),
-    [query, styleCat],
+    () =>
+      searchHandrawStyles(
+        { query, category: styleCat || undefined, favoritesOnly },
+        favStyleIds,
+      ),
+    [favStyleIds, favoritesOnly, query, styleCat],
   );
   const filteredLayouts = useMemo(
     () => searchHandrawLayouts({ query, category: layoutCat || undefined }),
@@ -157,9 +167,27 @@ export function HandrawStyleGalleryDrawer({
           <div className="mb-3 flex flex-wrap items-center gap-1.5 text-[11px]">
             <button
               type="button"
-              onClick={() => setStyleCat("")}
+              onClick={() => {
+                setFavoritesOnly((prev) => !prev);
+                setStyleCat("");
+              }}
+              className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 font-medium transition-colors ${
+                favoritesOnly
+                  ? "border-amber-400 bg-amber-50 text-amber-900"
+                  : "border-[#E5E2DB] bg-white text-[#525866] hover:border-amber-400"
+              }`}
+            >
+              <Star className={`h-3 w-3 ${favoritesOnly ? "fill-amber-500 text-amber-500" : "text-amber-500"}`} />
+              <span>我的收藏 ({favStyleIds.length})</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setFavoritesOnly(false);
+                setStyleCat("");
+              }}
               className={`rounded-full px-2.5 py-0.5 font-medium transition-colors ${
-                !styleCat ? "bg-[#17191D] text-white" : "bg-[#FAF8F4] text-[#525866] hover:bg-[#EFECE6]"
+                !styleCat && !favoritesOnly ? "bg-[#17191D] text-white" : "bg-[#FAF8F4] text-[#525866] hover:bg-[#EFECE6]"
               }`}
             >
               全部 ({HANDRAW_STYLES.length})
@@ -170,9 +198,12 @@ export function HandrawStyleGalleryDrawer({
                 <button
                   key={cat}
                   type="button"
-                  onClick={() => setStyleCat(cat)}
+                  onClick={() => {
+                    setFavoritesOnly(false);
+                    setStyleCat(cat);
+                  }}
                   className={`rounded-full px-2.5 py-0.5 font-medium transition-colors ${
-                    styleCat === cat
+                    styleCat === cat && !favoritesOnly
                       ? "bg-[#17191D] text-white"
                       : "bg-[#FAF8F4] text-[#525866] hover:bg-[#EFECE6]"
                   }`}
@@ -270,24 +301,41 @@ export function HandrawStyleGalleryDrawer({
           {tab === "style" &&
             filteredStyles.map((style) => {
               const selected = activeStyleId === style.id;
+              const isFav = favStyleIds.includes(style.id);
               return (
-                <button
+                <div
                   key={style.id}
-                  type="button"
                   onClick={() => onSelectStyle(style.id, `${style.id} ${style.enName}`)}
-                  className={`group flex flex-col overflow-hidden rounded-xl border text-left transition-all ${
+                  className={`group relative flex cursor-pointer flex-col overflow-hidden rounded-xl border text-left transition-all ${
                     selected
                       ? "border-[#17191D] ring-2 ring-[#17191D]"
                       : "border-[#E5E2DB] hover:border-[#17191D]"
                   }`}
                 >
-                  <div className="h-24 w-full overflow-hidden bg-[#FAF8F4]">
+                  <div className="relative h-24 w-full overflow-hidden bg-[#FAF8F4]">
                     <img
                       src={handrawImageSrc(style.image)}
                       alt={style.id}
                       loading="lazy"
                       className="h-full w-full object-cover transition-transform group-hover:scale-105"
                     />
+                    <button
+                      type="button"
+                      title={isFav ? "取消收藏画风" : "收藏为我的招牌画风（置顶到右侧快捷栏）"}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        const next = toggleHandrawFavorite("style", style.id);
+                        setFavStyleIds(next.style);
+                        onFavoritesChanged?.(next.style);
+                      }}
+                      className={`absolute right-1.5 top-1.5 rounded-full p-1 transition-all ${
+                        isFav
+                          ? "bg-white/95 text-amber-500 shadow-xs"
+                          : "bg-black/45 text-white/85 opacity-0 hover:bg-black/70 group-hover:opacity-100"
+                      }`}
+                    >
+                      <Star className={`h-3 w-3 ${isFav ? "fill-amber-500" : ""}`} />
+                    </button>
                   </div>
                   <div className="p-2">
                     <div className="flex items-center justify-between gap-1 text-[10.5px]">
@@ -298,7 +346,7 @@ export function HandrawStyleGalleryDrawer({
                       {style.enName}
                     </div>
                   </div>
-                </button>
+                </div>
               );
             })}
 
