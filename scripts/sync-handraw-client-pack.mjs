@@ -13,7 +13,9 @@ const srcArgIdx = process.argv.indexOf("--src");
 const SRC_REPO =
   srcArgIdx >= 0 && process.argv[srcArgIdx + 1]
     ? path.resolve(process.argv[srcArgIdx + 1])
-    : path.join(ROOT, "explame", "handraw-client");
+    : fs.existsSync(path.join(ROOT, "..", "handraw-style"))
+      ? path.join(ROOT, "..", "handraw-style")
+      : path.join(ROOT, "explame", "handraw-client");
 const REF_DIR = fs.existsSync(path.join(SRC_REPO, "skills", "handdraw-style-prompter", "references"))
   ? path.join(SRC_REPO, "skills", "handdraw-style-prompter", "references")
   : path.join(SRC_REPO, "internal", "resources", "builtin", "references");
