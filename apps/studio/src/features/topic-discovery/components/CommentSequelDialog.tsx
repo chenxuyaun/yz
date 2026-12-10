@@ -313,17 +313,17 @@ export function CommentSequelDialog({ open, onClose, onStartEditorial }: Props) 
                     className="group flex w-full items-center justify-between gap-3 rounded-xl border border-[#E7E3DA] bg-[#FAF8F4] p-3 text-left transition hover:border-[#17191D] hover:bg-white"
                   >
                     <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-2">
-                        <span className="rounded-full bg-[#FFF0E8] px-2 py-0.5 text-[10.5px] font-semibold text-[#C84A1E]">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="shrink-0 whitespace-nowrap rounded-full bg-[#FFF0E8] px-2 py-0.5 text-[10.5px] font-semibold text-[#C84A1E]">
                           {seq.angle}
                         </span>
-                        <span className="truncate text-[13px] font-bold text-[#17191D]">
+                        <span className="text-[13px] font-bold leading-snug text-[#17191D]">
                           {seq.title}
                         </span>
                       </div>
-                      <p className="mt-1 text-[11.5px] text-[#616672]">{seq.hook}</p>
+                      <p className="mt-1 text-[11.5px] leading-relaxed text-[#616672]">{seq.hook}</p>
                     </div>
-                    <span className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-[#17191D] px-2.5 py-1.5 text-[11.5px] font-medium text-white">
+                    <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg bg-[#17191D] px-2.5 py-1.5 text-[11.5px] font-medium text-white">
                       去做图文
                       <ArrowRight className="h-3.5 w-3.5" />
                     </span>

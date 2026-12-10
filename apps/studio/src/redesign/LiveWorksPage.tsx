@@ -436,9 +436,9 @@ export function LiveWorksPage({
                             ))}
                         </div>
                       </div>
-                      <div className="mt-2.5 flex items-center justify-between border-t border-[#F0ECE4] pt-2 text-[11px] text-[#8C93A4]">
-                        <span>{new Date(deckItem.updatedAt).toLocaleDateString()}</span>
-                        <div className="flex items-center gap-1.5">
+                      <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-[#F0ECE4] pt-2 text-[11px] text-[#8C93A4]">
+                        <span className="shrink-0 whitespace-nowrap">{new Date(deckItem.updatedAt).toLocaleDateString()}</span>
+                        <div className="flex shrink-0 items-center gap-1.5">
                           <button
                             type="button"
                             onClick={(e) => {
@@ -447,10 +447,10 @@ export function LiveWorksPage({
                               setOpsDrawerTab("manual");
                               setOpsDrawerOpen(true);
                             }}
-                            className="inline-flex items-center gap-1 rounded-md border border-[#E7E3DA] bg-[#FAF8F4] px-2 py-0.5 text-[10.5px] font-medium text-[#525866] hover:border-[#FF7545]/50 hover:text-[#C84A1E]"
+                            className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-[#E7E3DA] bg-[#FAF8F4] px-2 py-0.5 text-[10.5px] font-medium text-[#525866] hover:border-[#FF7545]/50 hover:text-[#C84A1E]"
                             title="记录这套图文在公众号或小红书的真实运营数据"
                           >
-                            <BarChart3 className="h-3 w-3" />
+                            <BarChart3 className="h-3 w-3 shrink-0" />
                             记数据
                           </button>
                           <button
@@ -459,12 +459,12 @@ export function LiveWorksPage({
                               e.stopPropagation();
                               void deleteEditorialDeck(deckItem.id).then(setEditorialDecks);
                             }}
-                            className="rounded p-1 hover:bg-rose-50 hover:text-rose-600"
+                            className="shrink-0 rounded p-1 hover:bg-rose-50 hover:text-rose-600"
                             title="删除图文作品"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
                           </button>
-                          <span className="font-medium text-[#17191D]">继续编辑 →</span>
+                          <span className="shrink-0 whitespace-nowrap font-medium text-[#17191D]">继续编辑 →</span>
                         </div>
                       </div>
                     </article>

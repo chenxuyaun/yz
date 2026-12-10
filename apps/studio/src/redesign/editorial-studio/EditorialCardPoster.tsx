@@ -169,7 +169,7 @@ export function EditorialCardPoster({
                     className="h-full w-full object-cover"
                   />
                 </div>
-              ) : (
+              ) : (page.items ?? []).length > 0 ? (
                 <div
                   onClick={onClickImageSlot}
                   className={`my-4 flex flex-col justify-center gap-3 p-5 ${onClickImageSlot ? "cursor-pointer hover:opacity-90" : ""}`}
@@ -196,6 +196,27 @@ export function EditorialCardPoster({
                       </div>
                     </div>
                   ))}
+                </div>
+              ) : (
+                <div
+                  onClick={onClickImageSlot}
+                  className={`my-4 flex flex-col justify-center gap-2 p-5 ${onClickImageSlot ? "cursor-pointer hover:opacity-90" : ""}`}
+                  style={{
+                    backgroundColor: theme.dark ? "rgba(255,255,255,0.03)" : theme.paperAlt,
+                    borderLeft: `4px solid ${theme.accent}`,
+                  }}
+                >
+                  <span
+                    className="text-[11px] font-semibold tracking-[0.12em] uppercase"
+                    style={{ fontFamily: monoFont, color: theme.accent }}
+                  >
+                    FEATURE COVER · 封面主视觉位
+                  </span>
+                  <p className="text-[14px] leading-[1.65]" style={{ color: theme.muted }}>
+                    {page.body?.trim() ||
+                      page.imagePrompt?.trim() ||
+                      "点击此处上传实拍图，或在右侧选择 Handraw 画风一键生成杂志插画。"}
+                  </p>
                 </div>
               )}
 

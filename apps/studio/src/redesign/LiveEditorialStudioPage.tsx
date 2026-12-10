@@ -629,28 +629,28 @@ export function LiveEditorialStudioPage({
 
   return (
     <div className="flex h-full min-h-0 w-full flex-col bg-[#F5F2EC] text-[#17191D]">
-      {/* 顶部极简工具栏（单行 56px，零技术术语） */}
-      <header className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-[#E5E1D8] bg-white px-4">
-        <div className="flex min-w-0 items-center gap-2">
+      {/* 顶部极简工具栏（单行 56px，零技术术语，1280/1440px 零拥挤裁剪） */}
+      <header className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-[#E5E1D8] bg-white px-3.5">
+        <div className="flex shrink-0 items-center gap-2">
           <button
             type="button"
             onClick={() => setOpenDrawer((d) => (d === "new" ? "none" : "new"))}
-            className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-3 text-[12.5px] font-semibold transition-colors ${
+            className={`inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-3 text-[12.5px] font-semibold transition-colors ${
               openDrawer === "new"
                 ? "bg-[#17191D] text-white"
                 : "bg-[#FFF0E8] text-[#D95525] hover:bg-[#FFE4D6]"
             }`}
           >
-            <Sparkles className="h-3.5 w-3.5" />
+            <Sparkles className="h-3.5 w-3.5 shrink-0" />
             <span>新建构思</span>
           </button>
 
           <button
             type="button"
             onClick={() => setOpenDrawer((d) => (d === "decks" ? "none" : "decks"))}
-            className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-[#E5E2DB] bg-[#FAF8F4] px-2.5 text-[12px] font-medium text-[#383E4A] hover:border-[#17191D]"
+            className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-[#E5E2DB] bg-[#FAF8F4] px-2.5 text-[12px] font-medium text-[#383E4A] hover:border-[#17191D]"
           >
-            <FolderOpen className="h-3.5 w-3.5" />
+            <FolderOpen className="h-3.5 w-3.5 shrink-0" />
             <span>我的图文 ({savedDecks.length})</span>
           </button>
 
@@ -659,13 +659,13 @@ export function LiveEditorialStudioPage({
             onChange={(e) => updateDeck((p) => ({ ...p, authorMark: e.target.value }))}
             aria-label="底部署名"
             title="每张卡片右下角署名"
-            className="hidden h-8 w-28 rounded-lg border border-transparent bg-transparent px-2 text-[12px] text-[#777B83] outline-none hover:border-[#E5E2DB] focus:border-[#17191D] focus:bg-white focus:text-[#17191D] lg:block"
+            className="hidden h-8 w-24 rounded-lg border border-transparent bg-transparent px-2 text-[12px] text-[#777B83] outline-none hover:border-[#E5E2DB] focus:border-[#17191D] focus:bg-white focus:text-[#17191D] 2xl:block"
           />
         </div>
 
         {/* 中央：8 套杂志/瑞士大师配色一键换装 */}
-        <div className="flex items-center gap-1.5 rounded-full border border-[#ECE8E0] bg-[#FAF8F4] px-2.5 py-1">
-          <span className="mr-1 hidden text-[11px] font-medium text-[#777B83] xl:inline">主题</span>
+        <div className="flex shrink-0 items-center gap-1 rounded-full border border-[#ECE8E0] bg-[#FAF8F4] px-2 py-1">
+          <span className="mr-0.5 hidden whitespace-nowrap text-[11px] font-medium text-[#777B83] 2xl:inline">主题</span>
           {EDITORIAL_THEMES.map((t) => {
             const selected = deck.themeId === t.id;
             return (
@@ -674,15 +674,15 @@ export function LiveEditorialStudioPage({
                 type="button"
                 title={`${t.name}（${t.mode === "swiss" ? "瑞士风" : "杂志纸墨"}）`}
                 onClick={() => updateDeck((p) => ({ ...p, themeId: t.id }))}
-                className={`group relative flex h-6 items-center gap-1 rounded-full px-1.5 transition-all ${
+                className={`group relative flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-1.5 transition-all ${
                   selected ? "bg-[#17191D] text-white" : "hover:bg-[#ECE8E0]"
                 }`}
               >
                 <span
-                  className="h-3.5 w-3.5 rounded-full border border-black/15"
+                  className="h-3.5 w-3.5 shrink-0 rounded-full border border-black/15"
                   style={{ backgroundColor: t.swatch }}
                 />
-                {selected && <span className="pr-1 text-[10.5px] font-medium">{t.name}</span>}
+                {selected && <span className="hidden pr-1 text-[10.5px] font-medium 2xl:inline">{t.name}</span>}
               </button>
             );
           })}
