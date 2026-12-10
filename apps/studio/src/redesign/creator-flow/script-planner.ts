@@ -1,6 +1,6 @@
-import { inTauri, invoke } from "../../lib/api-base";
 import { chatComplete } from "../../lib/api-chat";
 import type { VideoMotion } from "../../lib/api-video";
+import { saiosRpc } from "../../saios/saios-api";
 import { executeProviderChain } from "../creator-ade/provider-registry";
 import { formatChannelRulesForPrompt, loadChannelRules } from "../creator-ade/channel-rules";
 import type { AiDirectorProfile } from "./ai-directors";
@@ -466,12 +466,12 @@ export function cleanLocalAiCliches(raw: string): string {
  */
 export async function researchTopicFacts(topic: string): Promise<TopicResearchPacket> {
   const query = topic.split(/\r?\n/)[0]?.trim() || topic.trim();
-  if (!query || !inTauri) {
+  if (!query || typeof window === "undefined") {
     return { query, source: "offline", items: [], summaryText: "" };
   }
   try {
     const res = await Promise.race([
-      invoke<{
+      saiosRpc<{
         ok?: boolean;
         source?: string;
         items?: Array<{ title?: string; snippet?: string; url?: string; source?: string }>;
@@ -587,10 +587,10 @@ export async function deslopArticleText(
       {
         id: "ronghua-160",
         label: "160 去 AI 味服务",
-        timeoutMs: 32_000,
+        timeoutMs: 48_000,
         run: async (text) => {
-          if (!inTauri) throw new Error("非桌面端跳过内网 160 槽位");
-          const resp = await invoke<{ ok?: boolean; rewritten?: string }>("creator_deslop_text", {
+          if (typeof window === "undefined") throw new Error("Node 单测跳过内网 160 槽位");
+          const resp = await saiosRpc<{ ok?: boolean; rewritten?: string }>("creator_deslop_text", {
             text,
             mode: "short_video",
             endpoint,

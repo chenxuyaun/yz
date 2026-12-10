@@ -1,9 +1,10 @@
 /**
  * 对话模型统一入口（图 03 模型分级路由）：
- * 优先走 Rust 可信侧 `chat_complete_v2`（接入 ModelRouterConfig 分级候选 + 故障回退 + 耗时遥测），
- * 兼容旧版或测试环境回退 `chat_complete`；浏览器非 Tauri 预览返回 null。
+ * 通过 `saiosRpc("chat_complete_v2")` 同时覆盖 Tauri 桌面端与 `saios_server` HTTP 桥接模式，
+ * 完整接入 ModelRouterConfig 分级候选 + 故障回退 + 耗时遥测；无 window（Node 单测）默认返回 null。
  */
 import { invoke, inTauri } from "./api-base";
+import { saiosRpc } from "../saios/saios-api";
 
 export type ChatTier = "fast" | "balanced" | "strong";
 
@@ -25,7 +26,7 @@ export async function chatComplete(
   system?: string,
   options?: ChatCompleteOptions,
 ): Promise<ChatReply | null> {
-  if (!inTauri) return null;
+  if (typeof window === "undefined") return null;
   const cleanPrompt = prompt.trim();
   if (!cleanPrompt) return null;
 
@@ -37,7 +38,7 @@ export async function chatComplete(
   messages.push({ role: "user", content: cleanPrompt });
 
   try {
-    const v2 = await invoke<{
+    const v2 = await saiosRpc<{
       content?: string;
       model?: string;
       providerLabel?: string;
@@ -60,9 +61,10 @@ export async function chatComplete(
       };
     }
   } catch {
-    // 兼容未注册 chat_complete_v2 的极旧端测试环境，降级走单通道 chat_complete
+    if (!inTauri) return null;
   }
 
+  if (!inTauri) return null;
   const legacy = await invoke<ChatReply>("chat_complete", {
     prompt: cleanPrompt,
     system: cleanSys ?? null,

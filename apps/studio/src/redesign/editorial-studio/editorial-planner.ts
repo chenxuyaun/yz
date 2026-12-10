@@ -278,8 +278,28 @@ export function verifyDeckFactGrounding(
       p.title,
       p.subtitle,
       p.body || "",
-      ...(p.items ?? []).flatMap((it) => [it.title, it.detail]),
-      ...(p.metrics ?? []).flatMap((m) => [m.label, m.valueText]),
+      ...(p.layout !== "comparison" && p.layout !== "data" && p.layout !== "quote"
+        ? (p.items ?? []).flatMap((it) => [it.title, it.detail])
+        : []),
+      ...(p.layout === "comparison"
+        ? (p.comparisons ?? []).flatMap((c) => [c.left, c.right])
+        : []),
+      ...(p.layout === "data"
+        ? [
+            p.bigStat || "",
+            p.bigStatLabel || "",
+            ...(p.metrics ?? []).flatMap((m) => [m.label, m.valueText]),
+          ]
+        : []),
+      ...(p.layout === "tech-card"
+        ? [
+            ...(p.flowNodes ?? []),
+            ...(p.prosItems ?? []),
+            ...(p.consItems ?? []),
+            p.goldenRule || "",
+            p.promptExample || "",
+          ]
+        : []),
     ]),
   ];
   const fullDraft = draftTexts.join("\n");

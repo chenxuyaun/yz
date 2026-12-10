@@ -2397,37 +2397,8 @@ async fn creator_deslop_text(
     mode: Option<String>,
     endpoint: Option<String>,
 ) -> Result<serde_json::Value, String> {
-    let trimmed = text.trim().to_owned();
-    if trimmed.is_empty() {
-        return Err("待去 AI 味的文本不能为空".to_owned());
-    }
-    let mode_val = mode
-        .map(|m| m.trim().to_owned())
-        .filter(|m| !m.is_empty())
-        .unwrap_or_else(|| "short_video".to_owned());
-    let url = endpoint
-        .map(|u| u.trim().to_owned())
-        .filter(|u| !u.is_empty())
-        .or_else(|| std::env::var("YC_DESLOP_URL").ok().map(|u| u.trim().to_owned()).filter(|u| !u.is_empty()))
-        .unwrap_or_else(|| "http://172.168.10.160:18760/v1/deslop".to_owned());
-
     tauri::async_runtime::spawn_blocking(move || {
-        let agent = ureq::AgentBuilder::new()
-            .timeout_connect(std::time::Duration::from_secs(5))
-            .timeout_read(std::time::Duration::from_secs(30))
-            .timeout_write(std::time::Duration::from_secs(5))
-            .build();
-        let resp = agent
-            .post(&url)
-            .send_json(serde_json::json!({
-                "text": trimmed,
-                "mode": mode_val,
-            }))
-            .map_err(|e| format!("去 AI 味服务暂不可达（{url}）：{e}"))?;
-        let val: serde_json::Value = resp
-            .into_json()
-            .map_err(|e| format!("解析去 AI 味服务响应失败：{e}"))?;
-        Ok::<_, String>(val)
+        dsh_bridge::creator_deslop_text_blocking(&text, mode.as_deref(), endpoint.as_deref())
     })
     .await
     .map_err(|e| e.to_string())?
@@ -2436,36 +2407,8 @@ async fn creator_deslop_text(
 /// 探活 160 去 AI 味服务状态（供 BYOS 能力槽位状态条显示）。
 #[tauri::command]
 async fn creator_deslop_health(endpoint: Option<String>) -> Result<serde_json::Value, String> {
-    let base = endpoint
-        .map(|u| u.trim().to_owned())
-        .filter(|u| !u.is_empty())
-        .or_else(|| std::env::var("YC_DESLOP_URL").ok().map(|u| u.trim().to_owned()).filter(|u| !u.is_empty()))
-        .unwrap_or_else(|| "http://172.168.10.160:18760/v1/deslop".to_owned());
-    let health_url = if let Some(prefix) = base.strip_suffix("/v1/deslop") {
-        format!("{prefix}/health")
-    } else {
-        format!("{}/health", base.trim_end_matches('/'))
-    };
     tauri::async_runtime::spawn_blocking(move || {
-        let agent = ureq::AgentBuilder::new()
-            .timeout_connect(std::time::Duration::from_secs(3))
-            .timeout_read(std::time::Duration::from_secs(3))
-            .build();
-        match agent.get(&health_url).call() {
-            Ok(resp) => {
-                let val = resp.into_json::<serde_json::Value>().unwrap_or_else(|_| serde_json::json!({"ok": true}));
-                Ok::<_, String>(serde_json::json!({
-                    "ok": val.get("ok").and_then(|v| v.as_bool()).unwrap_or(true),
-                    "model": val.get("model").and_then(|v| v.as_str()).unwrap_or("160-deslop"),
-                    "url": health_url,
-                }))
-            }
-            Err(err) => Ok::<_, String>(serde_json::json!({
-                "ok": false,
-                "error": err.to_string(),
-                "url": health_url,
-            })),
-        }
+        Ok::<_, String>(dsh_bridge::creator_deslop_health_blocking(endpoint.as_deref()))
     })
     .await
     .map_err(|e| e.to_string())?

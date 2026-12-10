@@ -248,27 +248,44 @@ export async function renderEditorialPageToDataUrl(input: {
         });
       }
     } else {
-      // 杂志提要面板
-      const boxH = Math.min(440, footerLineY - y - 40);
-      ctx.fillStyle = theme.dark ? "rgba(255,255,255,0.04)" : theme.paperAlt;
-      ctx.fillRect(PAD_X, y, contentW, boxH);
-      ctx.fillStyle = theme.accent;
-      ctx.fillRect(PAD_X, y, 8, boxH);
       const items = (page.items ?? []).slice(0, 3);
-      let iy = y + 48;
-      items.forEach((it, idx) => {
-        ctx.font = `700 24px ${monoFont}`;
+      if (items.length > 0) {
+        // 杂志提要面板
+        const boxH = Math.min(440, footerLineY - y - 40);
+        ctx.fillStyle = theme.dark ? "rgba(255,255,255,0.04)" : theme.paperAlt;
+        ctx.fillRect(PAD_X, y, contentW, boxH);
         ctx.fillStyle = theme.accent;
-        ctx.fillText(`0${idx + 1}`, PAD_X + 38, iy + 4);
-        ctx.font = `700 30px ${bodyFont}`;
-        ctx.fillStyle = theme.ink;
-        ctx.fillText(it.title, PAD_X + 94, iy);
-        ctx.font = `400 26px ${bodyFont}`;
-        ctx.fillStyle = theme.muted;
-        const dLines = wrapLines(ctx, it.detail, contentW - 124, 2);
-        dLines.forEach((dl, di) => ctx.fillText(dl, PAD_X + 94, iy + 44 + di * 36));
-        iy += Math.floor((boxH - 60) / Math.max(1, items.length));
-      });
+        ctx.fillRect(PAD_X, y, 8, boxH);
+        let iy = y + 48;
+        items.forEach((it, idx) => {
+          ctx.font = `700 24px ${monoFont}`;
+          ctx.fillStyle = theme.accent;
+          ctx.fillText(`0${idx + 1}`, PAD_X + 38, iy + 4);
+          ctx.font = `700 30px ${bodyFont}`;
+          ctx.fillStyle = theme.ink;
+          ctx.fillText(it.title, PAD_X + 94, iy);
+          ctx.font = `400 26px ${bodyFont}`;
+          ctx.fillStyle = theme.muted;
+          const dLines = wrapLines(ctx, it.detail, contentW - 124, 2);
+          dLines.forEach((dl, di) => ctx.fillText(dl, PAD_X + 94, iy + 44 + di * 36));
+          iy += Math.floor((boxH - 60) / Math.max(1, items.length));
+        });
+      } else {
+        // 无配图且无要点条目时，用排版引语卡保持版面节奏与留白，绝不输出空灰框
+        const pullText = (page.body || page.footerNote || page.subtitle || "").trim();
+        if (pullText) {
+          const boxH = Math.min(260, footerLineY - y - 40);
+          ctx.fillStyle = theme.dark ? "rgba(255,255,255,0.04)" : theme.paperAlt;
+          ctx.fillRect(PAD_X, y + 20, contentW, boxH);
+          ctx.fillStyle = theme.accent;
+          ctx.fillRect(PAD_X, y + 20, 8, boxH);
+          ctx.font = `600 28px ${bodyFont}`;
+          ctx.fillStyle = theme.ink;
+          wrapLines(ctx, pullText, contentW - 92, 4).forEach((l, li) =>
+            ctx.fillText(l, PAD_X + 42, y + 66 + li * 44),
+          );
+        }
+      }
     }
   } else if (page.layout === "checklist") {
     ctx.font = `700 60px ${displayFont}`;
@@ -762,6 +779,9 @@ export async function exportEditorialDeckToPngs(deck: EditorialDeck): Promise<{
       a.download = fileName;
       a.click();
       filePaths.push(fileName);
+      if (i + 1 < deck.pages.length) {
+        await new Promise((r) => setTimeout(r, 150));
+      }
     }
   }
   return { folderPath, filePaths };

@@ -473,7 +473,7 @@ export function LiveEditorialStudioPage({
         factSummary,
         extraContext: extraMaterial,
         researchItems,
-        minScore: 82,
+        minScore: 86,
         maxRounds: 2,
       });
       if (res.improved) {

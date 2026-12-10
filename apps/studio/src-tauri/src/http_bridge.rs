@@ -1162,6 +1162,14 @@ pub fn dispatch_rpc(ctx: &ServerContext, method: &str, args: Value) -> Result<Va
         "web_search_creator" => Ok(crate::creator_assets::web_search_creator(&str_arg(
             &args, "query",
         ))),
+        "creator_deslop_text" => dsh_bridge::creator_deslop_text_blocking(
+            &str_arg(&args, "text"),
+            opt_str_arg(&args, "mode").as_deref(),
+            opt_str_arg(&args, "endpoint").as_deref(),
+        ),
+        "creator_deslop_health" => Ok(dsh_bridge::creator_deslop_health_blocking(
+            opt_str_arg(&args, "endpoint").as_deref(),
+        )),
         "baoyu_wechat_status" => Ok(crate::creator_assets::baoyu_wechat_status(root)),
         "save_baoyu_wechat_credentials" => {
             crate::creator_assets::save_baoyu_wechat_credentials(

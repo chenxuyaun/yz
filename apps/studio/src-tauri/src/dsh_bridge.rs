@@ -1843,6 +1843,86 @@ fn hide_window(cmd: &mut Command) {
 #[cfg(not(windows))]
 fn hide_window(_cmd: &mut Command) {}
 
+pub fn creator_deslop_text_blocking(
+    text: &str,
+    mode: Option<&str>,
+    endpoint: Option<&str>,
+) -> Result<Value, String> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Err("待去 AI 味的文本不能为空".to_owned());
+    }
+    let mode_val = mode
+        .map(str::trim)
+        .filter(|m| !m.is_empty())
+        .unwrap_or("short_video")
+        .to_owned();
+    let url = endpoint
+        .map(str::trim)
+        .filter(|u| !u.is_empty())
+        .map(str::to_owned)
+        .or_else(|| {
+            std::env::var("YC_DESLOP_URL")
+                .ok()
+                .map(|u| u.trim().to_owned())
+                .filter(|u| !u.is_empty())
+        })
+        .unwrap_or_else(|| "http://172.168.10.160:18760/v1/deslop".to_owned());
+
+    let agent = ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(5))
+        .timeout_read(Duration::from_secs(45))
+        .timeout_write(Duration::from_secs(5))
+        .build();
+    let resp = agent
+        .post(&url)
+        .send_json(json!({
+            "text": trimmed,
+            "mode": mode_val,
+        }))
+        .map_err(|e| format!("去 AI 味服务暂不可达（{url}）：{e}"))?;
+    resp.into_json::<Value>()
+        .map_err(|e| format!("解析去 AI 味服务响应失败：{e}"))
+}
+
+pub fn creator_deslop_health_blocking(endpoint: Option<&str>) -> Value {
+    let base = endpoint
+        .map(str::trim)
+        .filter(|u| !u.is_empty())
+        .map(str::to_owned)
+        .or_else(|| {
+            std::env::var("YC_DESLOP_URL")
+                .ok()
+                .map(|u| u.trim().to_owned())
+                .filter(|u| !u.is_empty())
+        })
+        .unwrap_or_else(|| "http://172.168.10.160:18760/v1/deslop".to_owned());
+    let health_url = if let Some(prefix) = base.strip_suffix("/v1/deslop") {
+        format!("{prefix}/health")
+    } else {
+        format!("{}/health", base.trim_end_matches('/'))
+    };
+    let agent = ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(3))
+        .timeout_read(Duration::from_secs(3))
+        .build();
+    match agent.get(&health_url).call() {
+        Ok(resp) => {
+            let val = resp.into_json::<Value>().unwrap_or_else(|_| json!({"ok": true}));
+            json!({
+                "ok": val.get("ok").and_then(|v| v.as_bool()).unwrap_or(true),
+                "model": val.get("model").and_then(|v| v.as_str()).unwrap_or("160-deslop"),
+                "url": health_url,
+            })
+        }
+        Err(err) => json!({
+            "ok": false,
+            "error": err.to_string(),
+            "url": health_url,
+        }),
+    }
+}
+
 // ── DSH Model Router ───────────────────────────────────────────────────
 
 #[derive(Serialize)]

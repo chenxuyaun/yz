@@ -504,6 +504,13 @@ export function SaiosSettingsPage({ onNavigate, onModelsChanged }: {
                   <button type="button" onClick={openCreateProviderModal} className="saios-btn-primary is-sm">
                     <Plus size={12} /> 添加模型服务
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => (onNavigate ? onNavigate("model-router") : navigateSaios("model-router"))}
+                    className="saios-btn-ghost is-sm"
+                  >
+                    模型路由 →
+                  </button>
                 </div>
               </div>
 
