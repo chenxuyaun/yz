@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
+import { readSheet } from "read-excel-file/browser";
 import {
   AlertCircle,
   BarChart3,
@@ -19,12 +20,14 @@ import type { EditorialDeck } from "../editorial-studio/editorial-types";
 import { computeOpsDiagnostics } from "./ops-analytics-analyzer";
 import {
   extractAnalyticsFromPageOrPaste,
+  extractAnalyticsFromSheetRows,
   parseDurationSeconds,
   parseFlexibleNumber,
   parsePercentNumber,
 } from "./ops-analytics-parser";
 import {
   bindOpsRecordToDeck,
+  clearAllOpsRecords,
   deleteOpsRecord,
   listOpsRecords,
   OPS_ANALYTICS_UPDATED_EVENT,
@@ -83,6 +86,7 @@ export function OpsAnalyticsDrawer({
   const [records, setRecords] = useState<OpsAnalyticsRecord[]>([]);
   const [decks, setDecks] = useState<EditorialDeck[]>([]);
   const [platformFilter, setPlatformFilter] = useState<"all" | OpsPlatform>("all");
+  const [confirmClearAll, setConfirmClearAll] = useState(false);
   const [notice, setNotice] = useState("");
   const [errorMsg, setErrorMsg] = useState("");
 
@@ -233,12 +237,47 @@ export function OpsAnalyticsDrawer({
     const file = e.target.files?.[0];
     e.target.value = "";
     if (!file) return;
+    setParsing(true);
+    setErrorMsg("");
+    setNotice("");
     try {
+      const lower = file.name.toLowerCase();
+      if (lower.endsWith(".xlsx")) {
+        const rows = await readSheet(file);
+        const res = extractAnalyticsFromSheetRows({
+          rows,
+          platformHint: importPlatform,
+          decks,
+        });
+        setPreviewRows(
+          res.items.map((item) => ({
+            selected: true,
+            item,
+            boundDeckId: null,
+            handrawStyleId: item.draft.handrawStyleId || "",
+          })),
+        );
+        setParseMethodLabel(
+          res.items.length > 0
+            ? `Excel 秒级解析完成（共 ${res.items.length} 条，0 大模型延迟）`
+            : "Excel 中未识别到有效运营数据列",
+        );
+        if (res.items.length === 0) {
+          setErrorMsg("未在 Excel 第一张工作表中找到「标题」与阅读/观看/点赞等指标列，请确认表头。");
+        }
+        return;
+      }
+      if (lower.endsWith(".xls")) {
+        setErrorMsg("暂不支持旧版 .xls 二进制格式，请在 Excel/WPS 另存为 .xlsx 或 .csv 后导入。");
+        return;
+      }
       const text = await file.text();
       setPasteText(text.slice(0, 20000));
       await handleRunParse(text, "csv-import");
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "读取文件失败");
+    } finally {
+      setParsing(false);
     }
   };
 
@@ -571,7 +610,33 @@ export function OpsAnalyticsDrawer({
                   <h3 className="text-[13px] font-semibold text-[#17191D]">
                     已入库运营记录（{filteredRecords.length}）
                   </h3>
-                  <div className="inline-flex items-center rounded-lg border border-[#E7E3DA] bg-[#FAF8F4] p-0.5 text-[11.5px]">
+                  <div className="flex items-center gap-2">
+                    {records.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!confirmClearAll) {
+                            setConfirmClearAll(true);
+                            window.setTimeout(() => setConfirmClearAll(false), 3200);
+                            return;
+                          }
+                          setConfirmClearAll(false);
+                          void clearAllOpsRecords().then((next) => {
+                            setRecords(next);
+                            onRecordsChanged?.(next);
+                            setNotice("已清空历史记录，可以重新导入完整全字段表格。");
+                          });
+                        }}
+                        className={`tactile-press rounded-lg px-2.5 py-1 text-[11px] font-medium ${
+                          confirmClearAll
+                            ? "bg-rose-600 text-white"
+                            : "border border-black/[0.08] bg-[#FAF9F7] text-[#616672] hover:text-rose-600"
+                        }`}
+                      >
+                        {confirmClearAll ? "再次点击确认清空" : "清空重导"}
+                      </button>
+                    )}
+                    <div className="inline-flex items-center rounded-lg border border-[#E7E3DA] bg-[#FAF8F4] p-0.5 text-[11.5px]">
                     {(
                       [
                         { id: "all", label: "全部" },
@@ -592,6 +657,7 @@ export function OpsAnalyticsDrawer({
                         {opt.label}
                       </button>
                     ))}
+                    </div>
                   </div>
                 </div>
 
@@ -721,17 +787,17 @@ export function OpsAnalyticsDrawer({
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <h3 className="text-[13px] font-semibold text-[#17191D]">
-                      导入公众号导出 CSV，或直接粘贴网页数据表格
+                      导入 Excel (.xlsx) / CSV，或直接粘贴网页数据
                     </h3>
                     <p className="mt-0.5 text-[11.5px] text-[#777B83]">
-                      支持微信公众号后台/壹伴导出的 CSV、小红书创作者中心复制的表格文字，零接口调用风险
+                      公众号去「内容分析→已发表内容」导出 .xlsx/.csv；小红书去「数据看板→笔记分析」一键读取，或用插件导出 .xlsx 拖入
                     </p>
                   </div>
                   <div className="flex items-center gap-2">
                     <select
                       value={importPlatform}
                       onChange={(e) => setImportPlatform(e.target.value as "auto" | OpsPlatform)}
-                      className="h-8 rounded-lg border border-[#E7E3DA] bg-[#FAF8F4] px-2 text-[11.5px] text-[#17191D]"
+                      className="tactile-input h-8 rounded-lg border border-[#E7E3DA] bg-[#FAF8F4] px-2 text-[11.5px] text-[#17191D]"
                     >
                       <option value="auto">自动识别平台</option>
                       <option value="wechat">微信公众号</option>
@@ -740,17 +806,17 @@ export function OpsAnalyticsDrawer({
                     <input
                       ref={fileInputRef}
                       type="file"
-                      accept=".csv,.tsv,.txt"
+                      accept=".xlsx,.csv,.tsv,.txt"
                       className="hidden"
                       onChange={(e) => void handleCsvFileChange(e)}
                     />
                     <button
                       type="button"
                       onClick={() => fileInputRef.current?.click()}
-                      className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#DFDBD2] bg-white px-3 text-[12px] font-medium text-[#17191D] hover:bg-[#FAF8F4]"
+                      className="tactile-press inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#DFDBD2] bg-white px-3 text-[12px] font-medium text-[#17191D] hover:bg-[#FAF8F4]"
                     >
                       <Upload className="h-3.5 w-3.5" />
-                      选择 CSV 文件
+                      选择 Excel / CSV
                     </button>
                   </div>
                 </div>

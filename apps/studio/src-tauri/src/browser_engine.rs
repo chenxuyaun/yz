@@ -560,10 +560,43 @@ const SNAPSHOT_JS: &str = r#"(() => {
     }
   }
 
+  // 优先提取页面上的真实 <table>（含 Ant Design / WeUI 拆分布局表头+表体），转为纯制表符 TSV 供前端 10ms 零延迟确定性解析
+  const tableBlocks = [];
+  for (const f of docFrames) {
+    const tables = Array.from(f.doc.querySelectorAll('table'));
+    const pendingHeaders = [];
+    for (const tbl of tables) {
+      const style = f.win.getComputedStyle(tbl);
+      if (!style || style.display === 'none' || style.visibility === 'hidden') continue;
+      const rows = Array.from(tbl.querySelectorAll('tr')).map((tr) =>
+        Array.from(tr.querySelectorAll('th,td')).map((c) =>
+          (c.innerText || c.textContent || '').replace(/\s+/g, ' ').trim(),
+        ),
+      ).filter((cells) => cells.length >= 2 && cells.some((x) => x.length > 0));
+      if (rows.length === 0) continue;
+      const hasTh = Boolean(tbl.querySelector('th')) && !tbl.querySelector('tbody td');
+      if (hasTh && rows.length <= 2) {
+        pendingHeaders.push(...rows.map((r) => r.join('\t')));
+        continue;
+      }
+      if (rows.length >= 2 || (pendingHeaders.length > 0 && rows.length >= 1)) {
+        const merged = pendingHeaders.length > 0
+          ? [...pendingHeaders, ...rows.map((r) => r.join('\t'))]
+          : rows.map((r) => r.join('\t'));
+        pendingHeaders.length = 0;
+        tableBlocks.push(merged.join('\n'));
+      }
+    }
+  }
+
   const rawTextParts = docFrames
     .map((f) => (f.doc.body ? (f.doc.body.innerText || '') : ''))
     .filter((s) => s.trim().length > 0);
-  const rawBody = rawTextParts.join('\n\n');
+  const rawBody = (
+    tableBlocks.length > 0
+      ? tableBlocks.join('\n\n') + '\n\n' + rawTextParts.join('\n\n')
+      : rawTextParts.join('\n\n')
+  );
   const bodyText = rawBody
     .replace(/\r\n/g, '\n')
     .replace(/[ \f\v]+/g, ' ')
@@ -581,7 +614,7 @@ const SNAPSHOT_JS: &str = r#"(() => {
   return {
     url: location.href,
     title: document.title || location.hostname || '新标签页',
-    textSummary: bodyText.slice(0, 8000),
+    textSummary: bodyText.slice(0, 24000),
     hasCaptchaOrVerify,
     hasLoginPrompt,
     elements

@@ -8,9 +8,11 @@ import {
 import {
   detectPlatformFromHints,
   extractAnalyticsFromPageOrPaste,
+  extractAnalyticsFromSheetRows,
   parseAnalyticsCsvOrTable,
   parseDurationSeconds,
   parseFlexibleNumber,
+  parseLabeledCreatorCards,
   parsePercentNumber,
   suggestCandidateDeckForRecord,
 } from "./ops-analytics-parser";
@@ -278,5 +280,44 @@ describe("ops-analytics diagnostics, prompt feedback & explicit deck store", () 
     expect(mined.painPoints[1]).toContain("预算");
     expect(mined.sequels.length).toBeGreaterThanOrEqual(2);
     expect(mined.sequels[0].title).toContain("自动关机");
+  });
+
+  it("parses Excel SheetData matrices and labeled multi-line WeChat cards deterministically without avgWatchSec bleed", () => {
+    const excelRows = [
+      ["微信公众平台内容分析报表"],
+      ["群发时间", "图文标题", "送达人数", "阅读人数", "阅读次数", "完读率", "分享次数", "推荐", "收藏", "阅读后关注"],
+      [new Date(2026, 11, 9), "22亿之后，极刑落下的那一次", 2400, 1620, 1890, "51.4%", 88, 32, 115, 42],
+    ];
+    const sheetRes = extractAnalyticsFromSheetRows({ rows: excelRows, platformHint: "auto" });
+    expect(sheetRes.method).toBe("deterministic");
+    expect(sheetRes.detectedPlatform).toBe("wechat");
+    expect(sheetRes.items).toHaveLength(1);
+    const d = sheetRes.items[0].draft;
+    expect(d.publishedDate).toBe("2026-12-09");
+    expect(d.views).toBe(1890);
+    expect(d.readCompleteRatePct).toBe(51.4);
+    expect(d.shares).toBe(88);
+    expect(d.wowReads).toBe(32);
+    expect(d.favorites).toBe(115);
+    expect(d.newFollowers).toBe(42);
+    expect(d.avgWatchSec).toBeUndefined();
+
+    const pastedCards = [
+      "假死脱身：他交出了王位，保住了命",
+      "2026年12月05日",
+      "阅读 49  点赞 2  推荐 1  分享 3  留言 0",
+      "双飞天·云供养",
+      "2026年12月03日",
+      "阅读 120  点赞 8  收藏 10  分享 6",
+    ].join("\n");
+    const parsedCards = parseLabeledCreatorCards(pastedCards, { platformHint: "wechat" });
+    expect(parsedCards).toHaveLength(2);
+    expect(parsedCards[0].publishedDate).toBe("2026-12-05");
+    expect(parsedCards[0].views).toBe(49);
+    expect(parsedCards[0].likes).toBe(2);
+    expect(parsedCards[0].wowReads).toBe(1);
+    expect(parsedCards[0].shares).toBe(3);
+    expect(parsedCards[0].avgWatchSec).toBeUndefined();
+    expect(parsedCards[1].favorites).toBe(10);
   });
 });

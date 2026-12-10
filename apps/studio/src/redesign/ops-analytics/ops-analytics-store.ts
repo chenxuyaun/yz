@@ -179,3 +179,7 @@ export async function deleteOpsRecord(recordId: string): Promise<OpsAnalyticsRec
   const existing = await listOpsRecords();
   return persistRecords(existing.filter((item) => item.id !== recordId));
 }
+
+export async function clearAllOpsRecords(): Promise<OpsAnalyticsRecord[]> {
+  return persistRecords([]);
+}

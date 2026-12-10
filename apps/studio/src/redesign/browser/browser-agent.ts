@@ -25,6 +25,13 @@ export const BUILTIN_BROWSER_BOOKMARKS: BrowserBookmark[] = [
     builtin: true,
   },
   {
+    id: "bm-xhs-stats",
+    name: "小红书·笔记分析",
+    url: "https://creator.xiaohongshu.com/statistics/data-analysis",
+    category: "运营数据回流",
+    builtin: true,
+  },
+  {
     id: "bm-wechat",
     name: "微信公众号后台",
     url: "https://mp.weixin.qq.com/",
