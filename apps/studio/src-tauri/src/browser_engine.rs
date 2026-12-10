@@ -482,10 +482,10 @@ const SNAPSHOT_JS: &str = r#"(() => {
 
   const docFrames = collectDocs();
   const isVisible = (el, win, oy) => {
+    if (el.tagName === 'INPUT' && (el.type || '').toLowerCase() === 'file') return true;
     const style = win.getComputedStyle(el);
     if (!style || style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity) === 0) return false;
     const rect = el.getBoundingClientRect();
-    if (el.tagName === 'INPUT' && el.type === 'file') return true;
     const absTop = rect.top + oy;
     const absBottom = rect.bottom + oy;
     return rect.width >= 4 && rect.height >= 4 && absBottom >= -100 && absTop <= window.innerHeight + 600;
@@ -512,7 +512,7 @@ const SNAPSHOT_JS: &str = r#"(() => {
   ].join(',');
 
   // 补充扫描主流创作平台（小红书 / 微信公众号 / 抖音 / B站）常见的自定义 Web Component 与可点击 Tab/按钮
-  const platformActionRe = /^(上传图文|上传视频|写长文|写新图文|写新文章|图文消息|图片消息|新的创作|发播客|发布|发布笔记|立即发布|确认发布|发表|群发|保存并群发|投稿|立即投稿|暂存离开|存草稿|保存草稿|保存为草稿|草稿箱|内容分析|图文分析|数据统计|数据分析|数据看板|笔记数据|直播数据|单篇群发|单篇图文|发表记录|内容与数据|全部文章|下载数据明细|导出数据|最近30天|近30天|最近7天|近7天|从图片库选择|本地上传|添加封面|选择封面|预览|原创|我知道了|下一步|下一页|上一页|[2-9]|确认|取消|完成|关联|添加话题|话题|原创声明|收起侧边栏|#[^\s]{1,18})$/;
+  const platformActionRe = /^(上传图文|上传视频|写长文|写新图文|写新文章|图文消息|图片消息|图片\/文字|新的创作|文章|发播客|发布|发布笔记|立即发布|确认发布|发表|群发|保存并群发|投稿|立即投稿|暂存离开|存草稿|保存草稿|保存为草稿|草稿箱|内容分析|图文分析|数据统计|数据分析|数据看板|笔记数据|直播数据|单篇群发|单篇图文|发表记录|内容与数据|全部文章|下载数据明细|导出数据|最近30天|近30天|最近7天|近7天|从图片库选择|本地上传|从本地上传|上传图片|图片|添加封面|选择封面|预览|原创|我知道了|下一步|下一页|上一页|[2-9]|确认|取消|完成|关联|添加话题|话题|原创声明|收起侧边栏|#[^\s]{1,18})$/;
   const customSelector = [
     '[class*="creator-tab"]',
     '[class*="publish-btn"]',
@@ -1725,11 +1725,11 @@ pub async fn browser_upload_files(
         .get_webview(&label)
         .ok_or_else(|| format!("内置浏览器视图 {label} 不存在"))?;
 
-    let css = if let Some(ref s) = selector.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        (*s).to_owned()
+    let (css, accepts_multiple) = if let Some(ref s) = selector.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        ((*s).to_owned(), true)
     } else {
         // 即使 LLM 误传了「上传图片」按钮的 refId，也要校验其是否为真实 <input type="file">；
-        // 若不是，则自动按待上传文件扩展名智能匹配页面中真实的 <input type="file">，杜绝 DOM.setFileInputFiles 0x80070057 错误。
+        // 若不是，则跨主文档 + 同源 iframe 自动匹配真实的 <input type="file"> 并检测是否支持 multiple。
         let ref_json = serde_json::to_string(ref_id.as_deref().unwrap_or("").trim())
             .unwrap_or_else(|_| "\"\"".to_owned());
         let want_image = clean_files.iter().any(|p| {
@@ -1749,28 +1749,47 @@ pub async fn browser_upload_files(
         });
         let pick_js = format!(
             r#"(() => {{
-  document.querySelectorAll('[data-yc-upload-target]').forEach((n) => n.removeAttribute('data-yc-upload-target'));
-  const refId = {ref_json};
-  if (refId) {{
-    const byRef = document.querySelector('[data-yc-ref="' + refId + '"]');
-    if (byRef && byRef.tagName === 'INPUT' && (byRef.type || '').toLowerCase() === 'file') {{
-      byRef.setAttribute('data-yc-upload-target', '1');
-      return true;
+  const docs = [document];
+  const queue = [document];
+  while (queue.length > 0 && docs.length < 12) {{
+    const cur = queue.shift();
+    for (const ifr of cur.querySelectorAll('iframe')) {{
+      try {{
+        if (ifr.contentDocument && !docs.includes(ifr.contentDocument)) {{
+          docs.push(ifr.contentDocument);
+          queue.push(ifr.contentDocument);
+        }}
+      }} catch (_e) {{}}
     }}
   }}
-  const inputs = Array.from(document.querySelectorAll('input[type="file"]'));
-  if (!inputs.length) return false;
+  for (const d of docs) {{
+    d.querySelectorAll('[data-yc-upload-target]').forEach((n) => n.removeAttribute('data-yc-upload-target'));
+  }}
+  const refId = {ref_json};
+  if (refId) {{
+    for (const d of docs) {{
+      const byRef = d.querySelector('[data-yc-ref="' + refId + '"]');
+      if (byRef && byRef.tagName === 'INPUT' && (byRef.type || '').toLowerCase() === 'file') {{
+        byRef.setAttribute('data-yc-upload-target', '1');
+        return JSON.stringify({{ picked: true, multiple: Boolean(byRef.multiple) }});
+      }}
+    }}
+  }}
+  const inputs = docs.flatMap((d) => Array.from(d.querySelectorAll('input[type="file"]')));
+  if (!inputs.length) return JSON.stringify({{ picked: false, multiple: true }});
   let chosen = null;
   if ({want_image}) {{
-    chosen = inputs.find((el) => /image|png|jpg|jpeg|webp/i.test(el.getAttribute('accept') || ''));
+    chosen = inputs.find((el) => /image|png|jpg|jpeg|webp/i.test(el.getAttribute('accept') || '') && el.multiple)
+      || inputs.find((el) => /image|png|jpg|jpeg|webp/i.test(el.getAttribute('accept') || ''));
   }} else if ({want_video}) {{
     chosen = inputs.find((el) => /video|mp4|mov|mkv|webm/i.test(el.getAttribute('accept') || ''));
   }}
-  (chosen || inputs[0]).setAttribute('data-yc-upload-target', '1');
-  return true;
+  const target = chosen || inputs[0];
+  target.setAttribute('data-yc-upload-target', '1');
+  return JSON.stringify({{ picked: true, multiple: Boolean(target.multiple) }});
 }})()"#
         );
-        let picked = cdp_call_async(
+        let raw_pick = cdp_call_async(
             wv.clone(),
             "Runtime.evaluate",
             json!({ "expression": pick_js, "returnByValue": true }),
@@ -1779,46 +1798,82 @@ pub async fn browser_upload_files(
         .await
         .ok()
         .and_then(|v| eval_result_value(&v).ok())
-        .and_then(|v| v.as_bool())
-        .unwrap_or(false);
+        .and_then(|v| v.as_str().map(str::to_owned))
+        .unwrap_or_default();
+        let parsed: Value = serde_json::from_str(&raw_pick).unwrap_or_else(|_| json!({}));
+        let picked = parsed.get("picked").and_then(|v| v.as_bool()).unwrap_or(false);
+        let multiple = parsed.get("multiple").and_then(|v| v.as_bool()).unwrap_or(true);
         if picked {
-            "[data-yc-upload-target=\"1\"]".to_owned()
+            ("[data-yc-upload-target=\"1\"]".to_owned(), multiple)
         } else {
-            "input[type=\"file\"]".to_owned()
+            ("input[type=\"file\"]".to_owned(), true)
         }
     };
 
     let _ = cdp_call_async(wv.clone(), "DOM.enable", json!({}), 4000).await?;
-    let doc = cdp_call_async(
+    let mut node_id: i64 = 0;
+    if let Ok(flat) = cdp_call_async(
         wv.clone(),
-        "DOM.getDocument",
-        json!({ "depth": 1, "pierce": true }),
+        "DOM.getFlattenedDocument",
+        json!({ "depth": -1, "pierce": true }),
         5000,
     )
-    .await?;
-    let root_node_id = doc
-        .pointer("/root/nodeId")
-        .and_then(|v| v.as_i64())
-        .ok_or_else(|| "获取页面 DOM 根节点失败".to_owned())?;
-
-    let q = cdp_call_async(
-        wv.clone(),
-        "DOM.querySelector",
-        json!({ "nodeId": root_node_id, "selector": css }),
-        5000,
-    )
-    .await?;
-    let node_id = q.get("nodeId").and_then(|v| v.as_i64()).unwrap_or(0);
+    .await
+    {
+        if let Some(nodes) = flat.get("nodes").and_then(|v| v.as_array()) {
+            for node in nodes {
+                if let Some(attrs) = node.get("attributes").and_then(|v| v.as_array()) {
+                    let matched = attrs.chunks_exact(2).any(|pair| {
+                        pair[0].as_str() == Some("data-yc-upload-target") && pair[1].as_str() == Some("1")
+                    });
+                    if matched {
+                        node_id = node.get("nodeId").and_then(|v| v.as_i64()).unwrap_or(0);
+                        if node_id > 0 {
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if node_id <= 0 {
+        let doc = cdp_call_async(
+            wv.clone(),
+            "DOM.getDocument",
+            json!({ "depth": 1, "pierce": true }),
+            5000,
+        )
+        .await?;
+        let root_node_id = doc
+            .pointer("/root/nodeId")
+            .and_then(|v| v.as_i64())
+            .ok_or_else(|| "获取页面 DOM 根节点失败".to_owned())?;
+        let q = cdp_call_async(
+            wv.clone(),
+            "DOM.querySelector",
+            json!({ "nodeId": root_node_id, "selector": css }),
+            5000,
+        )
+        .await?;
+        node_id = q.get("nodeId").and_then(|v| v.as_i64()).unwrap_or(0);
+    }
     if node_id <= 0 {
         return Err(format!(
-            "当前页面未找到文件上传控件（选择器：{css}）。请先点击进入发布/上传页面再试。"
+            "当前页面未找到文件上传控件（选择器：{css}）。若在微信公众号，请先点开「选择封面 / 本地上传 / 图片」弹窗或切换「图片/文字」模式再上传。"
         ));
     }
+
+    let upload_files_vec: Vec<String> = if !accepts_multiple && clean_files.len() > 1 {
+        vec![clean_files[0].clone()]
+    } else {
+        clean_files
+    };
+    let uploaded_count = upload_files_vec.len();
 
     let _ = cdp_call_async(
         wv,
         "DOM.setFileInputFiles",
-        json!({ "nodeId": node_id, "files": clean_files }),
+        json!({ "nodeId": node_id, "files": upload_files_vec }),
         8000,
     )
     .await?;
@@ -1826,8 +1881,9 @@ pub async fn browser_upload_files(
     Ok(json!({
         "ok": true,
         "selector": css,
-        "uploadedCount": clean_files.len(),
-        "files": clean_files
+        "uploadedCount": uploaded_count,
+        "multiple": accepts_multiple,
+        "files": upload_files_vec
     }))
 }
 

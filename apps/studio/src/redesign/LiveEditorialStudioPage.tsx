@@ -735,13 +735,19 @@ export function LiveEditorialStudioPage({
     })
       .then((r) => r.filePaths.filter((p): p is string => Boolean(p)))
       .catch(() => [] as string[]);
-    const allFiles = [...coverFiles, ...(deck.lastExportedFiles ?? [])];
+    let cardFiles = (deck.lastExportedFiles ?? []).filter((p): p is string => Boolean(p));
+    if (cardFiles.length === 0) {
+      const cardRes = await exportEditorialDeckToPngs(deck).catch(() => ({ filePaths: [] as string[] }));
+      cardFiles = cardRes.filePaths.filter((p): p is string => Boolean(p));
+    }
+    // 21:9 封面置顶，便于单图封面框优先取头条图；全部套图一并挂载供「图片/文字」或正文图片上传使用
+    const allFiles = [...new Set([...(coverFiles.slice(0, 1)), ...cardFiles, ...coverFiles.slice(1)])];
     onSendToBrowser({
       targetUrl: "https://mp.weixin.qq.com/",
       title: deck.postTitle || deck.topic,
       body: wechatRichText.plainText,
       files: allFiles,
-      goal: "在当前微信公众平台新建图文草稿，填入标题、正文与封面图（带样式富文本已同步复制到剪贴板，请人工核对后再发布）",
+      goal: `在微信公众号后台新建草稿并完成传图与填文（已挂载 ${allFiles.length} 张封面与套图 PNG，带样式富文本已同步复制到剪贴板）：优先点「图片/文字」一次上传多张套图，或在「文章」页先填标题正文再点开封面/本地上传控件完成 upload_files（严禁跳过传图，请人工核对后再发布）`,
       autoRun: false,
       sourceLabel: "图文工坊 · 微信公众号排版与双封面",
       openTab: "agent",
