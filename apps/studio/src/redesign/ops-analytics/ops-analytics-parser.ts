@@ -35,7 +35,7 @@ type ColumnKey = "title" | "publishedDate" | "platform" | "handrawStyleId" | "re
 
 const HEADER_ALIASES: Array<{ key: ColumnKey; patterns: RegExp[] }> = [
   { key: "title", patterns: [/^(图文|文章|内容|笔记|作品)?(标题|名称|基础信息|基本信息)$/i, /^title$/i, /^篇名$/] },
-  { key: "publishedDate", patterns: [/^(发布|发表|群发|统计|创建)?(日期|时间)$/i, /^date$/i, /^published/i] },
+  { key: "publishedDate", patterns: [/^(首次|初次|最近)?(发布|发表|群发|统计|创建)?(日期|时间)$/i, /^date$/i, /^published/i] },
   { key: "platform", patterns: [/^(发布)?平台$/i, /^platform$/i, /^渠道$/] },
   { key: "handrawStyleId", patterns: [/^(画风|风格|handraw).*?(id|编号)?$/i, /^style_?id$/i] },
   { key: "readerFeedbackNote", patterns: [/^(复盘|备注|读者反馈|笔记备注)$/i, /^note$/i] },
@@ -51,7 +51,7 @@ const HEADER_ALIASES: Array<{ key: ColumnKey; patterns: RegExp[] }> = [
   { key: "comments", patterns: [/^(评论|留言)(人数|次数|量|数)?$/i, /^comments?$/i] },
   { key: "highlights", patterns: [/^划线(人数|次数|量|数)?$/i, /^highlights?$/i] },
   { key: "newFollowers", patterns: [/^(阅读后|净增|新增|笔记)?(关注|涨粉)(人数|数|量)?$/i, /^new_?followers?$/i, /^followers?$/i] },
-  { key: "avgWatchSec", patterns: [/^平均(观看|停留|阅读)时长/i, /^人均停留时长$/i, /^观看时长$/i, /^avg_?watch/i] },
+  { key: "avgWatchSec", patterns: [/^(平均|人均)(观看|停留|阅读)时长/i, /^观看时长$/i, /^avg_?watch/i] },
 ];
 
 export function detectPlatformFromHints(url?: string, text?: string): OpsPlatform | null {

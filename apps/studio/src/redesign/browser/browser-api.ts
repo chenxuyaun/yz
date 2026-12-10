@@ -113,8 +113,15 @@ export const browserApi = {
 
   readDownloadedFile: (
     path?: string,
-  ): Promise<{ path: string; fileName: string; bytesBase64: string }> =>
-    saiosRpc("browser_read_downloaded_file", { path: path ?? null }),
+  ): Promise<{
+    path: string;
+    fileName: string;
+    bytesBase64: string;
+    sheetRows?: string[][] | null;
+  }> => saiosRpc("browser_read_downloaded_file", { path: path ?? null }),
+
+  parseExcelBase64: (bytesBase64: string): Promise<string[][]> =>
+    saiosRpc("browser_parse_excel_base64", { bytesBase64 }),
 
   listenState: async (
     handler: (snap: BrowserStateSnapshot) => void,

@@ -814,16 +814,29 @@ export async function parseDownloadedSheetBase64(params: {
   fileName: string;
   bytesBase64: string;
   sourceUrl?: string;
+  sheetRows?: string[][] | null;
 }): Promise<{
   items: Awaited<ReturnType<typeof extractAnalyticsFromPageOrPaste>>["items"];
   detectedPlatform: "wechat" | "xhs";
+  rawRowCount: number;
 }> {
+  if (params.sheetRows) {
+    const sheetRes = extractAnalyticsFromSheetRows({
+      rows: params.sheetRows,
+      platformHint: "auto",
+    });
+    return {
+      items: sheetRes.items,
+      detectedPlatform: sheetRes.detectedPlatform,
+      rawRowCount: params.sheetRows.length,
+    };
+  }
   const cleanB64 = params.bytesBase64.replace(/\s+/g, "");
   const bin = atob(cleanB64);
   const bytes = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
   const lower = params.fileName.toLowerCase();
-  if (lower.endsWith(".xlsx") || lower.endsWith(".xls")) {
+  if (lower.endsWith(".xlsx")) {
     const blob = new Blob([bytes.slice().buffer], {
       type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     });
@@ -835,7 +848,11 @@ export async function parseDownloadedSheetBase64(params: {
     return {
       items: sheetRes.items,
       detectedPlatform: sheetRes.detectedPlatform,
+      rawRowCount: rows.length,
     };
+  }
+  if (lower.endsWith(".xls")) {
+    throw new Error("解析旧版 .xls 文件需要桌面端内置 Excel 解析器返回的 sheetRows");
   }
   const text = new TextDecoder("utf-8").decode(bytes);
   const res = await extractAnalyticsFromPageOrPaste({
@@ -848,6 +865,7 @@ export async function parseDownloadedSheetBase64(params: {
   return {
     items: res.items,
     detectedPlatform: res.detectedPlatform,
+    rawRowCount: res.items.length,
   };
 }
 
@@ -978,11 +996,16 @@ export async function executePlannedBrowserAction(params: {
           fileName: downloaded.fileName,
           bytesBase64: downloaded.bytesBase64,
           sourceUrl: snapshot.url,
+          sheetRows: downloaded.sheetRows,
         });
         if (parsed.items.length === 0) {
+          const emptyHint =
+            parsed.rawRowCount === 0
+              ? `导出文件 ${downloaded.fileName} 共有 0 行数据（可能是当前后台筛选时间段暂无发表记录；请在页面切换到「最近30天 / 全部 / 单篇群发」后再重新导出或改用 extract_ops_analytics）`
+              : `已读取导出文件 ${downloaded.fileName}（${parsed.rawRowCount} 行），但暂未匹配到可入库的运营数据列（可尝试改用 extract_ops_analytics 提取当前页）`;
           return {
             status: "executed",
-            detail: `已读取导出文件 ${downloaded.fileName}，但暂未匹配到可入库的运营数据列（可尝试改用 extract_ops_analytics 提取当前页）`,
+            detail: emptyHint,
           };
         }
         const saved = await upsertOpsRecords(

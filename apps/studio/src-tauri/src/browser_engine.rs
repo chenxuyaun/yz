@@ -71,6 +71,53 @@ pub struct BrowserDownloadedFile {
     pub path: String,
     pub file_name: String,
     pub bytes_base64: String,
+    pub sheet_rows: Option<Vec<Vec<String>>>,
+}
+
+fn calamine_cell_to_string(cell: &calamine::Data) -> String {
+    match cell {
+        calamine::Data::Empty => String::new(),
+        calamine::Data::String(s) => s.trim().to_owned(),
+        calamine::Data::Int(i) => i.to_string(),
+        calamine::Data::Float(f) => {
+            if !f.is_finite() {
+                String::new()
+            } else if f.fract().abs() < 1e-9 {
+                format!("{:.0}", f)
+            } else {
+                format!("{f}")
+            }
+        }
+        calamine::Data::Bool(b) => if *b { "true" } else { "false" }.to_owned(),
+        calamine::Data::DateTime(dt) => dt
+            .as_datetime()
+            .map(|d| d.format("%Y-%m-%d").to_string())
+            .unwrap_or_else(|| dt.to_string()),
+        calamine::Data::DateTimeIso(s) | calamine::Data::DurationIso(s) => s.trim().to_owned(),
+        calamine::Data::Error(_) => String::new(),
+    }
+}
+
+/// 解析 `.xls`（BIFF8/OLE2）与 `.xlsx/.xlsm/.ods` 字节流为二维字符串表（0 外部脚本依赖）。
+pub fn parse_excel_bytes_to_rows(bytes: &[u8]) -> Result<Vec<Vec<String>>, String> {
+    use calamine::{open_workbook_auto_from_rs, Reader};
+    let cursor = std::io::Cursor::new(bytes);
+    let mut wb = open_workbook_auto_from_rs(cursor)
+        .map_err(|e| format!("解析 Excel 报表失败：{e}"))?;
+    let names = wb.sheet_names();
+    for name in names {
+        if let Ok(range) = wb.worksheet_range(&name) {
+            let rows: Vec<Vec<String>> = range
+                .rows()
+                .map(|r| r.iter().map(calamine_cell_to_string).collect())
+                .filter(|r: &Vec<String>| r.iter().any(|c| !c.is_empty()))
+                .collect();
+            if !rows.is_empty() {
+                return Ok(rows);
+            }
+        }
+    }
+    Ok(Vec::new())
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -1848,11 +1895,34 @@ pub async fn browser_read_downloaded_file(
         .and_then(|n| n.to_str())
         .unwrap_or("export.xlsx")
         .to_owned();
+    let lower_name = file_name.to_ascii_lowercase();
+    let looks_excel = lower_name.ends_with(".xls")
+        || lower_name.ends_with(".xlsx")
+        || lower_name.ends_with(".xlsm")
+        || lower_name.ends_with(".ods")
+        || bytes.starts_with(&[0xD0, 0xCF, 0x11, 0xE0])
+        || bytes.starts_with(b"PK");
+    let sheet_rows = if looks_excel {
+        Some(parse_excel_bytes_to_rows(&bytes)?)
+    } else {
+        None
+    };
     Ok(BrowserDownloadedFile {
         path: canon_file.to_string_lossy().into_owned(),
         file_name,
         bytes_base64: base64::engine::general_purpose::STANDARD.encode(bytes),
+        sheet_rows,
     })
+}
+
+#[tauri::command]
+pub async fn browser_parse_excel_base64(bytes_base64: String) -> Result<Vec<Vec<String>>, String> {
+    use base64::Engine as _;
+    let clean: String = bytes_base64.chars().filter(|c| !c.is_whitespace()).collect();
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(clean)
+        .map_err(|e| format!("Excel 文件编码解析失败：{e}"))?;
+    parse_excel_bytes_to_rows(&bytes)
 }
 
 #[cfg(test)]
@@ -1897,5 +1967,10 @@ mod tests {
     fn rejects_sensitive_or_missing_upload_files() {
         assert!(validate_upload_file_paths(&[]).is_err());
         assert!(validate_upload_file_paths(&["Z:/definitely-missing-file-12345.png".into()]).is_err());
+    }
+
+    #[test]
+    fn rejects_corrupt_excel_bytes_cleanly() {
+        assert!(parse_excel_bytes_to_rows(b"not an excel file").is_err());
     }
 }

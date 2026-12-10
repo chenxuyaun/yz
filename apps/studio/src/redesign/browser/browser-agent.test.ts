@@ -304,6 +304,19 @@ describe("内置浏览器 AI 执行器、安全门禁与对话路由", () => {
     expect(parsedExport.items[0].draft.favorites).toBe(7);
     expect(parsedExport.items[0].draft.newFollowers).toBe(5);
 
+    const preParsedXls = await parseDownloadedSheetBase64({
+      fileName: "wechat-export.xls",
+      bytesBase64: "",
+      sourceUrl: "https://mp.weixin.qq.com/misc/appmsganalysis",
+      sheetRows: [
+        ["图文标题", "发表时间", "阅读次数", "完读率", "分享次数"],
+        ["22亿之后，极刑落下的那一次", "2026-12-09", "1890", "51.4%", "88"],
+      ],
+    });
+    expect(preParsedXls.detectedPlatform).toBe("wechat");
+    expect(preParsedXls.items).toHaveLength(1);
+    expect(preParsedXls.items[0].draft.views).toBe(1890);
+
     const rpcSpy = vi.spyOn(saiosApi, "saiosRpc").mockImplementation(async (cmd) => {
       if (cmd === "model_providers") return { defaultId: "ds", providers: [{ id: "ds", model: "deepseek-flash" }] };
       return { content: '{"thought":"导出表已下载就绪，直接整表导入","summary":"导入小红书导出报表","action":"import_downloaded_sheet"}' };

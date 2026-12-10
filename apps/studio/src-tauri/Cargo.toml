@@ -38,6 +38,7 @@ uuid = { workspace = true }
 chrono = "0.4"
 image = { workspace = true }
 sha2 = "0.10"
+calamine = { version = "0.40", features = ["dates"] }
 yz-kernel = { workspace = true }
 yz-story-video = { workspace = true }
 

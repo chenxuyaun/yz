@@ -321,7 +321,7 @@ describe("ops-analytics diagnostics, prompt feedback & explicit deck store", () 
     expect(parsedCards[1].favorites).toBe(10);
   });
 
-  it("parses real XHS 笔记数据 table header (笔记基础信息 + embedded 发布于YYYY-MM-DD HH:mm)", async () => {
+  it("parses real XHS 笔记数据 table header (笔记基础信息 + embedded 发布于YYYY-MM-DD HH:mm) and XHS export headers (首次发布时间 + 人均观看时长)", async () => {
     const xhsTsv = [
       "笔记基础信息\t曝光\t观看\t封面点击率\t点赞\t操作",
       "22亿之后，极刑落下的那一次 发布于2026-12-09 17:49\t419\t164\t21.20%\t3\t分析详情",
@@ -343,5 +343,16 @@ describe("ops-analytics diagnostics, prompt feedback & explicit deck store", () 
     expect(parsed.items[0].draft.views).toBe(164);
     expect(parsed.items[0].draft.coverCtrPct).toBe(21.2);
     expect(parsed.items[0].draft.likes).toBe(3);
+
+    const exportSheet = extractAnalyticsFromSheetRows({
+      rows: [
+        ["笔记标题", "首次发布时间", "曝光", "观看量", "封面点击率", "点赞", "人均观看时长"],
+        ["22亿之后，极刑落下的那一次", "2026年12月09日17时49分07秒", 419, 186, 0.212, 4, 11],
+      ],
+      platformHint: "auto",
+    });
+    expect(exportSheet.detectedPlatform).toBe("xhs");
+    expect(exportSheet.items[0].draft.publishedDate).toBe("2026-12-09");
+    expect(exportSheet.items[0].draft.avgWatchSec).toBe(11);
   });
 });

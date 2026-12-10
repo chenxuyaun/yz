@@ -15,6 +15,7 @@ import {
   X,
 } from "lucide-react";
 import { getStyleResource, handrawImageSrc } from "../../saios/pages/toolkit/handraw/handraw-resources";
+import { browserApi } from "../browser/browser-api";
 import { listEditorialDecks } from "../editorial-studio/editorial-store";
 import type { EditorialDeck } from "../editorial-studio/editorial-types";
 import { computeOpsDiagnostics } from "./ops-analytics-analyzer";
@@ -244,8 +245,20 @@ export function OpsAnalyticsDrawer({
     setNotice("");
     try {
       const lower = file.name.toLowerCase();
-      if (lower.endsWith(".xlsx")) {
-        const rows = await readSheet(file);
+      if (lower.endsWith(".xlsx") || lower.endsWith(".xls")) {
+        let rows: unknown[][];
+        if (lower.endsWith(".xls") || browserApi.isDesktopSupported()) {
+          if (browserApi.isDesktopSupported()) {
+            const buf = new Uint8Array(await file.arrayBuffer());
+            let bin = "";
+            for (const b of buf) bin += String.fromCharCode(b);
+            rows = await browserApi.parseExcelBase64(btoa(bin));
+          } else {
+            throw new Error("网页预览暂不支持旧版 .xls 二进制格式，请在云章桌面端或另存为 .xlsx 导入");
+          }
+        } else {
+          rows = await readSheet(file);
+        }
         const res = extractAnalyticsFromSheetRows({
           rows,
           platformHint: importPlatform,
@@ -267,10 +280,6 @@ export function OpsAnalyticsDrawer({
         if (res.items.length === 0) {
           setErrorMsg("未在 Excel 第一张工作表中找到「标题」与阅读/观看/点赞等指标列，请确认表头。");
         }
-        return;
-      }
-      if (lower.endsWith(".xls")) {
-        setErrorMsg("暂不支持旧版 .xls 二进制格式，请在 Excel/WPS 另存为 .xlsx 或 .csv 后导入。");
         return;
       }
       const text = await file.text();
@@ -886,7 +895,7 @@ export function OpsAnalyticsDrawer({
                     <input
                       ref={fileInputRef}
                       type="file"
-                      accept=".xlsx,.csv,.tsv,.txt"
+                      accept=".xlsx,.xls,.csv,.tsv,.txt"
                       className="hidden"
                       onChange={(e) => void handleCsvFileChange(e)}
                     />
