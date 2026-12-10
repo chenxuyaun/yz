@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import * as apiChat from "../../lib/api-chat";
 import {
   createBlankEditorialPage,
   createStarterEditorialDeck,
@@ -8,9 +9,12 @@ import {
 } from "./editorial-types";
 import {
   buildFallbackAngles,
+  deslopEditorialDeck,
   detectEditorialContentKind,
   parseStructuredEditorialBlocks,
+  proposeTitleVariantsFromOps,
   sanitizeEditorialText,
+  verifyDeckFactGrounding,
 } from "./editorial-planner";
 import {
   compileEditorialPageHandrawPrompt,
@@ -229,5 +233,52 @@ POST_TAGS: 真实故事 人物纪实 深度观察
 
     const richNoHints = buildWechatRichTextFromDeck(deck, { includeImagePlaceholders: false });
     expect(richNoHints.html).not.toContain("配图位 P1");
+  });
+
+  it("verifies numeric claims against retrieved fact summary and flags ungrounded figures", () => {
+    const deck = {
+      ...createStarterEditorialDeck(),
+      topic: "漠河零下40度极寒实拍",
+      postTitle: "零下40℃的漠河",
+      postBody: "今天气温降到40℃，全城共有1280家供暖站连夜运转，供水压力稳定。",
+      pages: [
+        { ...createBlankEditorialPage(1, "cover"), title: "零下40℃的清晨", subtitle: "户外泼水30秒内结冰" },
+        { ...createBlankEditorialPage(2, "evidence"), title: "街头实测", subtitle: "早市摊主穿两层绒裤出摊", items: [] },
+      ],
+    };
+
+    const report = verifyDeckFactGrounding(deck, "据气象台实测，漠河最低气温跌破40℃，室外热水泼洒可在短时间内迅速冻结。");
+    expect(report.hasSources).toBe(true);
+    expect(report.verifiedClaims).toContain("40℃");
+    expect(report.ungroundedClaims).toContain("1280家");
+    expect(report.note).toContain("1280家");
+
+    const cleanReport = verifyDeckFactGrounding(
+      deck,
+      "漠河实测气温零下40℃，1280家供暖站全力保供。",
+    );
+    expect(cleanReport.ungroundedClaims).toHaveLength(0);
+    expect(cleanReport.note).toContain("核验通过");
+  });
+
+  it("deslops deck copy cleanly via deslopEditorialDeck and returns deterministic ops title variants", async () => {
+    const spy = vi.spyOn(apiChat, "chatComplete").mockRejectedValueOnce(new Error("offline"));
+    const deck = createStarterEditorialDeck();
+    deck.topic = "哈尔滨冰雪现场见闻";
+    deck.postBody = "值得一提的是，这波暴雪的背后是寒潮南下，建议收藏这篇记录！";
+
+    const res = await deslopEditorialDeck(deck);
+    expect(res.engine).toBe("local");
+    expect(res.afterPostBody).not.toContain("值得注意的是");
+    expect(res.afterPostBody).not.toContain("的背后是");
+    expect(res.afterPostBody).not.toContain("建议收藏");
+
+    spy.mockResolvedValueOnce({
+      text: '["零下20℃的早班车：松花江边谁还在清雪","大雪封路第3天，早市摊主反而多了","我在哈尔滨雪地里拍到的三个普通瞬间"]',
+    } as never);
+    const titles = await proposeTitleVariantsFromOps(deck, "- 公众号高阅读标题样本：早市摊主的凌晨4点");
+    expect(titles).toHaveLength(3);
+    expect(titles[0]).toContain("早班车");
+    spy.mockRestore();
   });
 });

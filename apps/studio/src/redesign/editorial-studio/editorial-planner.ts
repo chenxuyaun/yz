@@ -9,7 +9,12 @@
 import { chatComplete } from "../../lib/api-chat";
 import { formatChannelRulesForPrompt, loadChannelRules } from "../creator-ade/channel-rules";
 import { BUILTIN_COMPLIANCE_RULES } from "../creator-flow/compliance-checker";
-import { cleanLocalAiCliches, researchTopicFacts } from "../creator-flow/script-planner";
+import {
+  cleanLocalAiCliches,
+  deslopArticleText,
+  researchTopicFacts,
+  type TopicResearchItem,
+} from "../creator-flow/script-planner";
 import {
   createBlankEditorialPage,
   type EditorialAngleProposal,
@@ -121,19 +126,88 @@ export function buildFallbackAngles(topic: string): EditorialAngleProposal[] {
   ];
 }
 
-export async function proposeEditorialAngles(
-  topic: string,
-  extraContext?: string,
-  options?: { opsContext?: string; useChannelRules?: boolean },
-): Promise<{ angles: EditorialAngleProposal[]; factSummary: string }> {
-  const cleanTopic = topic.trim();
-  const kind = detectEditorialContentKind(cleanTopic);
-  const research = await researchTopicFacts(cleanTopic).catch(() => ({
-    query: cleanTopic,
+export interface EditorialFactGroundingReport {
+  hasSources: boolean;
+  verifiedClaims: string[];
+  ungroundedClaims: string[];
+  note: string;
+}
+
+export async function runEditorialTopicResearch(topic: string): Promise<{
+  items: TopicResearchItem[];
+  factSummary: string;
+  source: string;
+}> {
+  const pkt = await researchTopicFacts(topic).catch(() => ({
+    query: topic,
     source: "none",
     items: [],
     summaryText: "",
   }));
+  return {
+    items: pkt.items,
+    factSummary: pkt.summaryText,
+    source: pkt.source,
+  };
+}
+
+/**
+ * 确定性事实锚点核验：检查生成卡片和正文中出现的具体百分比/大额数字/日期是否落在实时查证资料或用户素材中，
+ * 防止未经核实的具体数据流向成稿。
+ */
+export function verifyDeckFactGrounding(
+  deck: EditorialDeck,
+  factSummary: string,
+  extraContext = "",
+): EditorialFactGroundingReport {
+  const sourceCorpus = `${deck.topic}\n${factSummary || ""}\n${extraContext || ""}`;
+  const hasSources = (factSummary || "").trim().length > 0 || extraContext.trim().length > 0;
+  const draftTexts: string[] = [
+    deck.postTitle,
+    deck.postBody,
+    ...deck.pages.flatMap((p) => [
+      p.title,
+      p.subtitle,
+      p.body || "",
+      ...(p.items ?? []).flatMap((it) => [it.title, it.detail]),
+      ...(p.metrics ?? []).flatMap((m) => [m.label, m.valueText]),
+    ]),
+  ];
+  const fullDraft = draftTexts.join("\n");
+  const matches =
+    fullDraft.match(/\d{4}年|\d+(?:\.\d+)?(?:%|％|万|亿|元|℃|度|分钟|小时|天|人|家|例|次)/g) ?? [];
+  const uniqueTokens = [...new Set(matches)].filter(
+    (tok) => !/^(1天|3天|30天|4页|6页|0\d|24小时)$/.test(tok),
+  );
+  const verifiedClaims: string[] = [];
+  const ungroundedClaims: string[] = [];
+  for (const tok of uniqueTokens) {
+    const coreNum = tok.replace(/[年%％万元亿℃度分钟小时天人家例次]+$/, "");
+    if (sourceCorpus.includes(tok) || (coreNum.length >= 2 && sourceCorpus.includes(coreNum))) {
+      verifiedClaims.push(tok);
+    } else {
+      ungroundedClaims.push(tok);
+    }
+  }
+  const note = !hasSources
+    ? ungroundedClaims.length > 0
+      ? `暂无联网/补充信源，成稿中出现 ${ungroundedClaims.length} 处具体数值（${ungroundedClaims.slice(0, 3).join("、")}），请发版前人工核实。`
+      : "未查到实时参考来源（离线/通用主题），正文未出现具体数值断言。"
+    : ungroundedClaims.length === 0
+      ? `核验通过：文内 ${verifiedClaims.length} 处关键数字均与查证资料或输入素材一致。`
+      : `提醒：${ungroundedClaims.slice(0, 4).join("、")} 未在本次检索摘要中直接出现，建议点左侧信源对照或改写保守表达。`;
+
+  return { hasSources, verifiedClaims, ungroundedClaims, note };
+}
+
+export async function proposeEditorialAngles(
+  topic: string,
+  extraContext?: string,
+  options?: { opsContext?: string; useChannelRules?: boolean },
+): Promise<{ angles: EditorialAngleProposal[]; factSummary: string; researchItems: TopicResearchItem[] }> {
+  const cleanTopic = topic.trim();
+  const kind = detectEditorialContentKind(cleanTopic);
+  const research = await runEditorialTopicResearch(cleanTopic);
   const channelRulesBlock =
     options?.useChannelRules === false ? "" : formatChannelRulesForPrompt(loadChannelRules());
 
@@ -151,7 +225,7 @@ export async function proposeEditorialAngles(
   const user = [
     `主题：${cleanTopic}`,
     extraContext?.trim() ? `补充素材：\n${extraContext.trim().slice(0, 800)}` : "",
-    research.summaryText ? `已核实的实时参考资料：\n${research.summaryText}` : "",
+    research.factSummary ? `已核实的实时参考资料：\n${research.factSummary}` : "",
     channelRulesBlock,
     options?.opsContext?.trim() || "",
     "请直接输出 3 个差异化切入角的 JSON 数组：",
@@ -176,14 +250,22 @@ export async function proposeEditorialAngles(
             ? item.pageOutline.map((x: unknown) => sanitizeEditorialText(String(x))).slice(0, 6)
             : ["专题封面", "现场还原", "关键脉络", "核心一幕", "深层观察", "尾声金句"],
         }));
-        return { angles: normalized, factSummary: research.summaryText };
+        return {
+          angles: normalized,
+          factSummary: research.factSummary,
+          researchItems: research.items,
+        };
       }
     }
   } catch {
     // fallback deterministically
   }
 
-  return { angles: buildFallbackAngles(cleanTopic), factSummary: research.summaryText };
+  return {
+    angles: buildFallbackAngles(cleanTopic),
+    factSummary: research.factSummary,
+    researchItems: research.items,
+  };
 }
 
 /**
@@ -436,7 +518,12 @@ export async function generateEditorialDeckFromAngle(input: {
   factSummary?: string;
   opsContext?: string;
   useChannelRules?: boolean;
-}): Promise<{ deck: EditorialDeck; usedFallback: boolean }> {
+  autoDeslop?: boolean;
+}): Promise<{
+  deck: EditorialDeck;
+  usedFallback: boolean;
+  deslopEngine: "ronghua-160" | "llm-deslop" | "local";
+}> {
   const cleanTopic = input.topic.trim();
   const kind = detectEditorialContentKind(cleanTopic, input.angle.tag);
   const channelRulesBlock =
@@ -522,7 +609,21 @@ export async function generateEditorialDeckFromAngle(input: {
         angle: input.angle,
       });
       if (parsedBlocks) {
-        return { deck: parsedBlocks, usedFallback: false };
+        if (input.autoDeslop !== false && parsedBlocks.postBody.trim().length >= 30) {
+          const deslopped = await deslopArticleText(parsedBlocks.postBody).catch(() => ({
+            text: sanitizeEditorialText(parsedBlocks.postBody),
+            engine: "local" as const,
+          }));
+          return {
+            deck: {
+              ...parsedBlocks,
+              postBody: sanitizeEditorialText(deslopped.text),
+            },
+            usedFallback: false,
+            deslopEngine: deslopped.engine,
+          };
+        }
+        return { deck: parsedBlocks, usedFallback: false, deslopEngine: "local" };
       }
     }
   } catch {
@@ -532,7 +633,91 @@ export async function generateEditorialDeckFromAngle(input: {
   return {
     deck: buildFactGroundedFallbackDeck(cleanTopic, input.angle, input.factSummary || ""),
     usedFallback: true,
+    deslopEngine: "local",
   };
+}
+
+/**
+ * 调用「160 去 AI 味 → Humanizer-zh 模型润色 → 本地反套话」整套管线对当前作品文案做深度去 AI 味精修，
+ * 保留原文事实与数字，并返回前后正文以便界面对照 Diff。
+ */
+export async function deslopEditorialDeck(
+  deck: EditorialDeck,
+): Promise<{
+  deck: EditorialDeck;
+  beforePostBody: string;
+  afterPostBody: string;
+  engine: "ronghua-160" | "llm-deslop" | "local";
+}> {
+  const beforePostBody = deck.postBody;
+  const res = await deslopArticleText(deck.postBody || deck.pages.map((p) => `${p.title}。${p.subtitle}`).join("\n\n"));
+  const afterPostBody = sanitizeEditorialText(res.text || beforePostBody);
+  const nextPages = deck.pages.map((p) => ({
+    ...p,
+    title: sanitizeEditorialText(p.title),
+    subtitle: sanitizeEditorialText(p.subtitle),
+    body: p.body ? sanitizeEditorialText(p.body) : p.body,
+    items: p.items?.map((it) => ({
+      title: sanitizeEditorialText(it.title),
+      detail: sanitizeEditorialText(it.detail),
+    })),
+  }));
+  return {
+    deck: {
+      ...deck,
+      postTitle: sanitizeEditorialText(deck.postTitle),
+      postBody: afterPostBody,
+      pages: nextPages,
+      updatedAt: Date.now(),
+    },
+    beforePostBody,
+    afterPostBody,
+    engine: res.engine,
+  };
+}
+
+/**
+ * 结合本账号真实运营战绩（高点击/高阅读标题样本），一次性生成 3 个不超过 20 字的备选爆款标题。
+ */
+export async function proposeTitleVariantsFromOps(
+  deck: EditorialDeck,
+  opsDirective = "",
+): Promise<string[]> {
+  const cleanTopic = deck.topic.trim() || deck.postTitle.trim() || "专题观察";
+  const sys = [
+    "你是资深爆款新媒体主编。基于下方主题、正文摘要和本账号历史高表现标题样本，给出 3 个不同切口的备选标题。",
+    "要求：每个标题严格控制在 10–20 个汉字以内，有具体细节或反差悬念，严禁 AI 套话（的背后是/惊呆了/建议收藏/全网第一），只输出 JSON 字符串数组，不要解释。",
+  ].join("\n");
+  const user = [
+    `当前主题：${cleanTopic}`,
+    `当前标题：${deck.postTitle}`,
+    deck.postBody ? `正文摘要：${deck.postBody.slice(0, 260)}` : "",
+    opsDirective ? opsDirective : "",
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+  try {
+    const reply = await chatComplete(user, sys);
+    const jsonStr = reply?.text ? extractJsonBlock(reply.text) : null;
+    if (jsonStr) {
+      const parsed = JSON.parse(jsonStr);
+      if (Array.isArray(parsed)) {
+        const cleaned = parsed
+          .map((x) => sanitizeEditorialText(String(x)).replace(/[\r\n]+/g, " ").trim())
+          .filter((x) => x.length >= 4)
+          .slice(0, 3);
+        if (cleaned.length > 0) return cleaned;
+      }
+    }
+  } catch {
+    // fallback deterministically
+  }
+  const short = cleanTopic.slice(0, 12);
+  return [
+    `${short}：3 个少有人提的真实细节`.slice(0, 20),
+    `看懂「${short}」后，我们漏掉了什么`.slice(0, 20),
+    `关于「${short}」，一线现场是这样的`.slice(0, 20),
+  ];
 }
 
 /**

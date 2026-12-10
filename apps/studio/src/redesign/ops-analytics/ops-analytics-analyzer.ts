@@ -53,6 +53,19 @@ export function computeRecordCompositeScore(record: OpsAnalyticsRecord): number 
   return round1(scaleScore + ctrBonus + engageRate * 2.8 + followRate * 5);
 }
 
+function pickPlatformTopTitles(records: OpsAnalyticsRecord[]): string[] {
+  const seen = new Set<string>();
+  return [...records]
+    .sort((a, b) => computeRecordCompositeScore(b) - computeRecordCompositeScore(a))
+    .map((r) => r.title.trim())
+    .filter((t) => {
+      if (!t || seen.has(t)) return false;
+      seen.add(t);
+      return true;
+    })
+    .slice(0, 3);
+}
+
 function computeWechatFunnel(records: OpsAnalyticsRecord[]): OpsPlatformFunnelSummary {
   const count = records.length;
   const totalViews = records.reduce((s, r) => s + (r.views ?? 0), 0);
@@ -108,6 +121,7 @@ function computeWechatFunnel(records: OpsAnalyticsRecord[]): OpsPlatformFunnelSu
     followerConvertPct,
     bottleneckTitle,
     bottleneckAdvice,
+    topTitles: pickPlatformTopTitles(records),
   };
 }
 
@@ -167,6 +181,7 @@ function computeXhsFunnel(records: OpsAnalyticsRecord[]): OpsPlatformFunnelSumma
     followerConvertPct,
     bottleneckTitle,
     bottleneckAdvice,
+    topTitles: pickPlatformTopTitles(records),
   };
 }
 
@@ -374,6 +389,12 @@ export function formatOpsPlaybookForPrompt(
         .map((p) => `《${p.record.title}》（${p.highlightMetric}）`)
         .join("；")}`,
     );
+  }
+  if ((targetPlatform === "both" || targetPlatform === "xhs") && summary.xhs.count > 0 && summary.xhs.topTitles.length > 0) {
+    lines.push(`- 小红书高转化标题样本：${summary.xhs.topTitles.slice(0, 2).map((t) => `《${t}》`).join("、")}`);
+  }
+  if ((targetPlatform === "both" || targetPlatform === "wechat") && summary.wechat.count > 0 && summary.wechat.topTitles.length > 0) {
+    lines.push(`- 公众号高阅读标题样本：${summary.wechat.topTitles.slice(0, 2).map((t) => `《${t}》`).join("、")}`);
   }
   const notes = summary.topPerformers
     .map((p) => p.record.readerFeedbackNote?.trim())

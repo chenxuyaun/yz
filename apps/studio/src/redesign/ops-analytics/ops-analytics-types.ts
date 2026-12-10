@@ -104,6 +104,8 @@ export interface OpsPlatformFunnelSummary {
   /** 确定性漏斗瓶颈诊断（通俗人话） */
   bottleneckTitle: string;
   bottleneckAdvice: string;
+  /** 该平台历史高综合分样本标题（按综合分降序去重，最多 3 条） */
+  topTitles: string[];
 }
 
 export interface OpsStyleRankItem {

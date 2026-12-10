@@ -17,12 +17,15 @@ import {
   Loader2,
   Palette,
   Plus,
+  RefreshCw,
+  Search,
   Send,
   ShieldCheck,
   Sparkles,
   Star,
   Trash2,
   Video,
+  Wand2,
   X,
 } from "lucide-react";
 import type { TopicHandoffContext } from "../features/topic-discovery/types/topic";
@@ -60,10 +63,17 @@ import {
   copyWechatRichTextToClipboard,
 } from "./editorial-studio/wechat-richtext-builder";
 import {
+  deslopEditorialDeck,
   generateEditorialDeckFromAngle,
   proposeEditorialAngles,
+  proposeTitleVariantsFromOps,
   rewriteSingleEditorialPage,
+  runEditorialTopicResearch,
+  verifyDeckFactGrounding,
 } from "./editorial-studio/editorial-planner";
+import type { TopicResearchItem } from "./creator-flow/script-planner";
+import { evaluateScriptQuality } from "./creator-ade/script-critic";
+import { computeChineseTextDiff } from "./creator-ade/text-diff";
 import {
   deleteEditorialDeck,
   listEditorialDecks,
@@ -139,12 +149,18 @@ export function LiveEditorialStudioPage({
   const [ideaInput, setIdeaInput] = useState("");
   const [extraMaterial, setExtraMaterial] = useState("");
   const [proposingAngles, setProposingAngles] = useState(false);
+  const [researchingOnly, setResearchingOnly] = useState(false);
+  const [researchItems, setResearchItems] = useState<TopicResearchItem[]>([]);
   const [angles, setAngles] = useState<EditorialAngleProposal[]>([]);
   const [factSummary, setFactSummary] = useState("");
   const [opsRecords, setOpsRecords] = useState<OpsAnalyticsRecord[]>([]);
   const [useOpsFeedback, setUseOpsFeedback] = useState(true);
   const [channelRules, setChannelRules] = useState<ChannelRulesProfile>(() => loadChannelRules());
   const [editingChannelRules, setEditingChannelRules] = useState(false);
+  const [desloppingDeck, setDesloppingDeck] = useState(false);
+  const [deslopDiff, setDeslopDiff] = useState<{ before: string; after: string; engine: string } | null>(null);
+  const [titleVariants, setTitleVariants] = useState<string[]>([]);
+  const [proposingTitles, setProposingTitles] = useState(false);
 
   useEffect(() => {
     const syncOps = () => {
@@ -207,6 +223,7 @@ export function LiveEditorialStudioPage({
       .then((res) => {
         setAngles(res.angles);
         setFactSummary(res.factSummary);
+        setResearchItems(res.researchItems);
       })
       .finally(() => setProposingAngles(false));
   }, [incomingTopic]);
@@ -257,6 +274,24 @@ export function LiveEditorialStudioPage({
     [activeIndex, updateDeck],
   );
 
+  const handleResearchOnly = async () => {
+    const clean = ideaInput.trim();
+    if (!clean || researchingOnly) return;
+    setResearchingOnly(true);
+    try {
+      const res = await runEditorialTopicResearch(clean);
+      setResearchItems(res.items);
+      setFactSummary(res.factSummary);
+      showToast(
+        res.items.length > 0
+          ? `已查证 ${res.items.length} 条一手/公开资料（${res.source}）`
+          : "未检索到外网条目，可在下方补充参考素材后生成",
+      );
+    } finally {
+      setResearchingOnly(false);
+    }
+  };
+
   const handleProposeAngles = async () => {
     const clean = ideaInput.trim();
     if (!clean || proposingAngles) return;
@@ -268,6 +303,7 @@ export function LiveEditorialStudioPage({
       });
       setAngles(res.angles);
       setFactSummary(res.factSummary);
+      setResearchItems(res.researchItems);
     } finally {
       setProposingAngles(false);
     }
@@ -276,9 +312,11 @@ export function LiveEditorialStudioPage({
   const handlePickAngle = async (angle: EditorialAngleProposal) => {
     if (buildingDeck) return;
     setBuildingDeck(true);
-    showToast(`正在按「${angle.tag}」生成 6 页杂志图文…`);
+    setDeslopDiff(null);
+    setTitleVariants([]);
+    showToast(`正在按「${angle.tag}」生成 6 页杂志图文并过一遍去 AI 味…`);
     try {
-      const { deck: created, usedFallback } = await generateEditorialDeckFromAngle({
+      const { deck: created, usedFallback, deslopEngine } = await generateEditorialDeckFromAngle({
         topic: ideaInput.trim() || angle.coverTitle.replace(/\n/g, ""),
         angle,
         extraContext: extraMaterial,
@@ -297,10 +335,16 @@ export function LiveEditorialStudioPage({
       const saved = await saveEditorialDeck(finalDeck);
       setSavedDecks(saved);
       onDecksChangedRef.current?.();
+      const deslopLabel =
+        deslopEngine === "ronghua-160"
+          ? "160去AI味完成"
+          : deslopEngine === "llm-deslop"
+            ? "Humanizer去AI味完成"
+            : "基础清理";
       showToast(
         usedFallback
           ? "对话模型返回超时，已基于查证事实生成基础专题页（可点右侧局部重写润色）。"
-          : `${finalDeck.pages.length} 页杂志图文已生成${topOpsStyleId ? `（已预选历史高表现画风 ${topOpsStyleId}）` : ""}，点击任意一页即可直接微调。`,
+          : `${finalDeck.pages.length} 页已生成（${deslopLabel}${topOpsStyleId ? ` · 画风 ${topOpsStyleId}` : ""}），点击任意页即可微调。`,
       );
     } finally {
       setBuildingDeck(false);
@@ -356,10 +400,61 @@ export function LiveEditorialStudioPage({
   }, [favStyleIds, opsDiagnostics.topStyles]);
 
   const postComplianceHits = useMemo(() => scanEditorialPostCompliance(deck), [deck]);
+  const editorialQuality = useMemo(
+    () =>
+      evaluateScriptQuality({
+        article: [deck.postTitle, deck.postBody].filter(Boolean).join("\n"),
+        researchFacts: researchItems,
+        extraForbiddenWords: channelRules.forbiddenWords,
+      }),
+    [deck.postTitle, deck.postBody, researchItems, channelRules.forbiddenWords],
+  );
+  const factGrounding = useMemo(
+    () => verifyDeckFactGrounding(deck, factSummary, extraMaterial),
+    [deck, factSummary, extraMaterial],
+  );
   const wechatRichText = useMemo(
     () => buildWechatRichTextFromDeck(deck, { includeImagePlaceholders: wechatIncludeImageHints }),
     [deck, wechatIncludeImageHints],
   );
+
+  const handleDeslopDeck = async () => {
+    if (desloppingDeck) return;
+    setDesloppingDeck(true);
+    showToast("正在调用 160 去 AI 味 / Humanizer 精修全文…");
+    try {
+      const res = await deslopEditorialDeck(deck);
+      updateDeck(() => res.deck);
+      const engLabel =
+        res.engine === "ronghua-160"
+          ? "160 模型"
+          : res.engine === "llm-deslop"
+            ? "对话模型 Humanizer"
+            : "本地规则";
+      setDeslopDiff({
+        before: res.beforePostBody,
+        after: res.afterPostBody,
+        engine: engLabel,
+      });
+      showToast(`已通过「${engLabel}」完成去 AI 味精修，事实数值已保留`);
+    } finally {
+      setDesloppingDeck(false);
+    }
+  };
+
+  const handleProposeTitleVariants = async () => {
+    if (proposingTitles) return;
+    setProposingTitles(true);
+    try {
+      const list = await proposeTitleVariantsFromOps(
+        deck,
+        useOpsFeedback ? opsDiagnostics.promptDirective : "",
+      );
+      setTitleVariants(list);
+    } finally {
+      setProposingTitles(false);
+    }
+  };
 
   // 打开公众号双封面标签时实时渲染 21:9 + 1:1 预览
   useEffect(() => {
@@ -825,14 +920,71 @@ export function LiveEditorialStudioPage({
               />
               <button
                 type="button"
+                disabled={researchingOnly || !ideaInput.trim()}
+                onClick={() => { void handleResearchOnly(); }}
+                className="tactile-press inline-flex h-10 items-center gap-1.5 rounded-xl border border-[#DFDBD2] bg-white px-3.5 text-[12.5px] font-medium text-[#17191D] hover:bg-[#FAF8F4] disabled:opacity-45"
+                title="先联网核查公开报道与正文事实，查看可采信来源"
+              >
+                {researchingOnly ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Search className="h-3.5 w-3.5 text-[#315D93]" />}
+                <span>{researchingOnly ? "查证中…" : "先查资料"}</span>
+              </button>
+              <button
+                type="button"
                 disabled={proposingAngles || !ideaInput.trim()}
                 onClick={() => { void handleProposeAngles(); }}
-                className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-[#17191D] px-4 text-[13px] font-semibold text-white hover:opacity-90 disabled:opacity-45"
+                className="tactile-press inline-flex h-10 items-center gap-1.5 rounded-xl bg-[#17191D] px-4 text-[13px] font-semibold text-white hover:opacity-90 disabled:opacity-45"
               >
                 {proposingAngles ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4 text-[#FF7545]" />}
                 <span>{proposingAngles ? "正在构思 3 个角度…" : "构思 3 个切入角"}</span>
               </button>
             </div>
+
+            {researchItems.length > 0 && (
+              <div className="mt-2.5 rounded-xl border border-[#E5E2DB] bg-[#FAF8F4] p-2.5">
+                <div className="mb-1.5 flex items-center justify-between text-[11px]">
+                  <span className="font-semibold text-[#17191D]">
+                    已查证参考信源（{researchItems.length} 条 · 写作时严格约束只用其中事实）
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => { void handleResearchOnly(); }}
+                    disabled={researchingOnly}
+                    className="inline-flex items-center gap-1 text-[#315D93] hover:underline"
+                  >
+                    <RefreshCw className={`h-3 w-3 ${researchingOnly ? "animate-spin" : ""}`} />
+                    重查
+                  </button>
+                </div>
+                <div className="grid grid-cols-1 gap-1.5 md:grid-cols-2">
+                  {researchItems.slice(0, 4).map((item, i) => (
+                    <div key={`${item.title}-${i}`} className="flex flex-col justify-between rounded-lg border border-[#ECE8E0] bg-white px-2.5 py-1.5 text-[11px]">
+                      <div className="line-clamp-1 font-medium text-[#17191D]" title={item.title}>
+                        [{i + 1}] {item.title}
+                      </div>
+                      {item.snippet && (
+                        <div className="mt-0.5 line-clamp-2 text-[10.5px] text-[#616672]">{item.snippet}</div>
+                      )}
+                      <div className="mt-1 flex items-center justify-between text-[10px] text-[#8C93A4]">
+                        <span>{item.source || "公开信源"}</span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExtraMaterial((prev) =>
+                              prev.includes(item.title)
+                                ? prev
+                                : `${prev ? `${prev}\n` : ""}参考[${i + 1}] ${item.title}：${item.snippet}`.trim(),
+                            )
+                          }
+                          className="font-medium text-[#D95525] hover:underline"
+                        >
+                          + 固定到补充素材
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
 
             <textarea
               rows={2}
@@ -1166,6 +1318,26 @@ export function LiveEditorialStudioPage({
                   <div className="flex flex-wrap items-center gap-1.5">
                     <button
                       type="button"
+                      disabled={desloppingDeck}
+                      onClick={() => { void handleDeslopDeck(); }}
+                      className="tactile-press inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#FF7545]/40 bg-[#FFF5F0] px-3 text-[12px] font-medium text-[#C84A20] hover:bg-[#FFE9DF] disabled:opacity-45"
+                      title="调用 160 去 AI 味服务与 Humanizer 规则精修正文（保留真实数字）"
+                    >
+                      {desloppingDeck ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Wand2 className="h-3.5 w-3.5" />}
+                      <span>{desloppingDeck ? "去AI味中…" : "160 / 去AI味精修"}</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={proposingTitles}
+                      onClick={() => { void handleProposeTitleVariants(); }}
+                      className="tactile-press inline-flex h-8 items-center gap-1 rounded-lg border border-[#E5E2DB] bg-white px-2.5 text-[12px] font-medium text-[#17191D] hover:border-[#17191D] disabled:opacity-45"
+                      title="结合本账号 31 篇实测战绩生成 3 个高点击备选标题"
+                    >
+                      {proposingTitles ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5 text-[#FF7545]" />}
+                      <span>3 备选标题</span>
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => { void handleCopyXhsPost(); }}
                       className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#E5E2DB] bg-[#FAF8F4] px-3 text-[12px] font-medium hover:border-[#17191D]"
                     >
@@ -1208,6 +1380,87 @@ export function LiveEditorialStudioPage({
                     )}
                   </div>
                 </div>
+
+                <div className="flex flex-wrap items-center gap-2 rounded-xl border border-[#ECE8E0] bg-[#FAF8F4] px-3 py-2 text-[11px]">
+                  <span className="rounded-md bg-[#17191D] px-2 py-0.5 font-mono font-bold text-white">
+                    文案体检 {editorialQuality.grade} · {editorialQuality.overallScore}分
+                  </span>
+                  {editorialQuality.dimensions.map((d) => (
+                    <span
+                      key={d.id}
+                      className={`rounded-full px-2 py-0.5 font-medium ${
+                        d.status === "good"
+                          ? "bg-emerald-50 text-emerald-700"
+                          : d.status === "warn"
+                            ? "bg-amber-50 text-amber-800"
+                            : "bg-rose-50 text-rose-700"
+                      }`}
+                    >
+                      {d.label} {d.score}/{d.maxScore}
+                    </span>
+                  ))}
+                  <span
+                    className={`ml-auto text-[10.5px] ${
+                      factGrounding.ungroundedClaims.length > 0 ? "text-amber-700 font-medium" : "text-[#616672]"
+                    }`}
+                  >
+                    {factGrounding.note}
+                  </span>
+                </div>
+
+                {titleVariants.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                    <span className="font-medium text-[#777B83]">点击采用备选标题：</span>
+                    {titleVariants.map((t) => (
+                      <button
+                        key={t}
+                        type="button"
+                        onClick={() => {
+                          updateDeck((p) => ({ ...p, postTitle: t.slice(0, 22) }));
+                          showToast(`已选用标题：${t}`);
+                        }}
+                        className="tactile-press rounded-full border border-[#FF7545]/35 bg-[#FFF6F2] px-2.5 py-0.5 font-medium text-[#C84A20] hover:bg-[#FFEBE2]"
+                      >
+                        {t}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {deslopDiff && (() => {
+                  const diff = computeChineseTextDiff(deslopDiff.before, deslopDiff.after);
+                  return (
+                    <div className="flex items-center justify-between gap-2 rounded-xl border border-[#DFDBD2] bg-[#FAF8F4] px-3 py-2 text-[11px] text-[#525866]">
+                      <span>
+                        ✨ {deslopDiff.engine} 改写完成：删 {diff.removedChars} 字 · 增{" "}
+                        {diff.addedChars} 字
+                        {diff.clearedCliches.length > 0
+                          ? `（清套话：${diff.clearedCliches.join("、")}）`
+                          : ""}
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            updateDeck((p) => ({ ...p, postBody: deslopDiff.before }));
+                            setDeslopDiff(null);
+                            showToast("已撤销本次去 AI 味改写");
+                          }}
+                          className="font-medium text-[#C84A20] hover:underline"
+                        >
+                          恢复原稿
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setDeslopDiff(null)}
+                          className="text-[#8C93A4] hover:text-[#17191D]"
+                        >
+                          收起
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })()}
 
                 <div className="flex items-center gap-2">
                   <input
@@ -1614,6 +1867,7 @@ export function LiveEditorialStudioPage({
                 </div>
                 <div className="mb-2 flex flex-wrap gap-1.5">
                   {[
+                    { label: "去AI味人话化", cmd: "去掉所有AI套话和铺垫（这不仅而且/值得注意/强行升华），改成自然克制的真人手记口吻，保留真实事实数字" },
                     { label: "更犀利有冲突", cmd: "把本页重写得更犀利、更有观点冲击力，去掉平庸废话" },
                     { label: "精简字数留白", cmd: "把本页文字精简 30%，保留核心短句，让杂志排版更有呼吸感" },
                     { label: "补具体生活细节", cmd: "给本页补充真实具体的生活/工作场景细节，不要空泛讲大道理" },

@@ -215,6 +215,9 @@ describe("ops-analytics diagnostics, prompt feedback & explicit deck store", () 
     expect(prompt).toContain("3 篇已发布实测数据");
     expect(prompt).toContain("封面点击率偏低");
     expect(prompt).toContain("杨有林案终局现场");
+    expect(prompt).toContain("公众号高阅读标题样本");
+    expect(prompt).toContain("小红书高转化标题样本");
+    expect(prompt).toContain("漠河零下40℃实拍");
     expect(prompt).toContain("评论区都在夸时间线克制清晰");
   });
 
