@@ -437,12 +437,17 @@ const SNAPSHOT_JS: &str = r#"(() => {
   ].join(',');
 
   // 补充扫描主流创作平台（小红书 / 微信公众号 / 抖音 / B站）常见的自定义 Web Component 与可点击 Tab/按钮
-  const platformActionRe = /^(上传图文|上传视频|写长文|写新图文|写新文章|图文消息|图片消息|新的创作|发播客|发布|发布笔记|立即发布|确认发布|发表|群发|保存并群发|投稿|立即投稿|暂存离开|存草稿|保存草稿|保存为草稿|草稿箱|内容分析|数据统计|单篇群发|从图片库选择|本地上传|添加封面|选择封面|预览|原创|我知道了|下一步|确认|取消|完成|关联|添加话题|话题|原创声明|收起侧边栏|#[^\s]{1,18})$/;
+  const platformActionRe = /^(上传图文|上传视频|写长文|写新图文|写新文章|图文消息|图片消息|新的创作|发播客|发布|发布笔记|立即发布|确认发布|发表|群发|保存并群发|投稿|立即投稿|暂存离开|存草稿|保存草稿|保存为草稿|草稿箱|内容分析|图文分析|数据统计|数据看板|笔记数据|直播数据|单篇群发|从图片库选择|本地上传|添加封面|选择封面|预览|原创|我知道了|下一步|下一页|上一页|[2-9]|确认|取消|完成|关联|添加话题|话题|原创声明|收起侧边栏|#[^\s]{1,18})$/;
   const customSelector = [
     '[class*="creator-tab"]',
     '[class*="publish-btn"]',
     '[class*="publishBtn"]',
     '[class*="d-button"]',
+    '[class*="d-pagination"] [class*="item"]',
+    '[class*="pagination"] button',
+    '[class*="pagination"] li',
+    '[class*="pager"] li',
+    '[class*="menu-item"]',
     '[class*="upload-btn"]',
     '[class*="submit-btn"]',
     '[class*="tab-item"]',
@@ -518,6 +523,11 @@ const SNAPSHOT_JS: &str = r#"(() => {
       if (!label && isCustomBtn) {
         label = inferCustomLabel(tag);
       }
+      if (!label && /pagination|pager/i.test(String(el.className || ''))) {
+        const cls = String(el.className || '');
+        if (/next/i.test(cls)) label = '下一页';
+        else if (/prev/i.test(cls)) label = '上一页';
+      }
       if (isRichEditor) {
         const hint = dataPh || (doc !== document ? '公众号富文本编辑区(iframe)' : '输入正文内容');
         label = label ? ('正文富文本编辑框: ' + label.slice(0, 50)) : ('正文富文本编辑框 (' + hint.slice(0, 40) + ')');
@@ -560,7 +570,7 @@ const SNAPSHOT_JS: &str = r#"(() => {
     }
   }
 
-  // 优先提取页面上的真实 <table>（含 Ant Design / WeUI 拆分布局表头+表体），转为纯制表符 TSV 供前端 10ms 零延迟确定性解析
+  // 优先提取页面上的真实 <table>（含 Ant Design / Red Design / WeUI 拆分布局表头+表体），转为纯制表符 TSV 供前端 10ms 零延迟确定性解析
   const tableBlocks = [];
   for (const f of docFrames) {
     const tables = Array.from(f.doc.querySelectorAll('table'));
@@ -575,7 +585,10 @@ const SNAPSHOT_JS: &str = r#"(() => {
       ).filter((cells) => cells.length >= 2 && cells.some((x) => x.length > 0));
       if (rows.length === 0) continue;
       const hasTh = Boolean(tbl.querySelector('th')) && !tbl.querySelector('tbody td');
-      if (hasTh && rows.length <= 2) {
+      const looksLikeHeaderOnly =
+        rows.length <= 2 &&
+        (hasTh || /基础信息|笔记标题|图文标题|曝光|观看|阅读|点击率|完读|点赞|送达/.test(rows[0].join(' ')));
+      if (looksLikeHeaderOnly && tables.length > 1) {
         pendingHeaders.push(...rows.map((r) => r.join('\t')));
         continue;
       }
@@ -585,6 +598,20 @@ const SNAPSHOT_JS: &str = r#"(() => {
           : rows.map((r) => r.join('\t'));
         pendingHeaders.length = 0;
         tableBlocks.push(merged.join('\n'));
+      }
+    }
+    if (tableBlocks.length === 0) {
+      const divTables = Array.from(f.doc.querySelectorAll('[role="table"], [class*="d-table"]'));
+      for (const dt of divTables) {
+        const rowEls = Array.from(dt.querySelectorAll('[role="row"], tr'));
+        const rows = rowEls.map((tr) =>
+          Array.from(tr.querySelectorAll('[role="columnheader"], [role="cell"], th, td')).map((c) =>
+            (c.innerText || c.textContent || '').replace(/\s+/g, ' ').trim(),
+          ),
+        ).filter((cells) => cells.length >= 2 && cells.some((x) => x.length > 0));
+        if (rows.length >= 2) {
+          tableBlocks.push(rows.map((r) => r.join('\t')).join('\n'));
+        }
       }
     }
   }

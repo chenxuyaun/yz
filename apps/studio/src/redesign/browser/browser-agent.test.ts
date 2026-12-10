@@ -11,6 +11,7 @@ import {
   formatSnapshotForLlm,
   getAnalyticsSyncPreset,
   parsePlannedBrowserAction,
+  planNextBrowserAction,
   readBrowserBookmarks,
   resolveClickCoordinates,
   resolveDraftPlaceholders,
@@ -278,5 +279,20 @@ describe("内置浏览器 AI 执行器、安全门禁与对话路由", () => {
     expect(stored[0].views).toBe(1620);
     expect(stored[0].coverCtrPct).toBe(12.9);
     expect(stored[0].newFollowers).toBe(32);
+
+    // 验证 planNextBrowserAction 在同步目标下无需 LLM 即可直接确定性命中 extract_ops_analytics
+    const autoPlan = await planNextBrowserAction({
+      goal: xhsPreset.goal,
+      snapshot: {
+        ...analyticsSnap,
+        textSummary: [
+          "笔记基础信息\t曝光\t观看\t封面点击率\t点赞\t操作",
+          "22亿之后，极刑落下的那一次 发布于2026-12-09 17:49\t419\t164\t21.20%\t3\t分析详情",
+        ].join("\n"),
+      },
+      attachedFiles: [],
+      history: [],
+    });
+    expect(autoPlan.action).toBe("extract_ops_analytics");
   });
 });

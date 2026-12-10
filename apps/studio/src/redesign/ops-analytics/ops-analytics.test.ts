@@ -320,4 +320,28 @@ describe("ops-analytics diagnostics, prompt feedback & explicit deck store", () 
     expect(parsedCards[0].avgWatchSec).toBeUndefined();
     expect(parsedCards[1].favorites).toBe(10);
   });
+
+  it("parses real XHS 笔记数据 table header (笔记基础信息 + embedded 发布于YYYY-MM-DD HH:mm)", async () => {
+    const xhsTsv = [
+      "笔记基础信息\t曝光\t观看\t封面点击率\t点赞\t操作",
+      "22亿之后，极刑落下的那一次 发布于2026-12-09 17:49\t419\t164\t21.20%\t3\t分析详情",
+      "众议院全体起立，为一位中国厨师 发布于2026-12-09 16:41\t436\t41\t9.20%\t2\t分析详情",
+    ].join("\n");
+    const parsed = await extractAnalyticsFromPageOrPaste({
+      rawText: xhsTsv,
+      platformHint: "auto",
+      source: "browser-page",
+      sourceUrl: "https://creator.xiaohongshu.com/statistics/data-analysis",
+      allowLlmFallback: false,
+    });
+    expect(parsed.method).toBe("deterministic");
+    expect(parsed.detectedPlatform).toBe("xhs");
+    expect(parsed.items).toHaveLength(2);
+    expect(parsed.items[0].draft.title).toBe("22亿之后，极刑落下的那一次");
+    expect(parsed.items[0].draft.publishedDate).toBe("2026-12-09");
+    expect(parsed.items[0].draft.impressions).toBe(419);
+    expect(parsed.items[0].draft.views).toBe(164);
+    expect(parsed.items[0].draft.coverCtrPct).toBe(21.2);
+    expect(parsed.items[0].draft.likes).toBe(3);
+  });
 });

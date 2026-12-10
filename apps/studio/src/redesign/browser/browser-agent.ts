@@ -2,10 +2,29 @@
  * 云章 AI 浏览器执行规划器、创作平台书签库、对话直执意图识别与安全门禁。
  * 借鉴 vercel-labs/agent-browser 与 browser-use/jev-ultrafast 的动态索引动作空间（@e1..@eN）。
  */
+import { inTauri } from "../../lib/api-base";
+import { readText, writeText } from "../../lib/api-files";
+import { getAppInfo } from "../../lib/api-jobs";
 import { saiosRpc } from "../../saios/saios-api";
 import { extractAnalyticsFromPageOrPaste } from "../ops-analytics/ops-analytics-parser";
 import { upsertOpsRecords } from "../ops-analytics/ops-analytics-store";
 import { browserApi } from "./browser-api";
+
+export async function appendBrowserAgentLog(tag: string, detail: string): Promise<void> {
+  if (!inTauri) return;
+  try {
+    const info = await getAppInfo();
+    const root = info?.dataDir ?? "云章";
+    const path = `${root}\\browser-agent.log`;
+    const prev = (await readText(path)) ?? "";
+    const line = `[${new Date().toISOString()}] [${tag}] ${detail.replace(/\r?\n/g, " | ").slice(0, 800)}`;
+    const lines = prev ? prev.split("\n").filter(Boolean) : [];
+    const next = [...lines.slice(-180), line].join("\n") + "\n";
+    await writeText(path, next);
+  } catch {
+    // 日志写入失败不影响主流程
+  }
+}
 import type {
   BrowserActionRisk,
   BrowserAgentAction,
@@ -559,6 +578,50 @@ export async function planNextBrowserAction(params: {
 }): Promise<BrowserAgentAction> {
   const effectiveGoal = adaptGoalForCurrentPage(params.goal, params.snapshot.url);
   const currentPageInfo = describeCurrentPagePlatform(params.snapshot.url);
+  const isAnalyticsSyncGoal = /(extract_ops_analytics|同步.*数据|拉取.*数据|笔记分析|内容分析|图文分析)/.test(
+    params.goal,
+  );
+  let analyticsPageStatusNote = "";
+  if (isAnalyticsSyncGoal && !params.snapshot.hasLoginPrompt && !params.snapshot.hasCaptchaOrVerify) {
+    const precheck = await extractAnalyticsFromPageOrPaste({
+      rawText: params.snapshot.textSummary || "",
+      platformHint: "auto",
+      source: "browser-page",
+      sourceUrl: params.snapshot.url,
+      allowLlmFallback: false,
+    });
+    const firstTitle = precheck.items[0]?.draft.title ?? "";
+    const alreadyExtractedThisPage =
+      Boolean(firstTitle) &&
+      params.history.some(
+        (h) => h.action === "extract_ops_analytics" && h.detail.includes(firstTitle.slice(0, 14)),
+      );
+    void appendBrowserAgentLog(
+      "PRECHECK",
+      `url=${params.snapshot.url} elems=${params.snapshot.elements.length} precheck=${precheck.items.length} already=${alreadyExtractedThisPage} firstTitle=${firstTitle.slice(0, 24)}`,
+    );
+    if (precheck.items.length > 0 && !alreadyExtractedThisPage) {
+      return {
+        action: "extract_ops_analytics",
+        thought: "页面已展示可解析的运营数据表，直接解析入库",
+        summary: `自动提取并入库本页 ${precheck.items.length} 条${precheck.detectedPlatform === "xhs" ? "小红书" : "公众号"}运营数据`,
+      };
+    }
+    if (precheck.items.length > 0 && alreadyExtractedThisPage) {
+      const extractCount = params.history.filter((h) => h.action === "extract_ops_analytics").length;
+      if (extractCount >= 3) {
+        return {
+          action: "done",
+          thought: "已完成 3 页运营数据安全同步",
+          summary: `已自动同步前 ${extractCount} 页运营数据并写入本地复盘库`,
+        };
+      }
+      analyticsPageStatusNote = `\n【当前页状态提示】本页 ${precheck.items.length} 条运营数据（首条「${firstTitle.slice(0, 16)}」）已入库完成！严禁重复 extract_ops_analytics，也不要点「导出数据」或「发布笔记」。若看到分页按钮（如 下一页 / > / 2 / 3）且当前已抓取 ${extractCount}/3 页，请 click 翻到下一页；若已无下一页请直接返回 action="done"。`;
+    } else {
+      analyticsPageStatusNote =
+        "\n【当前页状态提示】当前页面暂未检测到可解析的数据行（可能还在首页或表格未展开），请先点击左侧「统计 / 数据看板 -> 内容分析 / 笔记数据」或先同域进入数据页；若已出现登录二维码，请返回 ask_human。";
+    }
+  }
   const historyLines = params.history
     .slice(-8)
     .map((h) => `第${h.stepNo}步 [${h.action}/${h.status}] ${h.summary} -> ${h.detail}`)
@@ -608,6 +671,7 @@ export async function planNextBrowserAction(params: {
       content: [
         `用户目标：${effectiveGoal}`,
         assetHints.length ? `\n云章带入的创作素材：\n${assetHints.join("\n")}` : "",
+        analyticsPageStatusNote,
         historyLines ? `\n已执行步骤：\n${historyLines}` : "",
         `\n当前浏览器页面状态：\n${formatSnapshotForLlm(params.snapshot)}`,
       ]
@@ -680,6 +744,7 @@ export async function planNextBrowserAction(params: {
       }
     }
     lastRaw = resp?.content || "";
+    void appendBrowserAgentLog("LLM_RAW", `attempt=${attempt} raw=${lastRaw.slice(0, 320)}`);
     try {
       const planned = parsePlannedBrowserAction(lastRaw);
       // 拦截缺 url 的 navigate，或试图擅自离开当前已打开真实平台的 navigate，立即让模型基于当前页重规划
@@ -867,9 +932,11 @@ export async function executePlannedBrowserAction(params: {
         }
         const saved = await upsertOpsRecords(extracted.items.map((item) => item.draft));
         const platName = extracted.detectedPlatform === "xhs" ? "小红书" : "微信公众号";
+        const firstTitle = extracted.items[0]?.draft.title ?? "";
+        const titleTag = firstTitle ? `含「${firstTitle.slice(0, 14)}」，` : "";
         return {
           status: "executed",
-          detail: `已自动解析并入库 ${extracted.items.length} 条${platName}运营数据（新增 ${saved.addedCount}，更新 ${saved.updatedCount}，库内共 ${saved.records.length} 条）`,
+          detail: `已自动解析并入库 ${extracted.items.length} 条${platName}运营数据（${titleTag}新增 ${saved.addedCount}，更新 ${saved.updatedCount}，库内共 ${saved.records.length} 条）`,
         };
       }
       case "scroll": {

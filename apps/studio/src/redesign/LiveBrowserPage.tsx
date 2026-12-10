@@ -37,6 +37,7 @@ import { DesktopControlPanel } from "./browser/DesktopControlPanel";
 import { readPublishQueue, type PublishQueueItem } from "./browser/publish-queue";
 import {
   addCustomBookmark,
+  appendBrowserAgentLog,
   captureSetOfMarkScreenshot,
   deleteCustomBookmark,
   executePlannedBrowserAction,
@@ -374,7 +375,9 @@ export function LiveBrowserPage({
       const snap = await browserApi.snapshot();
       setSnapshot(snap);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : String(err));
+      const msg = err instanceof Error ? err.message : String(err);
+      void appendBrowserAgentLog("ERROR", msg);
+      setErrorMsg(msg);
     } finally {
       setBusyMsg("");
     }
@@ -388,7 +391,9 @@ export function LiveBrowserPage({
       const shot = await browserApi.screenshot();
       setLatestShot(shot.dataUrl);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : String(err));
+      const msg = err instanceof Error ? err.message : String(err);
+      void appendBrowserAgentLog("ERROR", msg);
+      setErrorMsg(msg);
     } finally {
       setBusyMsg("");
     }
@@ -423,7 +428,9 @@ export function LiveBrowserPage({
       });
       setOpsDrawerOpen(true);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : String(err));
+      const msg = err instanceof Error ? err.message : String(err);
+      void appendBrowserAgentLog("ERROR", msg);
+      setErrorMsg(msg);
     } finally {
       setOpsReadingPage(false);
       setBusyMsg("");
@@ -468,7 +475,9 @@ export function LiveBrowserPage({
         },
       ]);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : String(err));
+      const msg = err instanceof Error ? err.message : String(err);
+      void appendBrowserAgentLog("ERROR", msg);
+      setErrorMsg(msg);
     } finally {
       setBusyMsg("");
     }
@@ -583,6 +592,10 @@ export function LiveBrowserPage({
           approved,
           viewport: stepViewport,
         });
+        void appendBrowserAgentLog(
+          "STEP",
+          `#${localHistory.length + 1} [${action.action}] ${action.summary} -> ${outcome.status}: ${outcome.detail}`,
+        );
 
         let shotUrl: string | undefined;
         try {
@@ -642,7 +655,9 @@ export function LiveBrowserPage({
         await new Promise((r) => setTimeout(r, settleMs));
       }
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : String(err));
+      const msg = err instanceof Error ? err.message : String(err);
+      void appendBrowserAgentLog("ERROR", msg);
+      setErrorMsg(msg);
     } finally {
       setRunning(false);
       setBusyMsg("");

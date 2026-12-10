@@ -34,7 +34,7 @@ type NumericFieldKey =
 type ColumnKey = "title" | "publishedDate" | "platform" | "handrawStyleId" | "readerFeedbackNote" | NumericFieldKey;
 
 const HEADER_ALIASES: Array<{ key: ColumnKey; patterns: RegExp[] }> = [
-  { key: "title", patterns: [/^(图文|文章|内容|笔记|作品)?(标题|名称)$/i, /^title$/i, /^篇名$/] },
+  { key: "title", patterns: [/^(图文|文章|内容|笔记|作品)?(标题|名称|基础信息|基本信息)$/i, /^title$/i, /^篇名$/] },
   { key: "publishedDate", patterns: [/^(发布|发表|群发|统计|创建)?(日期|时间)$/i, /^date$/i, /^published/i] },
   { key: "platform", patterns: [/^(发布)?平台$/i, /^platform$/i, /^渠道$/] },
   { key: "handrawStyleId", patterns: [/^(画风|风格|handraw).*?(id|编号)?$/i, /^style_?id$/i] },
@@ -308,7 +308,15 @@ export function parseAnalyticsMatrix(
       switch (key) {
         case "title":
           if (!draft.title) {
-            draft.title = cellStr.replace(/^["'《]+|["'》]+$/g, "").trim();
+            let cleanTitle = cellStr.replace(/^["'《]+|["'》]+$/g, "").trim();
+            const pubMatch = cleanTitle.match(
+              /\s*发布于\s*(\d{4}[-/.年]\d{1,2}[-/.月]\d{1,2}(?:\s+\d{1,2}:\d{2})?)\s*$/,
+            );
+            if (pubMatch) {
+              draft.publishedDate = normalizeDateString(pubMatch[1]) ?? draft.publishedDate;
+              cleanTitle = cleanTitle.slice(0, pubMatch.index).trim();
+            }
+            draft.title = cleanTitle;
           }
           break;
         case "publishedDate":
