@@ -68,6 +68,7 @@ import {
   proposeEditorialAngles,
   proposeTitleVariantsFromOps,
   rewriteSingleEditorialPage,
+  runDeckQualityOptimizerLoop,
   runEditorialTopicResearch,
   verifyDeckFactGrounding,
 } from "./editorial-studio/editorial-planner";
@@ -158,6 +159,7 @@ export function LiveEditorialStudioPage({
   const [channelRules, setChannelRules] = useState<ChannelRulesProfile>(() => loadChannelRules());
   const [editingChannelRules, setEditingChannelRules] = useState(false);
   const [desloppingDeck, setDesloppingDeck] = useState(false);
+  const [optimizingDeck, setOptimizingDeck] = useState(false);
   const [deslopDiff, setDeslopDiff] = useState<{ before: string; after: string; engine: string } | null>(null);
   const [titleVariants, setTitleVariants] = useState<string[]>([]);
   const [proposingTitles, setProposingTitles] = useState(false);
@@ -316,11 +318,12 @@ export function LiveEditorialStudioPage({
     setTitleVariants([]);
     showToast(`正在按「${angle.tag}」生成 6 页杂志图文并过一遍去 AI 味…`);
     try {
-      const { deck: created, usedFallback, deslopEngine } = await generateEditorialDeckFromAngle({
+      const { deck: created, usedFallback, deslopEngine, qualityLoop } = await generateEditorialDeckFromAngle({
         topic: ideaInput.trim() || angle.coverTitle.replace(/\n/g, ""),
         angle,
         extraContext: extraMaterial,
         factSummary,
+        researchItems,
         opsContext: useOpsFeedback ? opsDiagnostics.promptDirective : "",
       });
       const topOpsStyleId = useOpsFeedback ? opsDiagnostics.topStyles[0]?.handrawStyleId : undefined;
@@ -341,10 +344,14 @@ export function LiveEditorialStudioPage({
           : deslopEngine === "llm-deslop"
             ? "Humanizer去AI味完成"
             : "基础清理";
+      const loopLabel =
+        qualityLoop.roundsRun > 0 && qualityLoop.improved
+          ? ` · 自检闭环 ${qualityLoop.initialScore}→${qualityLoop.finalScore}分`
+          : ` · 体检 ${qualityLoop.finalScore}分`;
       showToast(
         usedFallback
           ? "对话模型返回超时，已基于查证事实生成基础专题页（可点右侧局部重写润色）。"
-          : `${finalDeck.pages.length} 页已生成（${deslopLabel}${topOpsStyleId ? ` · 画风 ${topOpsStyleId}` : ""}），点击任意页即可微调。`,
+          : `${finalDeck.pages.length} 页已生成（${deslopLabel}${loopLabel}${topOpsStyleId ? ` · 画风 ${topOpsStyleId}` : ""}），点击任意页即可微调。`,
       );
     } finally {
       setBuildingDeck(false);
@@ -453,6 +460,41 @@ export function LiveEditorialStudioPage({
       setTitleVariants(list);
     } finally {
       setProposingTitles(false);
+    }
+  };
+
+  const handleOptimizeDeck = async () => {
+    if (optimizingDeck) return;
+    setOptimizingDeck(true);
+    const beforeBody = deck.postBody;
+    showToast("正在执行「评估器→反馈重写」质检闭环（最多 2 轮）…");
+    try {
+      const res = await runDeckQualityOptimizerLoop(deck, {
+        factSummary,
+        extraContext: extraMaterial,
+        researchItems,
+        minScore: 82,
+        maxRounds: 2,
+      });
+      if (res.improved) {
+        updateDeck(() => res.deck);
+        if (beforeBody !== res.deck.postBody) {
+          setDeslopDiff({
+            before: beforeBody,
+            after: res.deck.postBody,
+            engine: `质检闭环（${res.roundsRun} 轮 · ${res.initialScore}→${res.finalScore}分）`,
+          });
+        }
+        showToast(`质检闭环提升：${res.initialScore} 分 → ${res.finalScore} 分（${res.roundsRun} 轮修正）`);
+      } else {
+        showToast(
+          res.unresolvedIssues.length === 0
+            ? `已达优等线（${res.finalScore} 分，事实与合规均通过）`
+            : `已完成检测（${res.finalScore} 分），建议结合上方扣分点微调`,
+        );
+      }
+    } finally {
+      setOptimizingDeck(false);
     }
   };
 
@@ -1326,6 +1368,20 @@ export function LiveEditorialStudioPage({
                       {desloppingDeck ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Wand2 className="h-3.5 w-3.5" />}
                       <span>{desloppingDeck ? "去AI味中…" : "160 / 去AI味精修"}</span>
                     </button>
+                    {(editorialQuality.overallScore < 85 ||
+                      factGrounding.ungroundedClaims.length > 0 ||
+                      editorialQuality.flaggedWords.length > 0) && (
+                      <button
+                        type="button"
+                        disabled={optimizingDeck}
+                        onClick={() => { void handleOptimizeDeck(); }}
+                        className="tactile-press inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#17191D]/25 bg-[#17191D] px-3 text-[12px] font-medium text-white hover:opacity-90 disabled:opacity-45"
+                        title="按四维扣分项与事实核验自动打回重写（最多 2 轮）"
+                      >
+                        {optimizingDeck ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5 text-[#FF9D78]" />}
+                        <span>{optimizingDeck ? "闭环重写中…" : "质检闭环重修"}</span>
+                      </button>
+                    )}
                     <button
                       type="button"
                       disabled={proposingTitles}
@@ -2031,11 +2087,16 @@ export function LiveEditorialStudioPage({
                 {/* 按当前版式动态展示结构化编辑项 */}
                 {(currentPage.layout === "cover" ||
                   currentPage.layout === "checklist" ||
-                  currentPage.layout === "evidence") && (
+                  currentPage.layout === "evidence" ||
+                  currentPage.layout === "tech-card") && (
                   <div className="space-y-2">
                     <div className="flex items-center justify-between">
                       <span className="text-[11px] text-[#777B83]">
-                        {currentPage.layout === "checklist" ? "清单要点" : "关键注释条目"}
+                        {currentPage.layout === "tech-card"
+                          ? "如何运作（1-2-3 步骤）"
+                          : currentPage.layout === "checklist"
+                            ? "清单要点"
+                            : "关键注释条目"}
                       </span>
                       {(currentPage.items?.length ?? 0) < 5 && (
                         <button
@@ -2184,6 +2245,73 @@ export function LiveEditorialStudioPage({
                         />
                       </div>
                     ))}
+                  </div>
+                )}
+
+                {currentPage.layout === "tech-card" && (
+                  <div className="space-y-2">
+                    <label className="block">
+                      <span className="mb-1 block text-[11px] text-[#777B83]">模式示意节点（用 {"->"} 分隔）</span>
+                      <input
+                        value={(currentPage.flowNodes ?? []).join(" -> ")}
+                        onChange={(e) =>
+                          updateCurrentPage({
+                            flowNodes: e.target.value
+                              .split(/->|→/)
+                              .map((s) => s.trim())
+                              .filter(Boolean)
+                              .slice(0, 5),
+                          })
+                        }
+                        placeholder="输入 -> 评估器 -> 优化器 -> 输出"
+                        className="h-8 w-full rounded-lg border border-[#E5E2DB] px-2.5 text-[11.5px] outline-none focus:border-[#17191D]"
+                      />
+                    </label>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <label className="block">
+                        <span className="mb-1 block text-[11px] text-[#777B83]">✓ 适用场景（每行 1 条）</span>
+                        <textarea
+                          rows={3}
+                          value={(currentPage.prosItems ?? []).join("\n")}
+                          onChange={(e) =>
+                            updateCurrentPage({
+                              prosItems: e.target.value.split("\n").map((s) => s.trim()).filter(Boolean).slice(0, 3),
+                            })
+                          }
+                          className="w-full rounded-lg border border-[#E5E2DB] p-2 text-[11px] outline-none focus:border-[#17191D]"
+                        />
+                      </label>
+                      <label className="block">
+                        <span className="mb-1 block text-[11px] text-[#777B83]">× 避免使用（每行 1 条）</span>
+                        <textarea
+                          rows={3}
+                          value={(currentPage.consItems ?? []).join("\n")}
+                          onChange={(e) =>
+                            updateCurrentPage({
+                              consItems: e.target.value.split("\n").map((s) => s.trim()).filter(Boolean).slice(0, 3),
+                            })
+                          }
+                          className="w-full rounded-lg border border-[#E5E2DB] p-2 text-[11px] outline-none focus:border-[#17191D]"
+                        />
+                      </label>
+                    </div>
+                    <label className="block">
+                      <span className="mb-1 block text-[11px] text-[#777B83]">黄金法则</span>
+                      <input
+                        value={currentPage.goldenRule ?? ""}
+                        onChange={(e) => updateCurrentPage({ goldenRule: e.target.value })}
+                        className="h-8 w-full rounded-lg border border-[#E5E2DB] px-2.5 text-[11.5px] outline-none focus:border-[#17191D]"
+                      />
+                    </label>
+                    <label className="block">
+                      <span className="mb-1 block text-[11px] text-[#777B83]">试试这个 Prompt</span>
+                      <textarea
+                        rows={2}
+                        value={currentPage.promptExample ?? ""}
+                        onChange={(e) => updateCurrentPage({ promptExample: e.target.value })}
+                        className="w-full rounded-lg border border-[#E5E2DB] p-2 font-mono text-[11px] outline-none focus:border-[#17191D]"
+                      />
+                    </label>
                   </div>
                 )}
 

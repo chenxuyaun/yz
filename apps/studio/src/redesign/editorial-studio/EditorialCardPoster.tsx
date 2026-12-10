@@ -90,17 +90,29 @@ export function EditorialCardPoster({
                 : "radial-gradient(75% 45% at 85% 12%, rgba(0,0,0,0.03), transparent 70%), linear-gradient(180deg, rgba(255,255,255,0.22), rgba(0,0,0,0.03))",
           }}
         />
-        {!isSwiss && (
+        {theme.id === "tech-grid" ? (
           <div
             className="pointer-events-none absolute inset-0"
             style={{
-              opacity: theme.dark ? 0.22 : 0.14,
-              backgroundImage: theme.dark
-                ? "radial-gradient(rgba(255,244,214,0.18) 1px, transparent 1px)"
-                : "radial-gradient(rgba(10,10,11,0.14) 1px, transparent 1px)",
-              backgroundSize: "12px 12px",
+              opacity: 0.65,
+              backgroundImage:
+                "linear-gradient(to right, rgba(22,23,26,0.035) 1px, transparent 1px), linear-gradient(to bottom, rgba(22,23,26,0.035) 1px, transparent 1px)",
+              backgroundSize: "16px 16px",
             }}
           />
+        ) : (
+          !isSwiss && (
+            <div
+              className="pointer-events-none absolute inset-0"
+              style={{
+                opacity: theme.dark ? 0.22 : 0.14,
+                backgroundImage: theme.dark
+                  ? "radial-gradient(rgba(255,244,214,0.18) 1px, transparent 1px)"
+                  : "radial-gradient(rgba(10,10,11,0.14) 1px, transparent 1px)",
+                backgroundSize: "12px 12px",
+              }}
+            />
+          )
         )}
 
         {/* 顶部刊头线 */}
@@ -515,6 +527,161 @@ export function EditorialCardPoster({
                   style={{ borderTop: `1px solid ${theme.line}`, color: theme.muted }}
                 >
                   {page.body}
+                </div>
+              )}
+            </div>
+          )}
+
+          {page.layout === "tech-card" && (
+            <div className="flex flex-1 flex-col justify-between gap-2.5">
+              {/* 1. 大号数字索引 + 模式标题与一句话定论 */}
+              <div>
+                <div className="flex items-baseline gap-3">
+                  <span
+                    className="text-[36px] leading-none font-bold tracking-tight"
+                    style={{ fontFamily: monoFont, color: theme.muted }}
+                  >
+                    {String(pageIndex + 1).padStart(2, "0")}
+                  </span>
+                  <h2
+                    className="text-[24px] leading-[1.2] font-bold tracking-[-0.015em]"
+                    style={{ fontFamily: displayFont }}
+                  >
+                    {page.title}
+                  </h2>
+                </div>
+                {page.subtitle && (
+                  <p className="mt-1 pl-[48px] text-[12px] leading-snug font-medium" style={{ color: theme.muted }}>
+                    {page.subtitle}
+                  </p>
+                )}
+              </div>
+
+              {/* 2. 模式示意（轻量流程图） */}
+              {(page.flowNodes?.length ?? 0) > 0 && (
+                <div
+                  className="rounded-lg px-3 py-2.5"
+                  style={{ backgroundColor: theme.paperAlt, border: `1px solid ${theme.line}` }}
+                >
+                  <div className="mb-1.5 text-[10px] font-medium" style={{ color: theme.muted }}>
+                    模式示意
+                  </div>
+                  <div className="flex items-center justify-between gap-1">
+                    {(page.flowNodes ?? []).slice(0, 5).map((node, idx, arr) => (
+                      <div key={idx} className="flex min-w-0 flex-1 items-center gap-1">
+                        <div
+                          className="min-w-0 flex-1 truncate rounded px-1.5 py-1 text-center text-[10.5px] font-semibold"
+                          style={{
+                            backgroundColor: idx === 0 || idx === arr.length - 1 ? theme.paper : theme.accentSoft,
+                            border: `1px solid ${theme.line}`,
+                            color: theme.ink,
+                          }}
+                          title={node}
+                        >
+                          {node}
+                        </div>
+                        {idx < arr.length - 1 && (
+                          <span className="shrink-0 text-[11px]" style={{ color: theme.muted }}>
+                            →
+                          </span>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* 3. 如何运作 1-2-3 */}
+              {(page.items?.length ?? 0) > 0 && (
+                <div>
+                  <div className="mb-1.5 text-[10.5px] font-bold" style={{ color: theme.muted }}>
+                    — 如何运作
+                  </div>
+                  <div className="space-y-1.5">
+                    {(page.items ?? []).slice(0, 3).map((it, idx) => (
+                      <div key={idx} className="flex items-start gap-2 text-[11.5px] leading-snug">
+                        <span
+                          className="mt-0.5 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-[3px] text-[10px] font-bold"
+                          style={{
+                            fontFamily: monoFont,
+                            backgroundColor: theme.accent,
+                            color: theme.accentOn,
+                          }}
+                        >
+                          {idx + 1}
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <span className="font-semibold">{it.title}：</span>
+                          <span style={{ color: theme.muted }}>{it.detail}</span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* 4. 适用场景 vs 避免使用 */}
+              {((page.prosItems?.length ?? 0) > 0 || (page.consItems?.length ?? 0) > 0) && (
+                <div className="grid grid-cols-2 gap-3 pt-1" style={{ borderTop: `1px solid ${theme.line}` }}>
+                  <div>
+                    <div className="mb-1 text-[10.5px] font-bold" style={{ color: theme.muted }}>
+                      — 适用场景
+                    </div>
+                    <div className="space-y-0.5 text-[11px] leading-snug">
+                      {(page.prosItems ?? []).slice(0, 3).map((p, idx) => (
+                        <div key={idx} className="truncate" style={{ color: theme.ink }}>
+                          <span className="mr-1 font-bold" style={{ color: theme.accent }}>✓</span>
+                          {p}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="mb-1 text-[10.5px] font-bold" style={{ color: theme.muted }}>
+                      — 避免使用
+                    </div>
+                    <div className="space-y-0.5 text-[11px] leading-snug">
+                      {(page.consItems ?? []).slice(0, 3).map((c, idx) => (
+                        <div key={idx} className="truncate" style={{ color: theme.muted }}>
+                          <span className="mr-1 font-bold">×</span>
+                          {c}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* 5. 黄金法则 + 试试这个 Prompt */}
+              {page.goldenRule && (
+                <div
+                  className="rounded-md px-3 py-2 text-[11px] leading-snug"
+                  style={{
+                    backgroundColor: theme.paperAlt,
+                    borderLeft: `3px solid ${theme.accent}`,
+                    color: theme.ink,
+                  }}
+                >
+                  <span className="mr-1.5 font-bold" style={{ color: theme.muted }}>
+                    黄金法则 ·
+                  </span>
+                  {page.goldenRule}
+                </div>
+              )}
+              {page.promptExample && (
+                <div
+                  className="rounded-md px-3 py-2 text-[10.5px] leading-snug"
+                  style={{
+                    fontFamily: monoFont,
+                    backgroundColor: theme.paperAlt,
+                    border: `1px solid ${theme.line}`,
+                    color: theme.muted,
+                  }}
+                >
+                  <div className="mb-0.5 font-sans text-[10px] font-bold" style={{ color: theme.ink }}>
+                    试试这个 Prompt
+                  </div>
+                  <div className="line-clamp-2">{page.promptExample}</div>
                 </div>
               )}
             </div>

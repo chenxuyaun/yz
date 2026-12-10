@@ -9,10 +9,12 @@ import {
 } from "./editorial-types";
 import {
   buildFallbackAngles,
+  classifyEditorialTaskRoute,
   deslopEditorialDeck,
   detectEditorialContentKind,
   parseStructuredEditorialBlocks,
   proposeTitleVariantsFromOps,
+  runDeckQualityOptimizerLoop,
   sanitizeEditorialText,
   verifyDeckFactGrounding,
 } from "./editorial-planner";
@@ -30,11 +32,12 @@ import {
 import { buildWechatRichTextFromDeck } from "./wechat-richtext-builder";
 
 describe("Editorial Studio — Magazine & Swiss Social Card Engine", () => {
-  it("ships 8 curated Editorial + Swiss themes and 6 complete layout recipes", () => {
-    expect(EDITORIAL_THEMES).toHaveLength(8);
-    expect(EDITORIAL_LAYOUTS).toHaveLength(7);
+  it("ships 9 curated Editorial + Swiss + Tech themes and 8 complete layout recipes", () => {
+    expect(EDITORIAL_THEMES).toHaveLength(9);
+    expect(EDITORIAL_LAYOUTS).toHaveLength(8);
     expect(getEditorialTheme("midnight-ink").dark).toBe(true);
     expect(getEditorialTheme("swiss-ikb").accent).toBe("#002FA7");
+    expect(getEditorialTheme("tech-grid").name).toBe("极简网格");
   });
 
   it("builds a complete 6-page publication-grade starter deck with mixed layouts", () => {
@@ -242,8 +245,8 @@ POST_TAGS: 真实故事 人物纪实 深度观察
       postTitle: "零下40℃的漠河",
       postBody: "今天气温降到40℃，全城共有1280家供暖站连夜运转，供水压力稳定。",
       pages: [
-        { ...createBlankEditorialPage(1, "cover"), title: "零下40℃的清晨", subtitle: "户外泼水30秒内结冰" },
-        { ...createBlankEditorialPage(2, "evidence"), title: "街头实测", subtitle: "早市摊主穿两层绒裤出摊", items: [] },
+        { ...createBlankEditorialPage("cover", 1), title: "零下40℃的清晨", subtitle: "户外泼水30秒内结冰" },
+        { ...createBlankEditorialPage("evidence", 2), title: "街头实测", subtitle: "早市摊主穿两层绒裤出摊", items: [] },
       ],
     };
 
@@ -279,6 +282,87 @@ POST_TAGS: 真实故事 人物纪实 深度观察
     const titles = await proposeTitleVariantsFromOps(deck, "- 公众号高阅读标题样本：早市摊主的凌晨4点");
     expect(titles).toHaveLength(3);
     expect(titles[0]).toContain("早班车");
+    spy.mockRestore();
+  });
+
+  it("routes technical topics to tech-cheatsheet and parses tech-card blocks with flow/pros/cons/goldenRule", () => {
+    const route = classifyEditorialTaskRoute("Claude 智能体 7 种工程架构模式速查");
+    expect(route.track).toBe("tech-cheatsheet");
+    expect(route.recommendedTheme).toBe("tech-grid");
+
+    const rawBlocks = [
+      "=== PAGE 1 ===",
+      "LAYOUT: cover",
+      "KICKER: AGENT PATTERNS · 01",
+      "TITLE: 别盲目上多 Agent\\n先用好单循环",
+      "SUBTITLE: 80% 的任务一个 Prompt 加少量工具就能搞定",
+      "FOOTER: 左滑看工程模式速查 →",
+      "",
+      "=== PAGE 2 ===",
+      "LAYOUT: tech-card",
+      "KICKER: 模式速查 · 02",
+      "TITLE: 评估器-优化器闭环",
+      "SUBTITLE: 生成、打分、重写，最多 2 轮收口",
+      "FLOW: 输入 -> 生成初稿 -> 评估打分 -> 输出",
+      "- 初稿生成：先给结构化草案",
+      "- 硬指标打分：列出具体扣分项",
+      "- 有界重写：达标即停最多2轮",
+      "PROS: 标准明确 | 输出可因反馈提升",
+      "CONS: 无量化标准 | 简单一次任务",
+      "RULE: 循环必须有停止条件与轮次上限。",
+      "PROMPT: 低于 80 分列扣分点并重写，最多 2 轮。",
+      "",
+      "=== PAGE 3 ===",
+      "LAYOUT: quote",
+      "TITLE: 模型只是发动机，Harness 才是车。",
+      "SUBTITLE: 工具少而精，编辑必跑验证。",
+    ].join("\n");
+
+    const angle = buildFallbackAngles("Agent 架构模式")[0];
+    const parsed = parseStructuredEditorialBlocks(rawBlocks, { topic: "Agent 架构模式", angle });
+    expect(parsed).not.toBeNull();
+    expect(parsed!.pages[1].layout).toBe("tech-card");
+    expect(parsed!.pages[1].flowNodes).toEqual(["输入", "生成初稿", "评估打分", "输出"]);
+    expect(parsed!.pages[1].prosItems).toEqual(["标准明确", "输出可因反馈提升"]);
+    expect(parsed!.pages[1].goldenRule).toContain("停止条件");
+
+    const wechatTech = buildWechatRichTextFromDeck(parsed!, { includeImagePlaceholders: false });
+    expect(wechatTech.html).toContain("模式示意：输入 → 生成初稿 → 评估打分 → 输出");
+    expect(wechatTech.html).toContain("黄金法则");
+  });
+
+  it("runs bounded Evaluator-Optimizer loop and stops cleanly once rubric passes", async () => {
+    const deck = {
+      ...createStarterEditorialDeck(),
+      topic: "智能体落地踩坑记录",
+      postTitle: "关于智能体的一点感想",
+      postBody: "随着AI发展，值得注意的是智能体正在改变工作流，令人深思。",
+      pages: [createBlankEditorialPage("tech-card", 1)],
+    };
+
+    const spy = vi.spyOn(apiChat, "chatComplete").mockResolvedValueOnce({
+      text: JSON.stringify({
+        postTitle: "做完30个Agent后，我删掉了一半工具",
+        postBody:
+          "为什么接了15个工具的智能体反而更容易翻车？实测发现核心不在模型不够强，而在 Harness 封装太厚。\n\n我们把工具从15个砍到4个，并给每次改写加上最多2轮的确定性打分闸门，线上报错率从38%降到6%。真正稳定的系统，永远先把顺序和检查写进代码。",
+        coverTitle: "我把 Agent 工具\n砍掉了一半",
+        coverSubtitle: "少即是多，让模型只在关键节点规划",
+      }),
+    } as never);
+
+    const optimized = await runDeckQualityOptimizerLoop(deck, {
+      factSummary: "实测将工具数从15个精简到4个并增加最多2轮打分闸门后，报错率由38%降为6%。",
+      minScore: 78,
+      maxRounds: 2,
+    });
+
+    expect(optimized.roundsRun).toBe(1);
+    expect(optimized.improved).toBe(true);
+    expect(optimized.finalScore).toBeGreaterThan(optimized.initialScore);
+    expect(optimized.finalScore).toBeGreaterThanOrEqual(78);
+    expect(optimized.grounding.ungroundedClaims).toHaveLength(0);
+    expect(optimized.deck.postTitle).toContain("30个");
+    expect(spy).toHaveBeenCalledTimes(1);
     spy.mockRestore();
   });
 });

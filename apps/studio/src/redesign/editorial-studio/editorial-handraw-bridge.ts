@@ -357,6 +357,19 @@ export function convertPageLayoutPreservingContent(
           percent: Math.max(25, 85 - idx * 22),
         }));
 
+  const derivedFlowNodes =
+    page.flowNodes && page.flowNodes.length >= 2
+      ? page.flowNodes
+      : ["输入目标", derivedItems[0]?.title.slice(0, 10) || "核心步骤", "验证输出"];
+  const derivedPros =
+    page.prosItems && page.prosItems.length > 0
+      ? page.prosItems
+      : derivedItems.slice(0, 3).map((it) => it.title.slice(0, 16));
+  const derivedCons =
+    page.consItems && page.consItems.length > 0
+      ? page.consItems
+      : derivedComparisons.slice(0, 3).map((c) => c.left.slice(0, 16));
+
   return {
     ...page,
     layout: nextLayout,
@@ -368,5 +381,10 @@ export function convertPageLayoutPreservingContent(
     bigStatLabel: page.bigStatLabel || page.subtitle || page.title.replace(/\n/g, " "),
     metrics: derivedMetrics,
     body: page.body || page.subtitle || derivedItems.map((i) => `${i.title}：${i.detail}`).join("；"),
+    flowNodes: derivedFlowNodes,
+    prosItems: derivedPros,
+    consItems: derivedCons,
+    goldenRule: page.goldenRule || page.footerNote || "先把顺序和验证标准写进代码，再交给模型执行。",
+    promptExample: page.promptExample || page.subtitle || `围绕「${page.title.replace(/\n/g, " ")}」按 1-2-3 步骤拆解执行。`,
   };
 }

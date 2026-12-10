@@ -11,7 +11,8 @@ export type EditorialThemeId =
   | "midnight-ink"
   | "swiss-ikb"
   | "swiss-lemon"
-  | "swiss-orange";
+  | "swiss-orange"
+  | "tech-grid";
 
 export type EditorialLayoutId =
   | "cover"
@@ -20,7 +21,8 @@ export type EditorialLayoutId =
   | "evidence"
   | "data"
   | "quote"
-  | "handraw-full";
+  | "handraw-full"
+  | "tech-card";
 
 export interface EditorialTheme {
   id: EditorialThemeId;
@@ -159,6 +161,21 @@ export const EDITORIAL_THEMES: EditorialTheme[] = [
     accentOn: "#FFFFFF",
     swatch: "#FF4D00",
   },
+  {
+    id: "tech-grid",
+    name: "极简网格",
+    mode: "swiss",
+    dark: false,
+    paper: "#F7F7F5",
+    paperAlt: "#EEEEEC",
+    ink: "#16171A",
+    muted: "#5B606B",
+    line: "#D7D8D6",
+    accent: "#272A30",
+    accentSoft: "#E6E7E4",
+    accentOn: "#FFFFFF",
+    swatch: "#2F3238",
+  },
 ];
 
 export function getEditorialTheme(id: EditorialThemeId): EditorialTheme {
@@ -178,6 +195,7 @@ export const EDITORIAL_LAYOUTS: EditorialLayoutMeta[] = [
   { id: "evidence", label: "实拍/插画", desc: "大图视觉框 + 核心解读" },
   { id: "data", label: "数据柱图", desc: "大字指标 + 瑞士比例条" },
   { id: "quote", label: "留白金句", desc: "核心观点收尾 + 出处栏" },
+  { id: "tech-card", label: "技术速查", desc: "流程图 + 1-2-3 运作 + 黄金法则" },
   { id: "handraw-full", label: "手绘整图", desc: "Handraw 画风直出 3:4 整页图文" },
 ];
 
@@ -224,6 +242,16 @@ export interface EditorialCardPage {
   imagePath?: string | null;
   /** AI 配图提示词（按需生成时使用） */
   imagePrompt?: string;
+  /** 技术速查卡专用：轻量流程图节点（用 -> 串联 3–5 个节点） */
+  flowNodes?: string[];
+  /** 技术速查卡专用：适用场景（✓） */
+  prosItems?: string[];
+  /** 技术速查卡专用：避免使用（×） */
+  consItems?: string[];
+  /** 技术速查卡专用：底部黄金法则灰底重点栏 */
+  goldenRule?: string;
+  /** 技术速查卡专用：底部示范 Prompt / 命令代码块 */
+  promptExample?: string;
 }
 
 export interface EditorialAngleProposal {
@@ -339,6 +367,26 @@ export function createBlankEditorialPage(
       subtitle: "少做 10 个半吊子模板，不如打磨 1 套真正拿得出手的视觉表达。",
       body: "如果这组卡片对你有启发，可以先收藏备用；也可以在评论区写下你最想拆解的主题，下一期直接做给你看。",
       footerNote: "云章编辑部 · 原创图文笔记",
+    };
+  }
+  if (layout === "tech-card") {
+    return {
+      id,
+      layout,
+      kicker: `模式速查 · ${num}`,
+      title: "评估器-优化器闭环",
+      subtitle: "生成、打分、修正，用有界循环把初稿稳进优等线。",
+      flowNodes: ["输入任务", "生成器初稿", "评估器打分", "达标输出"],
+      items: [
+        { title: "生成初稿", detail: "先快速产出一版完整结构化草稿" },
+        { title: "确定性审查", detail: "按评分标准与事实锚点输出具体扣分项" },
+        { title: "有界重写", detail: "达标立刻停，未达标携反馈修改（最多 2 轮）" },
+      ],
+      prosItems: ["有清晰评分标准", "一次过不了的质量", "输出会因反馈显著提升"],
+      consItems: ["没有可衡量标准", "简单任务一次就够", "严禁无上限空转"],
+      goldenRule: "循环必须设明确的停止条件和轮次上限，按硬指标打分，别凭感觉改。",
+      promptExample: "按‘清晰度/事实密度/去AI味’打分，低于 80 分列出扣分项并重写，最多 2 轮。",
+      footerNote: "云章工程模式指南 · 速查单页",
     };
   }
   if (layout === "handraw-full") {

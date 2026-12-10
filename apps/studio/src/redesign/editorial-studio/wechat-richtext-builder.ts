@@ -183,6 +183,41 @@ function renderPageSection(
         .join("\n");
       blocks.push(`<section style="margin:12px 0;">${bars}</section>`);
     }
+  } else if (page.layout === "tech-card") {
+    if (page.flowNodes?.length) {
+      blocks.push(
+        `<section style="margin:12px 0;padding:10px 12px;background:${palette.surface};border:1px solid ${palette.border};border-radius:6px;font-size:13.5px;color:${palette.ink};font-weight:bold;">模式示意：${escapeHtml(page.flowNodes.join(" → "))}</section>`,
+      );
+    }
+    if (page.items?.length) {
+      const steps = page.items
+        .map(
+          (item, i) =>
+            `<p style="margin:0 0 8px 0;font-size:14.5px;line-height:1.75;color:${palette.ink};"><strong>${i + 1}. ${escapeHtml(item.title)}</strong>${item.detail ? `：${nl2brHtml(item.detail)}` : ""}</p>`,
+        )
+        .join("\n");
+      blocks.push(`<section style="margin:10px 0;">${steps}</section>`);
+    }
+    if (page.prosItems?.length || page.consItems?.length) {
+      const pros = (page.prosItems ?? []).map((p) => `✓ ${escapeHtml(p)}`).join("<br/>");
+      const cons = (page.consItems ?? []).map((c) => `× ${escapeHtml(c)}`).join("<br/>");
+      blocks.push(
+        `<table style="width:100%;border-collapse:collapse;margin:10px 0;border:1px solid ${palette.border};">` +
+          `<tr><td style="width:50%;padding:8px 10px;border-right:1px solid ${palette.border};font-size:13px;line-height:1.6;color:${palette.ink};vertical-align:top;"><strong>适用场景</strong><br/>${pros}</td>` +
+          `<td style="width:50%;padding:8px 10px;font-size:13px;line-height:1.6;color:${palette.muted};vertical-align:top;"><strong>避免使用</strong><br/>${cons}</td></tr>` +
+          `</table>`,
+      );
+    }
+    if (page.goldenRule?.trim()) {
+      blocks.push(
+        `<section style="margin:10px 0;padding:10px 14px;background:${palette.surface};border-left:4px solid ${palette.accent};font-size:13.5px;line-height:1.7;color:${palette.ink};"><strong>黄金法则：</strong>${nl2brHtml(page.goldenRule.trim())}</section>`,
+      );
+    }
+    if (page.promptExample?.trim()) {
+      blocks.push(
+        `<section style="margin:10px 0;padding:10px 14px;background:${palette.surface};border:1px solid ${palette.border};border-radius:6px;font-size:12.5px;line-height:1.65;color:${palette.muted};"><strong>试试这个 Prompt：</strong><br/>${nl2brHtml(page.promptExample.trim())}</section>`,
+      );
+    }
   } else if (page.layout === "quote") {
     blocks.push(
       `<section style="margin:14px 0;padding:16px 18px;background:${palette.surface};border-left:4px solid ${palette.accent};border-radius:6px;">` +

@@ -8,6 +8,7 @@
  */
 import { chatComplete } from "../../lib/api-chat";
 import { formatChannelRulesForPrompt, loadChannelRules } from "../creator-ade/channel-rules";
+import { evaluateScriptQuality, type ScriptCriticReport } from "../creator-ade/script-critic";
 import { BUILTIN_COMPLIANCE_RULES } from "../creator-flow/compliance-checker";
 import {
   cleanLocalAiCliches,
@@ -25,13 +26,43 @@ import {
 } from "./editorial-types";
 
 export type EditorialContentKind = "story-news" | "practical-guide";
+export type EditorialTrackKind = "story-news" | "practical-guide" | "tech-cheatsheet";
+
+export interface EditorialTaskRoute {
+  track: EditorialTrackKind;
+  contentKind: EditorialContentKind;
+  needsResearch: boolean;
+  recommendedTheme: EditorialThemeId;
+  stages: string[];
+}
 
 const PRACTICAL_GUIDE_RE =
   /如何|怎么|怎样|攻略|避坑|清单|技巧|方法|教程|测评|推荐|对比|选购|效率|工具|模板|干货|变现|副业|面试|简历|排版|穿搭|食谱|健身/;
+const TECH_CHEATSHEET_RE =
+  /智能体|agent|架构|模式|提示词链|路由器?|并行|编排器|评估器|harness|workflow|算法|框架|速查|源码|工程化|prompt|mcp|rag|llm|claude|api|系统设计|协议/i;
 
 export function detectEditorialContentKind(topic: string, angleTag = ""): EditorialContentKind {
   const combined = `${topic} ${angleTag}`;
-  return PRACTICAL_GUIDE_RE.test(combined) ? "practical-guide" : "story-news";
+  return PRACTICAL_GUIDE_RE.test(combined) || TECH_CHEATSHEET_RE.test(combined)
+    ? "practical-guide"
+    : "story-news";
+}
+
+/**
+ * 轻量任务路由器（图 02 + 图 03）：零额外 LLM 调用，在流程入口确定题材赛道与主题倾向。
+ */
+export function classifyEditorialTaskRoute(topic: string, angleTag = ""): EditorialTaskRoute {
+  const combined = `${topic} ${angleTag}`;
+  const isTech = TECH_CHEATSHEET_RE.test(combined);
+  const contentKind = detectEditorialContentKind(topic, angleTag);
+  const track: EditorialTrackKind = isTech ? "tech-cheatsheet" : contentKind;
+  return {
+    track,
+    contentKind,
+    needsResearch: topic.trim().length >= 4,
+    recommendedTheme: isTech ? "tech-grid" : contentKind === "practical-guide" ? "indigo-porcelain" : "ink-classic",
+    stages: ["route-classify", "research-facts", "draft-blocks", "deslop-160", "eval-opt-loop"],
+  };
 }
 
 export function sanitizeEditorialText(raw: string): string {
@@ -218,7 +249,7 @@ export async function proposeEditorialAngles(
       : "【当前主题属于干货/方法/测评】：请给出 3 个差异化的实用切入角（实操清单 / 反常识对比 / 真实复盘）。",
     "任务：只输出严格 JSON 数组（3 个元素），不要解释文字。",
     "每个元素字段：",
-    '{"id":"a1","tag":"4-8字定位标签","coverTitle":"封面大标题(10-18字,可用\\n换行)","hook":"1句核心看点","summary":"1句说明角度特色","recommendedTheme":"ink-classic|indigo-porcelain|forest-ink|kraft-paper|midnight-ink|swiss-ikb|swiss-lemon|swiss-orange","pageOutline":["页1","页2","页3","页4","页5","页6"]}',
+    '{"id":"a1","tag":"4-8字定位标签","coverTitle":"封面大标题(10-18字,可用\\n换行)","hook":"1句核心看点","summary":"1句说明角度特色","recommendedTheme":"ink-classic|indigo-porcelain|forest-ink|kraft-paper|midnight-ink|swiss-ikb|swiss-lemon|swiss-orange|tech-grid","pageOutline":["页1","页2","页3","页4","页5","页6"]}',
     "严禁出现：的背后是、情绪出口、建议收藏、家人们、绝绝子、全网第一、稳赚。",
   ].join("\n");
 
@@ -290,7 +321,15 @@ export function parseStructuredEditorialBlocks(
     .map((c) => c.trim())
     .filter(Boolean);
 
-  const validLayouts: EditorialLayoutId[] = ["cover", "checklist", "comparison", "evidence", "data", "quote"];
+  const validLayouts: EditorialLayoutId[] = [
+    "cover",
+    "checklist",
+    "comparison",
+    "evidence",
+    "data",
+    "quote",
+    "tech-card",
+  ];
   const now = Date.now();
   const pages: EditorialCardPage[] = [];
 
@@ -302,7 +341,9 @@ export function parseStructuredEditorialBlocks(
     const metrics: Array<{ label: string; valueText: string; percent: number }> = [];
 
     for (const line of lines) {
-      const m = line.match(/^(LAYOUT|KICKER|TITLE|SUBTITLE|BODY|SCENE|FOOTER|LEFT|RIGHT|STAT|STAT_LABEL)\s*[:：]\s*(.*)$/i);
+      const m = line.match(
+        /^(LAYOUT|KICKER|TITLE|SUBTITLE|BODY|SCENE|FOOTER|LEFT|RIGHT|STAT|STAT_LABEL|FLOW|PROS|CONS|RULE|PROMPT)\s*[:：]\s*(.*)$/i,
+      );
       if (m) {
         fields[m[1].toUpperCase()] = m[2].trim();
         continue;
@@ -359,7 +400,26 @@ export function parseStructuredEditorialBlocks(
       imagePath: null,
     };
 
-    if (layout === "comparison" && pairs.length > 0) {
+    if (layout === "tech-card") {
+      page.flowNodes = (fields.FLOW || "")
+        .split(/->|→|>|｜|\|/)
+        .map((s) => sanitizeEditorialText(s))
+        .filter(Boolean)
+        .slice(0, 5);
+      page.prosItems = (fields.PROS || "")
+        .split(/[|｜、;；]/)
+        .map((s) => sanitizeEditorialText(s))
+        .filter(Boolean)
+        .slice(0, 3);
+      page.consItems = (fields.CONS || "")
+        .split(/[|｜、;；]/)
+        .map((s) => sanitizeEditorialText(s))
+        .filter(Boolean)
+        .slice(0, 3);
+      if (fields.RULE) page.goldenRule = sanitizeEditorialText(fields.RULE);
+      if (fields.PROMPT) page.promptExample = sanitizeEditorialText(fields.PROMPT);
+      if (items.length > 0) page.items = items.slice(0, 3);
+    } else if (layout === "comparison" && pairs.length > 0) {
       page.leftHeading = sanitizeEditorialText(fields.LEFT || "常见视角");
       page.rightHeading = sanitizeEditorialText(fields.RIGHT || "现场事实");
       page.comparisons = pairs.slice(0, 4);
@@ -519,18 +579,37 @@ export async function generateEditorialDeckFromAngle(input: {
   opsContext?: string;
   useChannelRules?: boolean;
   autoDeslop?: boolean;
+  autoOptimize?: boolean;
+  researchItems?: TopicResearchItem[];
 }): Promise<{
   deck: EditorialDeck;
   usedFallback: boolean;
   deslopEngine: "ronghua-160" | "llm-deslop" | "local";
+  route: EditorialTaskRoute;
+  qualityLoop: DeckQualityOptimizationResult;
 }> {
   const cleanTopic = input.topic.trim();
-  const kind = detectEditorialContentKind(cleanTopic, input.angle.tag);
+  const route = classifyEditorialTaskRoute(cleanTopic, input.angle.tag);
+  const kind = route.contentKind;
   const channelRulesBlock =
     input.useChannelRules === false ? "" : formatChannelRulesForPrompt(loadChannelRules());
 
   const layoutGuide =
-    kind === "story-news"
+    route.track === "tech-cheatsheet"
+      ? [
+          "【内容定位：极简技术速查卡 / 架构模式 / 系统指南】",
+          "请用 6 页《技术速查单页》(LAYOUT: tech-card) 或封面 + 速查单页推进，打造像素级高收藏架构笔记：",
+          "- PAGE 1 (LAYOUT: cover)：总纲封面大标题 + 1 句直击架构本质的导语 + SCENE（或写 3 个核心维度要点）。",
+          "- PAGE 2 至 PAGE 5 (LAYOUT: tech-card)：每个核心模式/模块独立占 1 页（例如 02 单一智能体、03 路由、04 并行、05 评估器闭环），每页严格带上：",
+          "  FLOW: 节点1 -> 节点2 -> 节点3（3–4 个简短框节点）",
+          "  1–3 条 `- 步骤名：一句话动作`（作为如何运作）",
+          "  PROS: 适用条件1 | 适用条件2 | 适用条件3",
+          "  CONS: 避坑条件1 | 避坑条件2 | 避坑条件3",
+          "  RULE: 一句硬核黄金法则",
+          "  PROMPT: 一段可直接抄走的极简 Prompt 示例",
+          "- PAGE 6 (LAYOUT: quote)：全系列选型金句与总结收尾。",
+        ].join("\n")
+      : kind === "story-news"
       ? [
           "【内容定位：新闻事件 / 人物纪实 / 杂志特稿】",
           "⚠️ 严禁写成教程、攻略、避坑指南、产品方法论！严禁出现「先避坑」「4条标准」「第一步锁定最小目标」「小步复盘迭代」「常见误区 vs 高阶做法」等教程腔！",
@@ -609,31 +688,235 @@ export async function generateEditorialDeckFromAngle(input: {
         angle: input.angle,
       });
       if (parsedBlocks) {
+        let draftDeck = parsedBlocks;
+        let deslopEngine: "ronghua-160" | "llm-deslop" | "local" = "local";
         if (input.autoDeslop !== false && parsedBlocks.postBody.trim().length >= 30) {
           const deslopped = await deslopArticleText(parsedBlocks.postBody).catch(() => ({
             text: sanitizeEditorialText(parsedBlocks.postBody),
             engine: "local" as const,
           }));
-          return {
-            deck: {
-              ...parsedBlocks,
-              postBody: sanitizeEditorialText(deslopped.text),
-            },
-            usedFallback: false,
-            deslopEngine: deslopped.engine,
+          deslopEngine = deslopped.engine;
+          draftDeck = {
+            ...parsedBlocks,
+            postBody: sanitizeEditorialText(deslopped.text),
           };
         }
-        return { deck: parsedBlocks, usedFallback: false, deslopEngine: "local" };
+        const qualityLoop =
+          input.autoOptimize === false
+            ? await runDeckQualityOptimizerLoop(draftDeck, {
+                factSummary: input.factSummary,
+                extraContext: input.extraContext,
+                researchItems: input.researchItems,
+                maxRounds: 0,
+              })
+            : await runDeckQualityOptimizerLoop(draftDeck, {
+                factSummary: input.factSummary,
+                extraContext: input.extraContext,
+                researchItems: input.researchItems,
+                maxRounds: 2,
+              });
+        return {
+          deck: qualityLoop.deck,
+          usedFallback: false,
+          deslopEngine,
+          route,
+          qualityLoop,
+        };
       }
     }
   } catch {
     // fall through to fact-grounded fallback
   }
 
+  const fallbackDeck = buildFactGroundedFallbackDeck(cleanTopic, input.angle, input.factSummary || "");
+  const fallbackAudit = await runDeckQualityOptimizerLoop(fallbackDeck, {
+    factSummary: input.factSummary,
+    extraContext: input.extraContext,
+    researchItems: input.researchItems,
+    maxRounds: 0,
+  });
   return {
-    deck: buildFactGroundedFallbackDeck(cleanTopic, input.angle, input.factSummary || ""),
+    deck: fallbackDeck,
     usedFallback: true,
     deslopEngine: "local",
+    route,
+    qualityLoop: fallbackAudit,
+  };
+}
+
+export interface DeckQualityOptimizationResult {
+  deck: EditorialDeck;
+  initialScore: number;
+  finalScore: number;
+  roundsRun: number;
+  improved: boolean;
+  unresolvedIssues: string[];
+  initialReport: ScriptCriticReport;
+  finalReport: ScriptCriticReport;
+  grounding: EditorialFactGroundingReport;
+}
+
+function auditEditorialDeckDraft(
+  deck: EditorialDeck,
+  opts: {
+    factSummary?: string;
+    extraContext?: string;
+    researchItems?: TopicResearchItem[];
+    extraForbiddenWords: string[];
+    minScore: number;
+  },
+) {
+  const report = evaluateScriptQuality({
+    article: [deck.postTitle, deck.postBody].filter(Boolean).join("\n"),
+    researchFacts: opts.researchItems,
+    extraForbiddenWords: opts.extraForbiddenWords,
+  });
+  const grounding = verifyDeckFactGrounding(deck, opts.factSummary || "", opts.extraContext || "");
+  const issues: string[] = [];
+  if (report.overallScore < opts.minScore) {
+    issues.push(`当前总分 ${report.overallScore}/100（目标 ≥${opts.minScore}）`);
+    for (const s of report.suggestions.slice(0, 3)) issues.push(s);
+  }
+  if (grounding.ungroundedClaims.length > 0) {
+    issues.push(
+      `存在未经查证核实的具体数值（${grounding.ungroundedClaims.slice(0, 4).join("、")}），请改为查证资料中的真实事实或保守表述，绝不编造数字。`,
+    );
+  }
+  if (report.flaggedWords.length > 0) {
+    issues.push(`残余敏感词/AI套话：${report.flaggedWords.slice(0, 5).join("、")}，请彻底移除。`);
+  }
+  if ((deck.postTitle || "").trim().length > 22) {
+    issues.push("标题超过 22 字，请压精炼至 12–20 字强钩子标题。");
+  }
+  return { report, grounding, issues };
+}
+
+/**
+ * 图 06 评估器-优化器有界闭环：
+ * 以确定性四维体检 + 事实锚点核验充当 Evaluator，未过阈值则携具体扣分项调模型修正（最多 maxRounds 轮）。
+ */
+export async function runDeckQualityOptimizerLoop(
+  deck: EditorialDeck,
+  options?: {
+    factSummary?: string;
+    extraContext?: string;
+    researchItems?: TopicResearchItem[];
+    minScore?: number;
+    maxRounds?: number;
+  },
+): Promise<DeckQualityOptimizationResult> {
+  const minScore = options?.minScore ?? 78;
+  const maxRounds = Math.max(0, Math.min(3, options?.maxRounds ?? 2));
+  const extraForbiddenWords = loadChannelRules().forbiddenWords;
+  const auditOpts = {
+    factSummary: options?.factSummary,
+    extraContext: options?.extraContext,
+    researchItems: options?.researchItems,
+    extraForbiddenWords,
+    minScore,
+  };
+
+  const initialAudit = auditEditorialDeckDraft(deck, auditOpts);
+  let curDeck = deck;
+  let curAudit = initialAudit;
+  let roundsRun = 0;
+
+  if (maxRounds === 0 || curAudit.issues.length === 0) {
+    return {
+      deck: curDeck,
+      initialScore: initialAudit.report.overallScore,
+      finalScore: curAudit.report.overallScore,
+      roundsRun: 0,
+      improved: false,
+      unresolvedIssues: curAudit.issues,
+      initialReport: initialAudit.report,
+      finalReport: curAudit.report,
+      grounding: curAudit.grounding,
+    };
+  }
+
+  for (let round = 1; round <= maxRounds; round += 1) {
+    if (curAudit.issues.length === 0) break;
+    roundsRun = round;
+
+    let candidate: EditorialDeck | null = null;
+    try {
+      const sys = [
+        "你是顶刊执行主编（Evaluator-Optimizer 中的精准修订器）。",
+        "任务：严格针对下方 <evaluator_feedback> 列出的具体扣分项做精准修改，保留原文真实经历、观点逻辑与已核实数字，严禁增加新套话或编造任何数值。",
+        "只输出严格 JSON（不要代码块和解释）：",
+        '{"postTitle":"12-20字精炼强钩子标题","postBody":"优化后的完整正文(120-260字，自然克制人话)","coverTitle":"第1页封面主标题(可\\n换行)","coverSubtitle":"第1页导语(15-30字)"}',
+      ].join("\n");
+      const user = [
+        `主题：${curDeck.topic}`,
+        `<draft>\n标题：${curDeck.postTitle}\n封面主标：${curDeck.pages[0]?.title ?? ""}\n封面导语：${curDeck.pages[0]?.subtitle ?? ""}\n正文：\n${curDeck.postBody}\n</draft>`,
+        `<evaluator_feedback>\n${curAudit.issues.map((item, i) => `${i + 1}. ${item}`).join("\n")}\n</evaluator_feedback>`,
+        options?.factSummary?.trim() ? `<verified_facts>\n${options.factSummary.trim().slice(0, 900)}\n</verified_facts>` : "",
+      ]
+        .filter(Boolean)
+        .join("\n\n");
+      const reply = await chatComplete(user, sys);
+      const jsonStr = reply?.text ? extractJsonBlock(reply.text) : null;
+      if (jsonStr) {
+        const parsed = JSON.parse(jsonStr) as Record<string, unknown>;
+        const nextPostBody = sanitizeEditorialText(String(parsed.postBody || curDeck.postBody));
+        const nextPostTitle = sanitizeEditorialText(String(parsed.postTitle || curDeck.postTitle)).slice(0, 22);
+        const nextCoverTitle = sanitizeEditorialText(String(parsed.coverTitle || curDeck.pages[0]?.title || ""));
+        const nextCoverSubtitle = sanitizeEditorialText(String(parsed.coverSubtitle || curDeck.pages[0]?.subtitle || ""));
+        candidate = {
+          ...curDeck,
+          postTitle: nextPostTitle || curDeck.postTitle,
+          postBody: nextPostBody.length >= 40 ? nextPostBody : curDeck.postBody,
+          pages: curDeck.pages.map((p, idx) =>
+            idx === 0
+              ? {
+                  ...p,
+                  title: nextCoverTitle || p.title,
+                  subtitle: nextCoverSubtitle || p.subtitle,
+                }
+              : p,
+          ),
+          updatedAt: Date.now(),
+        };
+      }
+    } catch {
+      // fall through to deterministic local cleanup below
+    }
+
+    if (!candidate) {
+      const cleanedBody = sanitizeEditorialText(curDeck.postBody);
+      const cleanedTitle = sanitizeEditorialText(curDeck.postTitle).slice(0, 22);
+      candidate = {
+        ...curDeck,
+        postTitle: cleanedTitle || curDeck.postTitle,
+        postBody: cleanedBody,
+        updatedAt: Date.now(),
+      };
+    }
+
+    const nextAudit = auditEditorialDeckDraft(candidate, auditOpts);
+    const fewerIssues = nextAudit.issues.length < curAudit.issues.length;
+    const higherScore = nextAudit.report.overallScore > curAudit.report.overallScore;
+    const saferGrounding =
+      nextAudit.grounding.ungroundedClaims.length < curAudit.grounding.ungroundedClaims.length;
+    if (higherScore || fewerIssues || saferGrounding) {
+      curDeck = candidate;
+      curAudit = nextAudit;
+    } else {
+      break;
+    }
+  }
+
+  return {
+    deck: curDeck,
+    initialScore: initialAudit.report.overallScore,
+    finalScore: curAudit.report.overallScore,
+    roundsRun,
+    improved: curDeck !== deck,
+    unresolvedIssues: curAudit.issues,
+    initialReport: initialAudit.report,
+    finalReport: curAudit.report,
+    grounding: curAudit.grounding,
   };
 }
 

@@ -93,8 +93,23 @@ function drawBackground(ctx: CanvasRenderingContext2D, theme: EditorialTheme) {
     ctx.fillRect(0, 0, OUT_W, OUT_H);
   }
 
-  // 轻细纸纹点阵
-  if (theme.mode === "editorial") {
+  // 轻细纸纹点阵或极简工程网格
+  if (theme.id === "tech-grid") {
+    ctx.strokeStyle = "rgba(22,23,26,0.045)";
+    ctx.lineWidth = 1;
+    for (let x = 0; x <= OUT_W; x += 32) {
+      ctx.beginPath();
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x, OUT_H);
+      ctx.stroke();
+    }
+    for (let y = 0; y <= OUT_H; y += 32) {
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(OUT_W, y);
+      ctx.stroke();
+    }
+  } else if (theme.mode === "editorial") {
     ctx.fillStyle = theme.dark ? "rgba(255,244,214,0.04)" : "rgba(10,10,11,0.03)";
     for (let y = 16; y < OUT_H; y += 24) {
       for (let x = 16; x < OUT_W; x += 24) {
@@ -475,6 +490,179 @@ export async function renderEditorialPageToDataUrl(input: {
       ctx.fillStyle = theme.muted;
       wrapLines(ctx, it.detail, colW, 3).forEach((l, li) => ctx.fillText(l, cx, y + 40 + li * 36));
     });
+  } else if (page.layout === "tech-card") {
+    const idxLabel = String(pageIndex + 1).padStart(2, "0");
+    ctx.font = `700 72px ${monoFont}`;
+    ctx.fillStyle = theme.muted;
+    ctx.fillText(idxLabel, PAD_X, y - 6);
+    const idxOffset = 108;
+
+    ctx.font = `700 48px ${displayFont}`;
+    ctx.fillStyle = theme.ink;
+    const tLines = wrapLines(ctx, page.title, contentW - idxOffset, 2);
+    tLines.forEach((line, li) => ctx.fillText(line, PAD_X + idxOffset, y + li * 58));
+    y += Math.max(66, tLines.length * 58 + 6);
+
+    if (page.subtitle) {
+      ctx.font = `500 24px ${bodyFont}`;
+      ctx.fillStyle = theme.muted;
+      const subLines = wrapLines(ctx, page.subtitle, contentW - idxOffset, 2);
+      subLines.forEach((line, li) => ctx.fillText(line, PAD_X + idxOffset, y + li * 34));
+      y += subLines.length * 34 + 24;
+    } else {
+      y += 18;
+    }
+
+    // 流程图框
+    const flowNodes = (page.flowNodes ?? []).slice(0, 5);
+    if (flowNodes.length > 0) {
+      const boxH = 148;
+      ctx.fillStyle = theme.paperAlt;
+      ctx.fillRect(PAD_X, y, contentW, boxH);
+      ctx.strokeStyle = theme.line;
+      ctx.lineWidth = 2;
+      ctx.strokeRect(PAD_X, y, contentW, boxH);
+
+      ctx.font = `600 20px ${bodyFont}`;
+      ctx.fillStyle = theme.muted;
+      ctx.fillText("模式示意", PAD_X + 24, y + 18);
+
+      const innerW = contentW - 48;
+      const arrowGap = 32;
+      const nodeW = Math.floor((innerW - arrowGap * Math.max(0, flowNodes.length - 1)) / flowNodes.length);
+      const nodeY = y + 58;
+      const nodeH = 62;
+      flowNodes.forEach((node, ni) => {
+        const nx = PAD_X + 24 + ni * (nodeW + arrowGap);
+        const isEdge = ni === 0 || ni === flowNodes.length - 1;
+        ctx.fillStyle = isEdge ? theme.paper : theme.accentSoft;
+        ctx.fillRect(nx, nodeY, nodeW, nodeH);
+        ctx.strokeStyle = theme.line;
+        ctx.lineWidth = 2;
+        ctx.strokeRect(nx, nodeY, nodeW, nodeH);
+
+        ctx.font = `600 21px ${bodyFont}`;
+        ctx.fillStyle = theme.ink;
+        const label = node.slice(0, 10);
+        const lw = ctx.measureText(label).width;
+        ctx.fillText(label, nx + Math.max(8, (nodeW - lw) / 2), nodeY + 20);
+
+        if (ni < flowNodes.length - 1) {
+          const ax1 = nx + nodeW + 4;
+          const ax2 = nx + nodeW + arrowGap - 4;
+          const ay = nodeY + nodeH / 2;
+          ctx.strokeStyle = theme.muted;
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(ax1, ay);
+          ctx.lineTo(ax2, ay);
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.moveTo(ax2 - 8, ay - 6);
+          ctx.lineTo(ax2, ay);
+          ctx.lineTo(ax2 - 8, ay + 6);
+          ctx.stroke();
+        }
+      });
+      y += boxH + 28;
+    }
+
+    // 如何运作 1-2-3
+    const steps = (page.items ?? []).slice(0, 3);
+    if (steps.length > 0) {
+      ctx.font = `700 22px ${bodyFont}`;
+      ctx.fillStyle = theme.muted;
+      ctx.fillText("— 如何运作", PAD_X, y);
+      y += 38;
+      for (let si = 0; si < steps.length; si += 1) {
+        const it = steps[si];
+        ctx.fillStyle = theme.accent;
+        ctx.fillRect(PAD_X, y + 2, 30, 30);
+        ctx.font = `700 20px ${monoFont}`;
+        ctx.fillStyle = theme.accentOn;
+        ctx.fillText(String(si + 1), PAD_X + 9, y + 6);
+
+        ctx.font = `700 23px ${bodyFont}`;
+        ctx.fillStyle = theme.ink;
+        const head = `${it.title}：`;
+        ctx.fillText(head, PAD_X + 44, y + 4);
+        const headW = ctx.measureText(head).width;
+        ctx.font = `400 23px ${bodyFont}`;
+        ctx.fillStyle = theme.muted;
+        ctx.fillText(it.detail.slice(0, 34), PAD_X + 44 + Math.min(headW, 240), y + 4);
+        y += 48;
+      }
+      y += 14;
+    }
+
+    // 适用场景 vs 避免使用
+    const pros = (page.prosItems ?? []).slice(0, 3);
+    const cons = (page.consItems ?? []).slice(0, 3);
+    if (pros.length > 0 || cons.length > 0) {
+      ctx.strokeStyle = theme.line;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(PAD_X, y);
+      ctx.lineTo(OUT_W - PAD_X, y);
+      ctx.stroke();
+      y += 22;
+
+      const halfW = (contentW - 40) / 2;
+      ctx.font = `700 22px ${bodyFont}`;
+      ctx.fillStyle = theme.muted;
+      ctx.fillText("— 适用场景", PAD_X, y);
+      ctx.fillText("— 避免使用", PAD_X + halfW + 40, y);
+      y += 36;
+
+      const rows = Math.max(pros.length, cons.length);
+      for (let ri = 0; ri < rows; ri += 1) {
+        if (pros[ri]) {
+          ctx.font = `500 22px ${bodyFont}`;
+          ctx.fillStyle = theme.ink;
+          ctx.fillText(`✓ ${pros[ri].slice(0, 18)}`, PAD_X, y);
+        }
+        if (cons[ri]) {
+          ctx.font = `400 22px ${bodyFont}`;
+          ctx.fillStyle = theme.muted;
+          ctx.fillText(`× ${cons[ri].slice(0, 18)}`, PAD_X + halfW + 40, y);
+        }
+        y += 38;
+      }
+      y += 16;
+    }
+
+    // 黄金法则
+    if (page.goldenRule && y < footerLineY - 190) {
+      const ruleLines = wrapLines(ctx, `黄金法则 · ${page.goldenRule}`, contentW - 52, 2);
+      const ruleH = 26 + ruleLines.length * 36;
+      ctx.fillStyle = theme.paperAlt;
+      ctx.fillRect(PAD_X, y, contentW, ruleH);
+      ctx.fillStyle = theme.accent;
+      ctx.fillRect(PAD_X, y, 6, ruleH);
+      ctx.font = `500 22px ${bodyFont}`;
+      ctx.fillStyle = theme.ink;
+      ruleLines.forEach((l, li) => ctx.fillText(l, PAD_X + 26, y + 16 + li * 36));
+      y += ruleH + 20;
+    }
+
+    // Prompt 示范框
+    if (page.promptExample && y < footerLineY - 96) {
+      const pLines = wrapLines(ctx, page.promptExample, contentW - 48, 2);
+      const pH = Math.min(footerLineY - y - 16, 56 + pLines.length * 32);
+      if (pH >= 74) {
+        ctx.fillStyle = theme.paperAlt;
+        ctx.fillRect(PAD_X, y, contentW, pH);
+        ctx.strokeStyle = theme.line;
+        ctx.lineWidth = 2;
+        ctx.strokeRect(PAD_X, y, contentW, pH);
+        ctx.font = `700 20px ${bodyFont}`;
+        ctx.fillStyle = theme.ink;
+        ctx.fillText("试试这个 Prompt", PAD_X + 24, y + 16);
+        ctx.font = `400 21px ${monoFont}`;
+        ctx.fillStyle = theme.muted;
+        pLines.forEach((l, li) => ctx.fillText(l, PAD_X + 24, y + 50 + li * 32));
+      }
+    }
   } else {
     // quote / handraw-full (fallback without image)
     y = loadedImg ? headerLineY + 72 : headerLineY + 220;
