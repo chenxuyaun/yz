@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { AnimatePresence, motion } from "motion/react";
 import { ArrowRight, Loader2, MessageSquareText, Sparkles, X } from "lucide-react";
 import { chatComplete } from "../../../lib/api-chat";
 import { listOpsRecords } from "../../../redesign/ops-analytics/ops-analytics-store";
@@ -6,6 +7,7 @@ import {
   formatRecordInlineBadge,
   type OpsAnalyticsRecord,
 } from "../../../redesign/ops-analytics/ops-analytics-types";
+import { BACKDROP_TRANSITION, DIALOG_SPRING } from "../../../redesign/utils/tactile-motion";
 import type { TopicHandoffContext } from "../types/topic";
 
 export interface CommentSequelProposal {
@@ -154,8 +156,6 @@ export function CommentSequelDialog({ open, onClose, onStartEditorial }: Props) 
     void listOpsRecords().then(setOpsRecords);
   }, [open]);
 
-  if (!open) return null;
-
   const handleSelectOpsRecord = (id: string) => {
     setSelectedRecordId(id);
     const rec = opsRecords.find((r) => r.id === id);
@@ -204,64 +204,76 @@ export function CommentSequelDialog({ open, onClose, onStartEditorial }: Props) 
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 grid place-items-center bg-black/35 p-4 backdrop-blur-[1px]"
-      onClick={onClose}
-    >
-      <div
-        className="flex max-h-[88vh] w-full max-w-[680px] flex-col overflow-hidden rounded-2xl border border-[#E7E3DA] bg-[#F7F5F1] text-[#17191D] shadow-2xl"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <header className="flex items-center justify-between border-b border-[#E7E3DA] bg-white px-5 py-4">
-          <div className="flex items-center gap-2">
-            <MessageSquareText className="h-4.5 w-4.5 text-[#FF7545]" />
-            <div>
-              <h2 className="text-[15.5px] font-bold">评论区挖续篇（L3 反馈闭环）</h2>
-              <p className="text-[11.5px] text-[#777B83]">
-                粘贴公众号或小红书评论区的真实留言，AI 提炼读者最想看的下一篇续集，直接送去图文工坊
-              </p>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="grid h-8 w-8 place-items-center rounded-lg text-[#777B83] hover:bg-[#F3EFE8] hover:text-[#17191D]"
-            aria-label="关闭评论区挖续篇弹窗"
+    <AnimatePresence>
+      {open && (
+        <motion.div
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={BACKDROP_TRANSITION}
+          className="fixed inset-0 z-50 grid place-items-center bg-[#17191D]/28 p-4 backdrop-blur-[2px]"
+          onClick={onClose}
+        >
+          <motion.div
+            initial={{ opacity: 0, scale: 0.96, y: 10 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.96, y: 8 }}
+            transition={DIALOG_SPRING}
+            className="tactile-dialog flex max-h-[88vh] w-full max-w-[680px] flex-col overflow-hidden text-[#17191D]"
+            onClick={(e) => e.stopPropagation()}
           >
-            <X className="h-4 w-4" />
-          </button>
-        </header>
-
-        <div className="min-h-0 flex-1 space-y-3.5 overflow-y-auto p-5">
-          {opsRecords.length > 0 && (
-            <label className="block space-y-1">
-              <span className="text-[11.5px] font-medium text-[#525866]">
-                从已复盘的高表现文章快速选一篇（可选）
-              </span>
-              <select
-                value={selectedRecordId}
-                onChange={(e) => handleSelectOpsRecord(e.target.value)}
-                className="h-9 w-full rounded-xl border border-[#E5E2DB] bg-white px-3 text-[12px] text-[#17191D]"
+            <header className="flex items-start justify-between gap-3 border-b border-black/[0.06] bg-white px-6 py-5">
+              <div className="flex items-start gap-3">
+                <span className="grid h-10 w-10 shrink-0 place-items-center rounded-[12px] bg-[#F5F4F1] text-[#17191D]">
+                  <MessageSquareText className="h-4.5 w-4.5" strokeWidth={1.7} />
+                </span>
+                <div>
+                  <h2 className="text-[16px] font-bold tracking-[-0.015em]">评论区挖续篇</h2>
+                  <p className="mt-0.5 text-[12px] text-[#777B83]">
+                    粘贴公众号或小红书评论区真实留言，提炼读者最想看的下一篇续集
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={onClose}
+                className="tactile-press grid h-8 w-8 place-items-center rounded-xl text-[#777B83] hover:bg-[#F5F4F1] hover:text-[#17191D]"
+                aria-label="关闭评论区挖续篇弹窗"
               >
-                <option value="">手动输入任意文章标题…</option>
-                {opsRecords.slice(0, 20).map((r) => (
-                  <option key={r.id} value={r.id}>
-                    {r.title.slice(0, 32)} · {formatRecordInlineBadge(r)}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
+                <X className="h-4 w-4" />
+              </button>
+            </header>
 
-          <label className="block space-y-1">
-            <span className="text-[11.5px] font-medium text-[#525866]">原文章 / 笔记标题</span>
-            <input
-              value={postTitle}
-              onChange={(e) => setPostTitle(e.target.value)}
-              placeholder="例如：黑龙江漠河零下40度实拍 / 35岁一人公司账本"
-              className="h-9 w-full rounded-xl border border-[#E5E2DB] bg-white px-3 text-[12.5px] outline-none focus:border-[#17191D]"
-            />
-          </label>
+            <div className="min-h-0 flex-1 space-y-3.5 overflow-y-auto bg-[#FAF9F7] p-6">
+              {opsRecords.length > 0 && (
+                <label className="block space-y-1">
+                  <span className="text-[11.5px] font-medium text-[#525866]">
+                    从已复盘的高表现文章快速选一篇（可选）
+                  </span>
+                  <select
+                    value={selectedRecordId}
+                    onChange={(e) => handleSelectOpsRecord(e.target.value)}
+                    className="tactile-input h-10 w-full rounded-[12px] border border-black/[0.08] bg-white px-3 text-[12.5px] text-[#17191D]"
+                  >
+                    <option value="">手动输入任意文章标题…</option>
+                    {opsRecords.slice(0, 20).map((r) => (
+                      <option key={r.id} value={r.id}>
+                        {r.title.slice(0, 32)} · {formatRecordInlineBadge(r)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+
+              <label className="block space-y-1">
+                <span className="text-[11.5px] font-medium text-[#525866]">原文章 / 笔记标题</span>
+                <input
+                  value={postTitle}
+                  onChange={(e) => setPostTitle(e.target.value)}
+                  placeholder="例如：黑龙江漠河零下40度实拍 / 35岁一人公司账本"
+                  className="tactile-input h-10 w-full rounded-[12px] border border-black/[0.08] bg-white px-3.5 text-[13px]"
+                />
+              </label>
 
           <label className="block space-y-1">
             <span className="text-[11.5px] font-medium text-[#525866]">
@@ -272,7 +284,7 @@ export function CommentSequelDialog({ open, onClose, onStartEditorial }: Props) 
               value={commentsInput}
               onChange={(e) => setCommentsInput(e.target.value)}
               placeholder={"直接把高赞评论粘进来，例如：\n1. 请问手机在零下40度怎么防止自动关机？\n2. 普通人过去玩三天预算大概要多少？\n3. 感觉滤镜有点重，想看当地人真实日常开销"}
-              className="w-full rounded-xl border border-[#E5E2DB] bg-white p-3 text-[12px] leading-relaxed outline-none focus:border-[#17191D]"
+              className="tactile-input w-full rounded-[14px] border border-black/[0.08] bg-white p-3.5 text-[12.5px] leading-relaxed"
             />
           </label>
 
@@ -281,59 +293,69 @@ export function CommentSequelDialog({ open, onClose, onStartEditorial }: Props) 
               type="button"
               disabled={mining || !commentsInput.trim()}
               onClick={() => { void handleMine(); }}
-              className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[#17191D] px-4 text-[12.5px] font-semibold text-white hover:opacity-90 disabled:opacity-45"
+              className="tactile-press inline-flex h-10 items-center gap-1.5 rounded-[12px] bg-[#17191D] px-4.5 text-[12.5px] font-semibold text-white shadow-[0_2px_10px_rgba(23,25,29,0.16)] hover:bg-[#24272D] disabled:opacity-45"
             >
               {mining ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4 text-[#FF7545]" />}
               <span>{mining ? "正在提炼读者痛点…" : "提炼读者痛点并生成续篇选题"}</span>
             </button>
           </div>
 
-          {result && (
-            <div className="space-y-3 rounded-2xl border border-[#E5E2DB] bg-white p-4">
-              <div>
-                <div className="text-[12px] font-semibold text-[#17191D]">
-                  评论区最核心的读者追问
+          <AnimatePresence>
+            {result && (
+              <motion.div
+                initial={{ opacity: 0, y: 8, scale: 0.985 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: 4 }}
+                transition={DIALOG_SPRING}
+                className="tactile-card space-y-3 rounded-[18px] p-4"
+              >
+                <div>
+                  <div className="text-[12px] font-semibold text-[#17191D]">
+                    评论区最核心的读者追问
+                  </div>
+                  <ul className="mt-1.5 space-y-1 text-[12px] text-[#525866]">
+                    {result.painPoints.map((p, idx) => (
+                      <li key={idx}>• {p}</li>
+                    ))}
+                  </ul>
                 </div>
-                <ul className="mt-1.5 space-y-1 text-[12px] text-[#525866]">
-                  {result.painPoints.map((p, idx) => (
-                    <li key={idx}>• {p}</li>
-                  ))}
-                </ul>
-              </div>
 
-              <div className="space-y-2 border-t border-[#F0ECE4] pt-3">
-                <div className="text-[12px] font-semibold text-[#17191D]">
-                  点选一个续篇选题，直接带评论素材进入图文工坊：
-                </div>
-                {result.sequels.map((seq, idx) => (
-                  <button
-                    key={idx}
-                    type="button"
-                    onClick={() => handleLaunchSequel(seq)}
-                    className="group flex w-full items-center justify-between gap-3 rounded-xl border border-[#E7E3DA] bg-[#FAF8F4] p-3 text-left transition hover:border-[#17191D] hover:bg-white"
-                  >
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="shrink-0 whitespace-nowrap rounded-full bg-[#FFF0E8] px-2 py-0.5 text-[10.5px] font-semibold text-[#C84A1E]">
-                          {seq.angle}
-                        </span>
-                        <span className="text-[13px] font-bold leading-snug text-[#17191D]">
-                          {seq.title}
-                        </span>
+                <div className="space-y-2 border-t border-black/[0.06] pt-3">
+                  <div className="text-[12px] font-semibold text-[#17191D]">
+                    点选一个续篇选题，直接带评论素材进入图文工坊：
+                  </div>
+                  {result.sequels.map((seq, idx) => (
+                    <button
+                      key={idx}
+                      type="button"
+                      onClick={() => handleLaunchSequel(seq)}
+                      className="tactile-press group flex w-full items-center justify-between gap-3 rounded-[14px] border border-black/[0.07] bg-[#FAF9F7] p-3 text-left hover:border-[#17191D]/30 hover:bg-white"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="shrink-0 whitespace-nowrap rounded-full bg-[#FFF0E8] px-2 py-0.5 text-[10.5px] font-semibold text-[#C84A1E]">
+                            {seq.angle}
+                          </span>
+                          <span className="text-[13px] font-bold leading-snug text-[#17191D]">
+                            {seq.title}
+                          </span>
+                        </div>
+                        <p className="mt-1 text-[11.5px] leading-relaxed text-[#616672]">{seq.hook}</p>
                       </div>
-                      <p className="mt-1 text-[11.5px] leading-relaxed text-[#616672]">{seq.hook}</p>
-                    </div>
-                    <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg bg-[#17191D] px-2.5 py-1.5 text-[11.5px] font-medium text-white">
-                      去做图文
-                      <ArrowRight className="h-3.5 w-3.5" />
-                    </span>
-                  </button>
-                ))}
-              </div>
+                      <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-[10px] bg-[#17191D] px-2.5 py-1.5 text-[11.5px] font-medium text-white">
+                        去做图文
+                        <ArrowRight className="h-3.5 w-3.5" />
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
             </div>
-          )}
-        </div>
-      </div>
-    </div>
+          </motion.div>
+        </motion.div>
+      )}
+    </AnimatePresence>
   );
 }

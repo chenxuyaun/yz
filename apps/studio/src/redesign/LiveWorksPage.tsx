@@ -300,12 +300,12 @@ export function LiveWorksPage({
               setOpsDrawerTab("overview");
               setOpsDrawerOpen(true);
             }}
-            className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[#FF7545]/45 bg-[#FFF6F2] px-3.5 text-[12.5px] font-medium text-[#C84A1E] transition hover:bg-[#FFECE4]"
+            className="tactile-press inline-flex h-9 items-center gap-1.5 rounded-xl border border-[#FF7545]/45 bg-[#FFF6F2] px-3.5 text-[12.5px] font-medium text-[#C84A1E] hover:bg-[#FFECE4]"
           >
             <BarChart3 className="h-3.5 w-3.5" />
             运营复盘
             {opsRecords.length > 0 && (
-              <span className="rounded-full bg-[#FF7545] px-1.5 py-0.2 text-[10px] font-bold text-white">
+              <span className="tabular-nums-strict rounded-full bg-[#FF7545] px-1.5 py-0.2 text-[10px] font-bold text-white">
                 {opsRecords.length}
               </span>
             )}
@@ -394,7 +394,7 @@ export function LiveWorksPage({
                     <article
                       key={deckItem.id}
                       onClick={() => onOpenEditorialDeck?.(deckItem.id)}
-                      className="group flex cursor-pointer flex-col overflow-hidden rounded-2xl border border-[#E9E6E0] bg-white p-3 transition-all hover:border-[#17191D] hover:shadow-sm"
+                      className="tactile-card tactile-press group flex cursor-pointer flex-col overflow-hidden rounded-[20px] p-3.5 hover:-translate-y-0.5"
                     >
                       <div className="flex items-start gap-3">
                         <div className="pointer-events-none shrink-0 overflow-hidden rounded-md">

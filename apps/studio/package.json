@@ -38,6 +38,7 @@
     "docx": "^9.16.0",
     "konva": "^10.9.1",
     "lucide-react": "^1.69.0",
+    "motion": "^15.0.2",
     "pptxgenjs": "4.0.1",
     "radix-ui": "^1.8.1",
     "react": "^19.3.1",

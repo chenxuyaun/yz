@@ -1,7 +1,9 @@
 import { useState } from "react";
+import { motion } from "motion/react";
 import { Icon } from "./Icon";
 import { Film, Play, Settings } from "lucide-react";
 import type { Project, ViewKey } from "../types";
+import { TACTILE_SPRING } from "../utils/tactile-motion";
 import yuncaiLogo from "../../assets/yuncai-logo.jpg";
 
 function ThreadCoverThumbnail({ project, running }: { project: Project; running: boolean }) {
@@ -121,7 +123,7 @@ export function Sidebar({
         </div>
       </div>
 
-      {/* 4 步直线主导航 */}
+      {/* 4 步直线主导航（共享 layoutId 弹性滑块 + 触感按压阻尼） */}
       <nav className="relative space-y-1 px-3">
         {navItems.map((n) => {
           const active = view === n.key;
@@ -132,30 +134,40 @@ export function Sidebar({
               onClick={() => available && setView(n.key)}
               disabled={!available}
               title={available ? undefined : `${n.label}暂未启用`}
-              className={`group relative flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-left text-[14px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-45 ${
+              className={`tactile-press group relative flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-left text-[14px] font-medium disabled:cursor-not-allowed disabled:opacity-45 ${
                 active
-                  ? "brush-active bg-[#17191D] text-white shadow-sm"
-                  : "text-slate-600 hover:bg-slate-200/65 hover:text-[#17191D]"
+                  ? "text-white"
+                  : "text-slate-600 hover:bg-slate-200/55 hover:text-[#17191D]"
               }`}
             >
               {active && (
-                <span
+                <motion.span
+                  layoutId="sidebar-nav-pill"
+                  transition={TACTILE_SPRING}
                   aria-hidden="true"
-                  className="absolute left-1.5 top-2 bottom-2 w-[3px] rounded-full bg-[#FF7545]"
+                  className="pointer-events-none absolute inset-0 rounded-xl bg-[#17191D] shadow-[0_2px_10px_rgba(23,25,29,0.16)]"
+                />
+              )}
+              {active && (
+                <motion.span
+                  layoutId="sidebar-nav-accent"
+                  transition={TACTILE_SPRING}
+                  aria-hidden="true"
+                  className="pointer-events-none absolute left-1.5 top-2 bottom-2 z-10 w-[3px] rounded-full bg-[#FF7545]"
                 />
               )}
               <span
-                className={`font-mono text-[11px] font-semibold ${
+                className={`relative z-10 font-mono text-[11px] font-semibold tabular-nums-strict ${
                   active ? "text-white/70" : "text-slate-400"
                 }`}
               >
                 {n.step}
               </span>
-              <Icon name={n.icon} className="h-[18px] w-[18px] shrink-0" stroke={1.6} />
-              <span className="tracking-wide">{n.label}</span>
+              <Icon name={n.icon} className="relative z-10 h-[18px] w-[18px] shrink-0" stroke={1.6} />
+              <span className="relative z-10 tracking-wide">{n.label}</span>
               {n.key === "works" && worksCount !== undefined && worksCount !== null && (
                 <span
-                  className={`mono ml-auto rounded-full px-2 py-0.5 text-[10px] ${
+                  className={`mono tabular-nums-strict relative z-10 ml-auto rounded-full px-2 py-0.5 text-[10px] ${
                     active ? "bg-white/20 text-white" : "bg-slate-200/80 text-slate-600"
                   }`}
                 >

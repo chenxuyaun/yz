@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { AnimatePresence, motion } from "motion/react";
 import {
   AlertCircle,
   ArrowRight,
@@ -12,6 +13,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
+import { BACKDROP_TRANSITION, DRAWER_SPRING } from "../../../redesign/utils/tactile-motion";
 import { formatAnalysisAsMarkdown } from "../services/topicAnalysisService";
 import type { Topic } from "../types/topic";
 import { formatFavoriteRatio, formatMetricCount, formatRelativeDate } from "../utils/formatMetrics";
@@ -37,10 +39,8 @@ export function TopicDetailDrawer({
 }: Props) {
   const [copied, setCopied] = useState(false);
 
-  if (!topic) return null;
-
-  const ratioLabel = formatFavoriteRatio(topic.favoriteRatio);
-  const analysis = topic.analysis;
+  const ratioLabel = topic ? formatFavoriteRatio(topic.favoriteRatio) : null;
+  const analysis = topic?.analysis;
 
   async function handleCopyAnalysis() {
     if (!topic || !analysis) return;
@@ -54,15 +54,27 @@ export function TopicDetailDrawer({
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end">
-      {/* 半透明遮罩 */}
-      <div
-        className="absolute inset-0 bg-[#17191D]/25 backdrop-blur-[1px]"
-        onClick={onClose}
-      />
+    <AnimatePresence>
+      {topic && (
+        <div className="fixed inset-0 z-50 flex justify-end">
+          {/* 半透明呼吸遮罩 */}
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={BACKDROP_TRANSITION}
+            className="absolute inset-0 bg-[#17191D]/22 backdrop-blur-[2px]"
+            onClick={onClose}
+          />
 
-      {/* 右侧详情与智能拆解抽屉 */}
-      <aside className="relative z-10 flex h-full w-full max-w-[540px] flex-col border-l border-[#E9E6E0] bg-white text-[#17191D] shadow-[-16px_0_48px_rgba(23,25,29,0.10)]">
+          {/* 右侧详情与智能拆解抽屉（高阻尼弹簧滑入） */}
+          <motion.aside
+            initial={{ x: 48, opacity: 0 }}
+            animate={{ x: 0, opacity: 1 }}
+            exit={{ x: 48, opacity: 0 }}
+            transition={DRAWER_SPRING}
+            className="tactile-drawer relative z-10 flex h-full w-full max-w-[540px] flex-col text-[#17191D]"
+          >
         {/* 顶栏 */}
         <div className="flex shrink-0 items-center justify-between border-b border-[#E9E6E0] px-6 py-4">
           <div className="flex items-center gap-2">
@@ -356,13 +368,15 @@ export function TopicDetailDrawer({
               onMakeShortVideo(topic);
               onClose();
             }}
-            className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-xl bg-[#17191D] px-5 text-[13px] font-medium text-white hover:opacity-90"
+            className="tactile-press inline-flex h-10 shrink-0 items-center gap-1.5 rounded-xl bg-[#17191D] px-5 text-[13px] font-medium text-white shadow-[0_2px_10px_rgba(23,25,29,0.16)] hover:bg-[#24272D]"
           >
             <span>去做图文</span>
             <ArrowRight className="h-4 w-4" />
           </button>
         </div>
-      </aside>
-    </div>
+          </motion.aside>
+        </div>
+      )}
+    </AnimatePresence>
   );
 }

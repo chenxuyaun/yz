@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { AnimatePresence, motion } from "motion/react";
 import {
   AlertCircle,
   BarChart3,
@@ -40,6 +41,11 @@ import {
   type OpsParsePreviewItem,
   type OpsPlatform,
 } from "./ops-analytics-types";
+import {
+  BACKDROP_TRANSITION,
+  DRAWER_SPRING,
+  TACTILE_SPRING,
+} from "../utils/tactile-motion";
 
 export interface OpsAnalyticsDrawerProps {
   open: boolean;
@@ -332,87 +338,96 @@ export function OpsAnalyticsDrawer({
     setTab("overview");
   };
 
-  if (!open) return null;
-
   return (
-    <div
-      className="fixed inset-0 z-50 flex justify-end bg-black/35 backdrop-blur-[1px]"
-      onClick={onClose}
-    >
-      <div
-        className="flex h-full w-full max-w-[780px] flex-col bg-[#F7F5F1] text-[#17191D] shadow-2xl"
-        onClick={(e) => e.stopPropagation()}
-      >
-        {/* 顶栏 */}
-        <header className="flex items-center justify-between border-b border-[#E7E3DA] bg-white px-5 py-4">
-          <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              <BarChart3 className="h-4.5 w-4.5 text-[#FF7545]" />
-              <h2 className="text-[16px] font-bold tracking-tight">
-                运营复盘闭环 · 微信公众号 &amp; 小红书
-              </h2>
-              <span className="rounded-full bg-[#F7F5F1] px-2 py-0.5 text-[11px] font-medium text-[#6B707B] ring-1 ring-[#E7E3DA]">
-                共 {records.length} 篇实测
-              </span>
-            </div>
-            <p className="mt-0.5 text-[11.5px] text-[#777B83]">
-              0 爬虫 0 封号风险 · 数据只落本地并自动反哺下一篇选题、标题与画风推荐
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="grid h-8 w-8 place-items-center rounded-lg text-[#6B707B] hover:bg-[#F3EFE8] hover:text-[#17191D]"
-            aria-label="关闭运营复盘抽屉"
+    <AnimatePresence>
+      {open && (
+        <motion.div
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={BACKDROP_TRANSITION}
+          className="fixed inset-0 z-50 flex justify-end bg-[#17191D]/26 backdrop-blur-[2px]"
+          onClick={onClose}
+        >
+          <motion.div
+            initial={{ x: 56, opacity: 0 }}
+            animate={{ x: 0, opacity: 1 }}
+            exit={{ x: 56, opacity: 0 }}
+            transition={DRAWER_SPRING}
+            className="tactile-drawer flex h-full w-full max-w-[780px] flex-col bg-[#F7F5F1] text-[#17191D]"
+            onClick={(e) => e.stopPropagation()}
           >
-            <X className="h-4.5 w-4.5" />
-          </button>
-        </header>
+            {/* 顶栏（暖纸空气层级 + 小圆角图标徽章） */}
+            <header className="flex items-center justify-between border-b border-black/[0.06] bg-white px-6 py-4">
+              <div className="flex min-w-0 items-center gap-3">
+                <span className="grid h-10 w-10 shrink-0 place-items-center rounded-[12px] bg-[#F5F4F1] text-[#17191D]">
+                  <BarChart3 className="h-4.5 w-4.5 text-[#FF7545]" />
+                </span>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <h2 className="text-[16px] font-bold tracking-[-0.015em]">
+                      运营复盘闭环 · 微信公众号 &amp; 小红书
+                    </h2>
+                    <span className="tabular-nums-strict rounded-full bg-[#F5F4F1] px-2.5 py-0.5 text-[11px] font-medium text-[#6B707B]">
+                      共 {records.length} 篇实测
+                    </span>
+                  </div>
+                  <p className="mt-0.5 text-[11.5px] text-[#777B83]">
+                    0 爬虫 0 封号风险 · 数据只落本地并自动反哺下一篇选题、标题与画风推荐
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={onClose}
+                className="tactile-press grid h-8 w-8 place-items-center rounded-xl text-[#6B707B] hover:bg-[#F5F4F1] hover:text-[#17191D]"
+                aria-label="关闭运营复盘抽屉"
+              >
+                <X className="h-4.5 w-4.5" />
+              </button>
+            </header>
 
-        {/* 页签栏 */}
-        <div className="flex items-center gap-1.5 border-b border-[#E7E3DA] bg-white/80 px-5 py-2.5">
-          <button
-            type="button"
-            onClick={() => setTab("overview")}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[12.5px] font-medium transition ${
-              tab === "overview"
-                ? "bg-[#17191D] text-white"
-                : "text-[#525866] hover:bg-[#EFECE5]"
-            }`}
-          >
-            <Sparkles className="h-3.5 w-3.5" />
-            实战诊断与记录
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab("import")}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[12.5px] font-medium transition ${
-              tab === "import"
-                ? "bg-[#17191D] text-white"
-                : "text-[#525866] hover:bg-[#EFECE5]"
-            }`}
-          >
-            <FileSpreadsheet className="h-3.5 w-3.5" />
-            CSV / 粘贴表格导入
-            {previewRows.length > 0 && (
-              <span className="rounded-full bg-[#FF7545] px-1.5 text-[10px] font-bold text-white">
-                {previewRows.length}
-              </span>
-            )}
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab("manual")}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[12.5px] font-medium transition ${
-              tab === "manual"
-                ? "bg-[#17191D] text-white"
-                : "text-[#525866] hover:bg-[#EFECE5]"
-            }`}
-          >
-            <Plus className="h-3.5 w-3.5" />
-            单篇快录
-          </button>
-        </div>
+            {/* 页签栏（共享 layoutId 滑动胶囊） */}
+            <div className="flex items-center gap-1.5 border-b border-black/[0.06] bg-white/90 px-6 py-2.5">
+              {(
+                [
+                  { id: "overview", label: "实战诊断与记录", icon: Sparkles },
+                  { id: "import", label: "CSV / 粘贴表格导入", icon: FileSpreadsheet },
+                  { id: "manual", label: "单篇快录", icon: Plus },
+                ] as const
+              ).map((item) => {
+                const TabIcon = item.icon;
+                const activeTab = tab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setTab(item.id)}
+                    className={`tactile-press relative inline-flex items-center gap-1.5 rounded-[10px] px-3 py-1.5 text-[12.5px] font-medium ${
+                      activeTab
+                        ? "text-white"
+                        : "text-[#525866] hover:bg-black/[0.04] hover:text-[#17191D]"
+                    }`}
+                  >
+                    {activeTab && (
+                      <motion.span
+                        layoutId="ops-drawer-tab"
+                        transition={TACTILE_SPRING}
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-0 rounded-[10px] bg-[#17191D] shadow-xs"
+                      />
+                    )}
+                    <TabIcon className="relative z-10 h-3.5 w-3.5" />
+                    <span className="relative z-10">{item.label}</span>
+                    {item.id === "import" && previewRows.length > 0 && (
+                      <span className="tabular-nums-strict relative z-10 rounded-full bg-[#FF7545] px-1.5 text-[10px] font-bold text-white">
+                        {previewRows.length}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
 
         {/* 提示条 */}
         {(notice || errorMsg) && (
@@ -441,7 +456,7 @@ export function OpsAnalyticsDrawer({
                 {[diagnostics.wechat, diagnostics.xhs].map((pf) => (
                   <div
                     key={pf.platform}
-                    className="rounded-2xl border border-[#E7E3DA] bg-white p-4 shadow-[0_1px_4px_rgba(23,25,29,0.03)]"
+                    className="tactile-card rounded-[20px] p-4"
                   >
                     <div className="flex items-center justify-between">
                       <span
@@ -453,10 +468,10 @@ export function OpsAnalyticsDrawer({
                       >
                         {pf.label}
                       </span>
-                      <span className="text-[11.5px] text-[#777B83]">{pf.count} 篇实测</span>
+                      <span className="tabular-nums-strict text-[11.5px] text-[#777B83]">{pf.count} 篇实测</span>
                     </div>
 
-                    <div className="mt-3 grid grid-cols-3 gap-2 text-center">
+                    <div className="tabular-nums-strict mt-3 grid grid-cols-3 gap-2 text-center">
                       <div className="rounded-xl bg-[#FAF8F4] px-2 py-2">
                         <div className="text-[15px] font-bold text-[#17191D]">
                           {pf.count > 0 ? formatCompactCount(pf.avgViews) : "—"}
@@ -1059,7 +1074,7 @@ export function OpsAnalyticsDrawer({
               <div className="flex justify-end">
                 <button
                   type="submit"
-                  className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[#17191D] px-5 text-[12.5px] font-medium text-white hover:opacity-90"
+                  className="tactile-press inline-flex h-9 items-center gap-1.5 rounded-[12px] bg-[#17191D] px-5 text-[12.5px] font-medium text-white shadow-[0_2px_10px_rgba(23,25,29,0.16)] hover:bg-[#24272D]"
                 >
                   <Check className="h-4 w-4" />
                   保存复盘记录
@@ -1068,8 +1083,10 @@ export function OpsAnalyticsDrawer({
             </form>
           )}
         </div>
-      </div>
-    </div>
+          </motion.div>
+        </motion.div>
+      )}
+    </AnimatePresence>
   );
 }
 
@@ -1091,7 +1108,7 @@ function MetricInput({
         value={value}
         onChange={(e) => onChange(e.target.value)}
         placeholder={placeholder}
-        className="h-8.5 w-full rounded-lg border border-[#E7E3DA] bg-[#FAF8F4] px-2.5 text-[12px] text-[#17191D] outline-none focus:border-[#FF7545]"
+        className="tactile-input tabular-nums-strict h-9 w-full rounded-[11px] border border-black/[0.08] bg-[#FAF9F7] px-3 text-[12.5px] text-[#17191D]"
       />
     </label>
   );

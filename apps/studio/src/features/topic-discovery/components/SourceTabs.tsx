@@ -1,3 +1,5 @@
+import { motion } from "motion/react";
+import { TACTILE_SPRING } from "../../../redesign/utils/tactile-motion";
 import type { TopicSourceTab } from "../types/topic";
 
 const TABS: { id: TopicSourceTab; label: string }[] = [
@@ -25,7 +27,7 @@ export function SourceTabs({ activeTab, favoriteCount, onChange }: Props) {
             key={tab.id}
             type="button"
             onClick={() => onChange(tab.id)}
-            className={`relative shrink-0 pb-3 text-[14px] transition-colors ${
+            className={`tactile-press relative shrink-0 pb-3 text-[14px] ${
               active
                 ? "font-semibold text-[#17191D]"
                 : "font-normal text-[#777B83] hover:text-[#17191D]"
@@ -34,7 +36,7 @@ export function SourceTabs({ activeTab, favoriteCount, onChange }: Props) {
             <span>{tab.label}</span>
             {tab.id === "favorites" && favoriteCount > 0 && (
               <span
-                className={`ml-1.5 rounded-full px-1.5 py-0.5 text-[10px] font-medium ${
+                className={`tabular-nums-strict ml-1.5 rounded-full px-1.5 py-0.5 text-[10px] font-medium transition-colors ${
                   active ? "bg-[#17191D] text-white" : "bg-[#EAE7E0] text-[#525866]"
                 }`}
               >
@@ -42,7 +44,11 @@ export function SourceTabs({ activeTab, favoriteCount, onChange }: Props) {
               </span>
             )}
             {active && (
-              <span className="absolute inset-x-0 bottom-0 h-[2px] rounded-full bg-[#17191D]" />
+              <motion.span
+                layoutId="topic-source-underline"
+                transition={TACTILE_SPRING}
+                className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] rounded-full bg-[#17191D]"
+              />
             )}
           </button>
         );

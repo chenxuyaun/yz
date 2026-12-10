@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AnimatePresence, motion } from "motion/react";
 import {
   AlertTriangle,
   ArrowDown,
@@ -87,6 +88,12 @@ import {
 import { computeOpsDiagnostics } from "./ops-analytics/ops-analytics-analyzer";
 import { listOpsRecords, OPS_ANALYTICS_UPDATED_EVENT } from "./ops-analytics/ops-analytics-store";
 import type { OpsAnalyticsRecord } from "./ops-analytics/ops-analytics-types";
+import {
+  CANVAS_STAGE_TRANSITION,
+  DIALOG_SPRING,
+  TACTILE_SPRING,
+  TOP_DRAWER_TRANSITION,
+} from "./utils/tactile-motion";
 
 interface LiveEditorialStudioPageProps {
   active: boolean;
@@ -663,8 +670,8 @@ export function LiveEditorialStudioPage({
           />
         </div>
 
-        {/* 中央：8 套杂志/瑞士大师配色一键换装 */}
-        <div className="flex shrink-0 items-center gap-1 rounded-full border border-[#ECE8E0] bg-[#FAF8F4] px-2 py-1">
+        {/* 中央：8 套杂志/瑞士大师配色一键换装（共享 layoutId 滑动选环） */}
+        <div className="flex shrink-0 items-center gap-1 rounded-full border border-black/[0.07] bg-[#F6F4EF] px-2 py-1">
           <span className="mr-0.5 hidden whitespace-nowrap text-[11px] font-medium text-[#777B83] 2xl:inline">主题</span>
           {EDITORIAL_THEMES.map((t) => {
             const selected = deck.themeId === t.id;
@@ -674,15 +681,27 @@ export function LiveEditorialStudioPage({
                 type="button"
                 title={`${t.name}（${t.mode === "swiss" ? "瑞士风" : "杂志纸墨"}）`}
                 onClick={() => updateDeck((p) => ({ ...p, themeId: t.id }))}
-                className={`group relative flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-1.5 transition-all ${
-                  selected ? "bg-[#17191D] text-white" : "hover:bg-[#ECE8E0]"
+                className={`tactile-press group relative flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-1.5 ${
+                  selected ? "text-white" : "hover:bg-black/[0.05]"
                 }`}
               >
+                {selected && (
+                  <motion.span
+                    layoutId="editorial-theme-pill"
+                    transition={TACTILE_SPRING}
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-0 rounded-full bg-[#17191D] shadow-xs"
+                  />
+                )}
                 <span
-                  className="h-3.5 w-3.5 shrink-0 rounded-full border border-black/15"
+                  className="relative z-10 h-3.5 w-3.5 shrink-0 rounded-full border border-black/15"
                   style={{ backgroundColor: t.swatch }}
                 />
-                {selected && <span className="hidden pr-1 text-[10.5px] font-medium 2xl:inline">{t.name}</span>}
+                {selected && (
+                  <span className="relative z-10 hidden pr-1 text-[10.5px] font-medium 2xl:inline">
+                    {t.name}
+                  </span>
+                )}
               </button>
             );
           })}
@@ -764,8 +783,16 @@ export function LiveEditorialStudioPage({
       </header>
 
       {/* 可折叠抽屉 1：新建构思（先定 3 个切入角，拍板后再出图） */}
+      <AnimatePresence mode="wait">
       {openDrawer === "new" && (
-        <section className="shrink-0 border-b border-[#E5E1D8] bg-white px-6 py-4 shadow-xs">
+        <motion.section
+          key="drawer-new"
+          initial={{ opacity: 0, y: -8 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0, y: -6 }}
+          transition={TOP_DRAWER_TRANSITION}
+          className="shrink-0 border-b border-black/[0.07] bg-white px-6 py-4 shadow-[0_8px_24px_-12px_rgba(17,19,24,0.08)]"
+        >
           <div className="mx-auto max-w-5xl">
             <div className="mb-3 flex items-center justify-between">
               <div>
@@ -987,12 +1014,19 @@ export function LiveEditorialStudioPage({
               </div>
             )}
           </div>
-        </section>
+        </motion.section>
       )}
 
       {/* 可折叠抽屉 2：我的图文列表 */}
       {openDrawer === "decks" && (
-        <section className="shrink-0 border-b border-[#E5E1D8] bg-white px-6 py-3.5">
+        <motion.section
+          key="drawer-decks"
+          initial={{ opacity: 0, y: -8 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0, y: -6 }}
+          transition={TOP_DRAWER_TRANSITION}
+          className="shrink-0 border-b border-black/[0.07] bg-white px-6 py-3.5 shadow-[0_8px_24px_-12px_rgba(17,19,24,0.08)]"
+        >
           <div className="mb-2 flex items-center justify-between">
             <span className="text-[13px] font-bold">已保存的图文套图（点击恢复编辑）</span>
             <button type="button" onClick={() => setOpenDrawer("none")} className="text-[#8C93A4] hover:text-[#17191D]">
@@ -1044,35 +1078,58 @@ export function LiveEditorialStudioPage({
               ))}
             </div>
           )}
-        </section>
+        </motion.section>
       )}
 
       {/* 可折叠抽屉 3：发布与双封面（小红书防封核验发布 + 公众号 21:9 / 1:1 配套双封面） */}
       {openDrawer === "copy" && (
-        <section className="shrink-0 border-b border-[#E5E1D8] bg-white px-6 py-4 shadow-xs">
+        <motion.section
+          key="drawer-copy"
+          initial={{ opacity: 0, y: -8 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0, y: -6 }}
+          transition={TOP_DRAWER_TRANSITION}
+          className="shrink-0 border-b border-black/[0.07] bg-white px-6 py-4 shadow-[0_8px_24px_-12px_rgba(17,19,24,0.08)]"
+        >
           <div className="mx-auto max-w-5xl space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="inline-flex rounded-xl bg-[#F5F2EC] p-1 text-[12px]">
+              <div className="inline-flex rounded-[12px] bg-[#F4F2EC] p-1 text-[12px]">
                 <button
                   type="button"
                   onClick={() => setCopyTab("xhs")}
-                  className={`rounded-lg px-3 py-1 font-semibold transition-colors ${
-                    copyTab === "xhs" ? "bg-[#17191D] text-white" : "text-[#525866] hover:text-[#17191D]"
+                  className={`tactile-press relative rounded-[9px] px-3 py-1 font-semibold ${
+                    copyTab === "xhs" ? "text-white" : "text-[#525866] hover:text-[#17191D]"
                   }`}
                 >
-                  小红书文案与发布
+                  {copyTab === "xhs" && (
+                    <motion.span
+                      layoutId="editorial-copy-tab"
+                      transition={TACTILE_SPRING}
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-0 rounded-[9px] bg-[#17191D] shadow-xs"
+                    />
+                  )}
+                  <span className="relative z-10">小红书文案与发布</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => setCopyTab("wechat")}
-                  className={`rounded-lg px-3 py-1 font-semibold transition-colors ${
-                    copyTab === "wechat" ? "bg-[#17191D] text-white" : "text-[#525866] hover:text-[#17191D]"
+                  className={`tactile-press relative rounded-[9px] px-3 py-1 font-semibold ${
+                    copyTab === "wechat" ? "text-white" : "text-[#525866] hover:text-[#17191D]"
                   }`}
                 >
-                  微信公众号 · 排版与双封面
+                  {copyTab === "wechat" && (
+                    <motion.span
+                      layoutId="editorial-copy-tab"
+                      transition={TACTILE_SPRING}
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-0 rounded-[9px] bg-[#17191D] shadow-xs"
+                    />
+                  )}
+                  <span className="relative z-10">微信公众号 · 排版与双封面</span>
                 </button>
               </div>
-              <button type="button" onClick={() => setOpenDrawer("none")} className="p-1 text-[#8C93A4] hover:text-[#17191D]">
+              <button type="button" onClick={() => setOpenDrawer("none")} className="tactile-press rounded-lg p-1 text-[#8C93A4] hover:bg-[#F3F1EC] hover:text-[#17191D]">
                 <X className="h-4 w-4" />
               </button>
             </div>
@@ -1312,8 +1369,9 @@ export function LiveEditorialStudioPage({
               </div>
             )}
           </div>
-        </section>
+        </motion.section>
       )}
+      </AnimatePresence>
 
       {/* 可折叠抽屉 4：全量 Handraw 样式库（372 画风 + 170 图型 + 36 配色） */}
       {openDrawer === "handraw" && (
@@ -1356,12 +1414,20 @@ export function LiveEditorialStudioPage({
                 <div
                   key={p.id}
                   onClick={() => setActiveIndex(idx)}
-                  className={`group relative cursor-pointer rounded-xl p-1.5 transition-all ${
-                    isCurrent ? "bg-[#17191D]/6 ring-2 ring-[#17191D]" : "hover:bg-[#FAF8F4]"
+                  className={`tactile-press group relative cursor-pointer rounded-xl p-1.5 ${
+                    isCurrent ? "" : "hover:bg-[#FAF8F4]"
                   }`}
                 >
-                  <div className="mb-1 flex items-center justify-between text-[10.5px]">
-                    <span className="font-mono font-bold text-[#17191D]">
+                  {isCurrent && (
+                    <motion.span
+                      layoutId="editorial-page-frame"
+                      transition={TACTILE_SPRING}
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-0 rounded-xl bg-[#17191D]/[0.05] ring-2 ring-[#17191D]"
+                    />
+                  )}
+                  <div className="relative z-10 mb-1 flex items-center justify-between text-[10.5px]">
+                    <span className="tabular-nums-strict font-mono font-bold text-[#17191D]">
                       {String(idx + 1).padStart(2, "0")} · {EDITORIAL_LAYOUTS.find((l) => l.id === p.layout)?.label}
                     </span>
                     <div className="hidden items-center gap-0.5 group-hover:flex">
@@ -1432,53 +1498,72 @@ export function LiveEditorialStudioPage({
           </div>
         </aside>
 
-        {/* 中央：所见即所得 3:4 真实杂志画布 */}
+        {/* 中央：所见即所得 3:4 真实杂志画布（平滑微缩放翻页） */}
         <main className="flex min-w-0 flex-1 flex-col items-center justify-between overflow-y-auto bg-[#EBE7DF] px-6 py-5">
           <div className="flex flex-1 items-center justify-center">
-            {currentPage && (
-              <EditorialCardPoster
-                page={currentPage}
-                themeId={deck.themeId}
-                pageIndex={activeIndex}
-                totalPages={deck.pages.length}
-                authorMark={deck.authorMark}
-                width={420}
-                onClickImageSlot={
-                  currentPage.layout === "cover" || currentPage.layout === "evidence"
-                    ? () => { void handlePickLocalImage(); }
-                    : undefined
-                }
-              />
-            )}
+            <AnimatePresence mode="wait">
+              {currentPage && (
+                <motion.div
+                  key={currentPage.id}
+                  initial={{ opacity: 0, scale: 0.985, y: 4 }}
+                  animate={{ opacity: 1, scale: 1, y: 0 }}
+                  exit={{ opacity: 0, scale: 0.99, y: -3 }}
+                  transition={CANVAS_STAGE_TRANSITION}
+                >
+                  <EditorialCardPoster
+                    page={currentPage}
+                    themeId={deck.themeId}
+                    pageIndex={activeIndex}
+                    totalPages={deck.pages.length}
+                    authorMark={deck.authorMark}
+                    width={420}
+                    onClickImageSlot={
+                      currentPage.layout === "cover" || currentPage.layout === "evidence"
+                        ? () => { void handlePickLocalImage(); }
+                        : undefined
+                    }
+                  />
+                </motion.div>
+              )}
+            </AnimatePresence>
           </div>
 
           <div className="mt-4 flex flex-wrap items-center justify-center gap-3">
-            <div className="inline-flex items-center gap-1 rounded-full border border-[#DFDBD2] bg-white px-2 py-1 text-[12px] shadow-xs">
+            <div className="tactile-card inline-flex items-center gap-1 rounded-full px-2 py-1 text-[12px]">
               <button
                 type="button"
                 disabled={activeIndex === 0}
                 onClick={() => setActiveIndex((i) => Math.max(0, i - 1))}
-                className="rounded-full p-1 hover:bg-[#F3F1EC] disabled:opacity-35"
+                className="tactile-press rounded-full p-1 hover:bg-[#F3F1EC] disabled:opacity-35"
               >
                 <ChevronLeft className="h-4 w-4" />
               </button>
-              <span className="px-2 font-mono text-[11.5px] font-semibold">
+              <span className="tabular-nums-strict px-2 font-mono text-[11.5px] font-semibold">
                 {activeIndex + 1} / {deck.pages.length}
               </span>
               <button
                 type="button"
                 disabled={activeIndex >= deck.pages.length - 1}
                 onClick={() => setActiveIndex((i) => Math.min(deck.pages.length - 1, i + 1))}
-                className="rounded-full p-1 hover:bg-[#F3F1EC] disabled:opacity-35"
+                className="tactile-press rounded-full p-1 hover:bg-[#F3F1EC] disabled:opacity-35"
               >
                 <ChevronRight className="h-4 w-4" />
               </button>
             </div>
-            {toast && (
-              <span className="rounded-full bg-[#17191D]/85 px-3 py-1 text-[11.5px] text-white">
-                {toast}
-              </span>
-            )}
+            <AnimatePresence>
+              {toast && (
+                <motion.span
+                  key={toast}
+                  initial={{ opacity: 0, y: 6, scale: 0.94 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, y: 4, scale: 0.96 }}
+                  transition={DIALOG_SPRING}
+                  className="rounded-full bg-[#17191D]/90 px-3.5 py-1 text-[11.5px] text-white shadow-[0_6px_18px_rgba(23,25,29,0.18)]"
+                >
+                  {toast}
+                </motion.span>
+              )}
+            </AnimatePresence>
           </div>
         </main>
 
@@ -1486,7 +1571,7 @@ export function LiveEditorialStudioPage({
         <aside className="flex w-[344px] shrink-0 flex-col overflow-y-auto border-l border-[#E5E1D8] bg-white p-4">
           {currentPage && (
             <div className="space-y-4">
-              {/* 1. 切换本页版式 */}
+              {/* 1. 切换本页版式（共享滑块 + 按压阻尼） */}
               <div>
                 <div className="mb-2 text-[12px] font-bold text-[#17191D]">本页版式（切换不丢文字）</div>
                 <div className="grid grid-cols-3 gap-1.5">
@@ -1497,13 +1582,21 @@ export function LiveEditorialStudioPage({
                         key={item.id}
                         type="button"
                         onClick={() => handleSwitchLayout(item.id)}
-                        className={`rounded-lg border px-2 py-1.5 text-[11.5px] font-medium transition-colors ${
+                        className={`tactile-press relative rounded-lg border px-2 py-1.5 text-[11.5px] font-medium ${
                           activeL
-                            ? "border-[#17191D] bg-[#17191D] text-white"
+                            ? "border-transparent text-white"
                             : "border-[#E5E2DB] bg-[#FAF8F4] text-[#525866] hover:border-[#17191D] hover:text-[#17191D]"
                         }`}
                       >
-                        {item.label}
+                        {activeL && (
+                          <motion.span
+                            layoutId="editorial-layout-pill"
+                            transition={TACTILE_SPRING}
+                            aria-hidden="true"
+                            className="pointer-events-none absolute inset-0 rounded-lg bg-[#17191D] shadow-xs"
+                          />
+                        )}
+                        <span className="relative z-10">{item.label}</span>
                       </button>
                     );
                   })}

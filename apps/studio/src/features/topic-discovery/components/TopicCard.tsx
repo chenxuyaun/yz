@@ -48,7 +48,7 @@ export function TopicCard({
   const [queuedKanban, setQueuedKanban] = useState(false);
 
   return (
-    <article className="group flex flex-col justify-between rounded-[18px] border border-[#EDEAE4] bg-white p-4 shadow-[0_2px_10px_rgba(23,25,29,0.025)] transition-all duration-150 hover:-translate-y-0.5 hover:border-[#DFDBD2] hover:shadow-[0_10px_28px_rgba(23,25,29,0.06)]">
+    <article className="tactile-card group flex flex-col justify-between rounded-[20px] p-4 hover:-translate-y-0.5">
       {/* 5.1 顶部信息：平台图标 + 单一核心信号胶囊 + 收藏星标 */}
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2">
@@ -122,7 +122,7 @@ export function TopicCard({
       </button>
 
       {/* 5.3 核心数据指标行（无多余横线，左对齐紧凑排布） */}
-      <div className="mt-3.5 flex items-center gap-4 text-[12px] text-[#525866]">
+      <div className="tabular-nums-strict mt-3.5 flex items-center gap-4 text-[12px] text-[#525866]">
         <span className="inline-flex items-center gap-1" title="点赞数">
           <Heart className="h-3.5 w-3.5 text-[#777B83]" strokeWidth={1.7} />
           <span className="font-medium text-[#2A2D34]">{formatMetricCount(topic.likes)}</span>
@@ -163,7 +163,7 @@ export function TopicCard({
         <button
           type="button"
           onClick={() => onAnalyzePainPoints(topic)}
-          className="inline-flex h-9 items-center justify-center gap-1.5 rounded-[11px] bg-[#F6F3EC] px-3 text-[12.5px] font-medium text-[#17191D] transition-colors hover:bg-[#EDE8DD]"
+          className="tactile-press inline-flex h-9 items-center justify-center gap-1.5 rounded-[12px] bg-[#F5F3EE] px-3 text-[12.5px] font-medium text-[#17191D] hover:bg-[#ECE8DF]"
         >
           <Lightbulb className="h-3.5 w-3.5 text-[#17191D]" strokeWidth={1.8} />
           <span>{topic.analysisStatus === "done" ? "查看拆解" : "拆解痛点"}</span>
@@ -171,7 +171,7 @@ export function TopicCard({
         <button
           type="button"
           onClick={() => onMakeShortVideo(topic)}
-          className="inline-flex h-9 items-center justify-center gap-1 rounded-[11px] bg-[#17191D] px-3 text-[12.5px] font-medium text-white transition-opacity hover:opacity-90"
+          className="tactile-press inline-flex h-9 items-center justify-center gap-1 rounded-[12px] bg-[#17191D] px-3 text-[12.5px] font-medium text-white shadow-[0_2px_8px_rgba(23,25,29,0.14)] hover:bg-[#24272D]"
         >
           <span>去做图文</span>
           <ArrowRight className="h-3.5 w-3.5" strokeWidth={2} />
