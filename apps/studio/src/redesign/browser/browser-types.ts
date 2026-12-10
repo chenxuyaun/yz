@@ -18,6 +18,14 @@ export interface BrowserTabInfo {
   detached: boolean;
 }
 
+export interface BrowserDownloadInfo {
+  path: string;
+  fileName: string;
+  url: string;
+  finishedAt: number;
+  success: boolean;
+}
+
 export interface BrowserStateSnapshot {
   available: boolean;
   visible: boolean;
@@ -26,6 +34,7 @@ export interface BrowserStateSnapshot {
   profileDir: string;
   tabs: BrowserTabInfo[];
   bounds: BrowserBounds;
+  lastDownload?: BrowserDownloadInfo | null;
 }
 
 export interface BrowserElementRef {
@@ -86,6 +95,7 @@ export type BrowserAgentActionType =
   | "click"
   | "type"
   | "upload_files"
+  | "import_downloaded_sheet"
   | "extract_ops_analytics"
   | "scroll"
   | "wait"
@@ -100,6 +110,7 @@ export interface BrowserAgentAction {
   y?: number;
   coordSpace?: "norm1000" | "viewport";
   url?: string;
+  path?: string;
   text?: string;
   clear?: boolean;
   pressEnter?: boolean;

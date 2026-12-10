@@ -111,6 +111,11 @@ export const browserApi = {
   ): Promise<BrowserActionRisk> =>
     saiosRpc("browser_classify_risk", { action, targetLabel, text }),
 
+  readDownloadedFile: (
+    path?: string,
+  ): Promise<{ path: string; fileName: string; bytesBase64: string }> =>
+    saiosRpc("browser_read_downloaded_file", { path: path ?? null }),
+
   listenState: async (
     handler: (snap: BrowserStateSnapshot) => void,
   ): Promise<UnlistenFn> => {

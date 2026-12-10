@@ -511,6 +511,7 @@ export function LiveBrowserPage({
     setPausedState(null);
 
     const limit = options?.maxSteps ?? MAX_AGENT_STEPS;
+    const runStartedAt = Date.now();
     let localHistory = [...steps];
     let pendingApproved = options?.approvedAction ?? null;
 
@@ -567,6 +568,8 @@ export function LiveBrowserPage({
             }
           }
           setBusyMsg(`第 ${localHistory.length + 1} 步：AI 正在规划下一步网页动作${somDataUrl ? "（视觉 + DOM）" : ""}…`);
+          const latestState = await browserApi.state().catch(() => null);
+          if (latestState) setBrowserState(latestState);
           action = await planNextBrowserAction({
             goal: effectiveGoalInput,
             snapshot: snap,
@@ -574,6 +577,8 @@ export function LiveBrowserPage({
             draftTitle: draftTitle.trim() || undefined,
             draftBody: draftBody.trim() || undefined,
             history: localHistory,
+            lastDownload: latestState?.lastDownload ?? null,
+            runStartedAt,
             visionMode: Boolean(somDataUrl),
             screenshotDataUrl: somDataUrl,
             onVisionFallback: (note) => setVisionNote(note),
@@ -643,15 +648,22 @@ export function LiveBrowserPage({
           break;
         }
 
-        // 等页面 DOM / 上传与路由稳定后再进入下一轮观察
+        // 等页面 DOM / 上传 / 导出下载与路由稳定后再进入下一轮观察
+        const clickedExport =
+          action.action === "click" &&
+          /(导出|下载|export|download)/i.test(
+            `${action.summary} ${snap.elements.find((e) => e.refId === action.refId)?.label ?? ""}`,
+          );
         const settleMs =
           action.action === "upload_files"
             ? 3500
-            : action.action === "navigate"
-              ? 1800
-              : action.action === "extract_ops_analytics"
-                ? 1400
-                : 1100;
+            : clickedExport
+              ? 3000
+              : action.action === "navigate"
+                ? 1800
+                : action.action === "extract_ops_analytics" || action.action === "import_downloaded_sheet"
+                  ? 1200
+                  : 1100;
         await new Promise((r) => setTimeout(r, settleMs));
       }
     } catch (err) {

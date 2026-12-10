@@ -1,4 +1,5 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import * as saiosApi from "../../saios/saios-api";
 import {
   BUILTIN_BROWSER_BOOKMARKS,
   adaptGoalForCurrentPage,
@@ -10,6 +11,7 @@ import {
   executePlannedBrowserAction,
   formatSnapshotForLlm,
   getAnalyticsSyncPreset,
+  parseDownloadedSheetBase64,
   parsePlannedBrowserAction,
   planNextBrowserAction,
   readBrowserBookmarks,
@@ -280,19 +282,54 @@ describe("内置浏览器 AI 执行器、安全门禁与对话路由", () => {
     expect(stored[0].coverCtrPct).toBe(12.9);
     expect(stored[0].newFollowers).toBe(32);
 
-    // 验证 planNextBrowserAction 在同步目标下无需 LLM 即可直接确定性命中 extract_ops_analytics
-    const autoPlan = await planNextBrowserAction({
-      goal: xhsPreset.goal,
-      snapshot: {
-        ...analyticsSnap,
-        textSummary: [
-          "笔记基础信息\t曝光\t观看\t封面点击率\t点赞\t操作",
-          "22亿之后，极刑落下的那一次 发布于2026-12-09 17:49\t419\t164\t21.20%\t3\t分析详情",
-        ].join("\n"),
-      },
-      attachedFiles: [],
-      history: [],
+    // 验证无硬编码拦截：planNextBrowserAction 真实把导出按钮与下载状态交给模型动态规划
+    const importAction = parsePlannedBrowserAction(
+      '{"thought":"已捕获导出报表，全量导入","summary":"导入导出报表","action":"import_downloaded_sheet"}',
+    );
+    expect(importAction.action).toBe("import_downloaded_sheet");
+
+    const csvSample = [
+      "笔记基础信息\t曝光\t观看\t封面点击率\t点赞\t收藏\t评论\t涨粉",
+      "22亿之后，极刑落下的那一次 发布于2026-12-09 17:49\t419\t164\t21.20%\t3\t7\t2\t5",
+    ].join("\n");
+    const utf8Bytes = new TextEncoder().encode(csvSample);
+    let binStr = "";
+    for (const b of utf8Bytes) binStr += String.fromCharCode(b);
+    const parsedExport = await parseDownloadedSheetBase64({
+      fileName: "notes-export.tsv",
+      bytesBase64: btoa(binStr),
+      sourceUrl: "https://creator.xiaohongshu.com/statistics/data-analysis",
     });
-    expect(autoPlan.action).toBe("extract_ops_analytics");
+    expect(parsedExport.items).toHaveLength(1);
+    expect(parsedExport.items[0].draft.favorites).toBe(7);
+    expect(parsedExport.items[0].draft.newFollowers).toBe(5);
+
+    const rpcSpy = vi.spyOn(saiosApi, "saiosRpc").mockImplementation(async (cmd) => {
+      if (cmd === "model_providers") return { defaultId: "ds", providers: [{ id: "ds", model: "deepseek-flash" }] };
+      return { content: '{"thought":"导出表已下载就绪，直接整表导入","summary":"导入小红书导出报表","action":"import_downloaded_sheet"}' };
+    });
+    try {
+      const dynamicPlan = await planNextBrowserAction({
+        goal: xhsPreset.goal,
+        snapshot: {
+          ...analyticsSnap,
+          textSummary: csvSample,
+        },
+        attachedFiles: [],
+        history: [],
+        lastDownload: {
+          path: "C:/data/browser-downloads/notes-export.xlsx",
+          fileName: "notes-export.xlsx",
+          url: "https://creator.xiaohongshu.com/export",
+          finishedAt: Date.now(),
+          success: true,
+        },
+        runStartedAt: Date.now() - 1000,
+      });
+      expect(rpcSpy).toHaveBeenCalled();
+      expect(dynamicPlan.action).toBe("import_downloaded_sheet");
+    } finally {
+      rpcSpy.mockRestore();
+    }
   });
 });

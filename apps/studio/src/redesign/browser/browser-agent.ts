@@ -2,13 +2,27 @@
  * 云章 AI 浏览器执行规划器、创作平台书签库、对话直执意图识别与安全门禁。
  * 借鉴 vercel-labs/agent-browser 与 browser-use/jev-ultrafast 的动态索引动作空间（@e1..@eN）。
  */
+import { readSheet } from "read-excel-file/browser";
 import { inTauri } from "../../lib/api-base";
 import { readText, writeText } from "../../lib/api-files";
 import { getAppInfo } from "../../lib/api-jobs";
 import { saiosRpc } from "../../saios/saios-api";
-import { extractAnalyticsFromPageOrPaste } from "../ops-analytics/ops-analytics-parser";
+import {
+  extractAnalyticsFromPageOrPaste,
+  extractAnalyticsFromSheetRows,
+} from "../ops-analytics/ops-analytics-parser";
 import { upsertOpsRecords } from "../ops-analytics/ops-analytics-store";
 import { browserApi } from "./browser-api";
+import type {
+  BrowserActionRisk,
+  BrowserAgentAction,
+  BrowserAgentActionType,
+  BrowserAgentStepRecord,
+  BrowserBookmark,
+  BrowserDownloadInfo,
+  BrowserPageSnapshot,
+  BrowserPauseReason,
+} from "./browser-types";
 
 export async function appendBrowserAgentLog(tag: string, detail: string): Promise<void> {
   if (!inTauri) return;
@@ -25,15 +39,6 @@ export async function appendBrowserAgentLog(tag: string, detail: string): Promis
     // 日志写入失败不影响主流程
   }
 }
-import type {
-  BrowserActionRisk,
-  BrowserAgentAction,
-  BrowserAgentActionType,
-  BrowserAgentStepRecord,
-  BrowserBookmark,
-  BrowserPageSnapshot,
-  BrowserPauseReason,
-} from "./browser-types";
 
 const BOOKMARKS_KEY = "yuncai.browser.bookmarks.v1";
 
@@ -50,7 +55,7 @@ export function getAnalyticsSyncPreset(platform: "xhs" | "wechat"): {
       targetUrl: "https://creator.xiaohongshu.com/statistics/data-analysis",
       hostHint: "creator.xiaohongshu.com",
       goal:
-        "前往小红书笔记分析页（https://creator.xiaohongshu.com/statistics/data-analysis），等待表格渲染后调用 extract_ops_analytics 自动提取并入库当前页运营数据（若有下一页最多慢速翻 3 页），完成后结束。",
+        "同步小红书全量运营数据到云章本地复盘库：观察当前页面元素，如看到「导出数据 / 导出表格 / 下载」按钮优先点击导出并在下载就绪后调用 import_downloaded_sheet 整表导入；若无导出入口或导出未触发下载，再使用 extract_ops_analytics 提取页面表格数据，完成后结束。",
       sourceLabel: "运营复盘 · 小红书 AI 自动同步",
     };
   }
@@ -59,7 +64,7 @@ export function getAnalyticsSyncPreset(platform: "xhs" | "wechat"): {
     targetUrl: "https://mp.weixin.qq.com/",
     hostHint: "mp.weixin.qq.com",
     goal:
-      "在微信公众号后台点击进入「统计 -> 内容分析 / 图文分析」列表页（保留当前登录 token），看到数据表格或文章数据行后调用 extract_ops_analytics 自动提取并入库运营数据（若有下一页最多慢速翻 3 页），完成后结束。",
+      "在微信公众号后台点击进入「统计 -> 内容分析 / 图文分析」（保留当前登录 token），根据页面情况自主选择点击「下载表格 / 导出 Excel」后调用 import_downloaded_sheet 整表导入，或使用 extract_ops_analytics 提取页面数据，完成后结束。",
     sourceLabel: "运营复盘 · 公众号 AI 自动同步",
   };
 }
@@ -391,6 +396,7 @@ export function parsePlannedBrowserAction(rawContent: string): BrowserAgentActio
     "click",
     "type",
     "upload_files",
+    "import_downloaded_sheet",
     "extract_ops_analytics",
     "scroll",
     "wait",
@@ -572,17 +578,28 @@ export async function planNextBrowserAction(params: {
   draftTitle?: string;
   draftBody?: string;
   history: BrowserAgentStepRecord[];
+  lastDownload?: BrowserDownloadInfo | null;
+  runStartedAt?: number;
   visionMode?: boolean;
   screenshotDataUrl?: string;
   onVisionFallback?: (reason: string) => void;
 }): Promise<BrowserAgentAction> {
   const effectiveGoal = adaptGoalForCurrentPage(params.goal, params.snapshot.url);
   const currentPageInfo = describeCurrentPagePlatform(params.snapshot.url);
-  const isAnalyticsSyncGoal = /(extract_ops_analytics|同步.*数据|拉取.*数据|笔记分析|内容分析|图文分析)/.test(
+  const isAnalyticsSyncGoal = /(import_downloaded_sheet|extract_ops_analytics|同步.*数据|拉取.*数据|导出数据|笔记分析|内容分析|图文分析)/.test(
     params.goal,
   );
   let analyticsPageStatusNote = "";
   if (isAnalyticsSyncGoal && !params.snapshot.hasLoginPrompt && !params.snapshot.hasCaptchaOrVerify) {
+    const dl = params.lastDownload;
+    const isFreshDl =
+      Boolean(dl?.success) &&
+      (!params.runStartedAt || (dl?.finishedAt ?? 0) >= params.runStartedAt - 15000);
+    const alreadyImportedDl =
+      Boolean(dl?.fileName) &&
+      params.history.some(
+        (h) => h.action === "import_downloaded_sheet" && h.detail.includes(dl!.fileName),
+      );
     const precheck = await extractAnalyticsFromPageOrPaste({
       rawText: params.snapshot.textSummary || "",
       platformHint: "auto",
@@ -591,36 +608,35 @@ export async function planNextBrowserAction(params: {
       allowLlmFallback: false,
     });
     const firstTitle = precheck.items[0]?.draft.title ?? "";
-    const alreadyExtractedThisPage =
-      Boolean(firstTitle) &&
-      params.history.some(
-        (h) => h.action === "extract_ops_analytics" && h.detail.includes(firstTitle.slice(0, 14)),
+    const statusParts: string[] = [];
+    if (dl?.success && isFreshDl) {
+      statusParts.push(
+        `【最新已捕获导出文件】${dl.fileName}（状态：${
+          alreadyImportedDl ? "已导入完成，可直接返回 done" : "已下载就绪，待导入！请调用 action=\"import_downloaded_sheet\""
+        }）`,
       );
-    void appendBrowserAgentLog(
-      "PRECHECK",
-      `url=${params.snapshot.url} elems=${params.snapshot.elements.length} precheck=${precheck.items.length} already=${alreadyExtractedThisPage} firstTitle=${firstTitle.slice(0, 24)}`,
-    );
-    if (precheck.items.length > 0 && !alreadyExtractedThisPage) {
-      return {
-        action: "extract_ops_analytics",
-        thought: "页面已展示可解析的运营数据表，直接解析入库",
-        summary: `自动提取并入库本页 ${precheck.items.length} 条${precheck.detectedPlatform === "xhs" ? "小红书" : "公众号"}运营数据`,
-      };
-    }
-    if (precheck.items.length > 0 && alreadyExtractedThisPage) {
-      const extractCount = params.history.filter((h) => h.action === "extract_ops_analytics").length;
-      if (extractCount >= 3) {
-        return {
-          action: "done",
-          thought: "已完成 3 页运营数据安全同步",
-          summary: `已自动同步前 ${extractCount} 页运营数据并写入本地复盘库`,
-        };
-      }
-      analyticsPageStatusNote = `\n【当前页状态提示】本页 ${precheck.items.length} 条运营数据（首条「${firstTitle.slice(0, 16)}」）已入库完成！严禁重复 extract_ops_analytics，也不要点「导出数据」或「发布笔记」。若看到分页按钮（如 下一页 / > / 2 / 3）且当前已抓取 ${extractCount}/3 页，请 click 翻到下一页；若已无下一页请直接返回 action="done"。`;
     } else {
-      analyticsPageStatusNote =
-        "\n【当前页状态提示】当前页面暂未检测到可解析的数据行（可能还在首页或表格未展开），请先点击左侧「统计 / 数据看板 -> 内容分析 / 笔记数据」或先同域进入数据页；若已出现登录二维码，请返回 ask_human。";
+      statusParts.push("【最新下载状态】本次执行暂未捕获到新导出的 .xlsx/.csv 文件。");
     }
+    if (precheck.items.length > 0) {
+      const alreadyExtractedThisPage =
+        Boolean(firstTitle) &&
+        params.history.some(
+          (h) => h.action === "extract_ops_analytics" && h.detail.includes(firstTitle.slice(0, 14)),
+        );
+      statusParts.push(
+        `【当前网页可见表格参考】可识别约 ${precheck.items.length} 条记录（首条「${firstTitle.slice(0, 16)}」，${
+          alreadyExtractedThisPage ? "本页已用 extract_ops_analytics 提取过" : "尚未提取"
+        }）。`,
+      );
+    } else {
+      statusParts.push("【当前网页可见表格参考】暂未识别到单篇明细数据行（可能还在首页或表格未展开）。");
+    }
+    analyticsPageStatusNote = `\n${statusParts.join("\n")}`;
+    void appendBrowserAgentLog(
+      "CONTEXT",
+      `url=${params.snapshot.url} elems=${params.snapshot.elements.length} precheck=${precheck.items.length} freshDl=${isFreshDl ? dl?.fileName : "none"} imported=${alreadyImportedDl}`,
+    );
   }
   const historyLines = params.history
     .slice(-8)
@@ -649,20 +665,19 @@ export async function planNextBrowserAction(params: {
       role: "system",
       content: `你是云章内置浏览器的通用动态执行智能体，能够根据任意当前打开的网页（微信公众号后台、小红书、抖音、知乎、B站等）动态规划【下一步】原子动作。
 必须直接输出一个简短合法的单行纯 JSON 对象（不要 \`\`\`json 代码块，不要额外解释，thought 不超过 20 字）：
-{"thought":"简短推理","summary":"一句话说明","action":"navigate|click|type|upload_files|extract_ops_analytics|scroll|wait|done|ask_human","refId":"e1","url":"https://...","text":"{{DRAFT_TITLE}}","clear":true}
+{"thought":"简短推理","summary":"一句话说明","action":"navigate|click|type|upload_files|import_downloaded_sheet|extract_ops_analytics|scroll|wait|done|ask_human","refId":"e1","url":"https://...","text":"{{DRAFT_TITLE}}","clear":true}
 硬性规则：
-0. 【严格以当前已打开页面为准】只要当前网址已经是真实网站页面（非空白页），必须直接观察当前页面的元素索引 [e1..eN] 与正文，规划当前页面上的 click / type / upload_files / extract_ops_analytics / scroll / ask_human 动作！例如在微信公众号后台（mp.weixin.qq.com）首页看到「贴图 / 图片消息 / 图文消息 / 新建群发 / 写新图文」或「内容分析 / 统计」入口就直接 click 进入。严禁无故调用 navigate 跨站跳走！同域名下（如小红书笔记管理切到笔记分析）可按需 navigate，但公众号后台切勿丢失 token 硬跳。只有当前是空白页或用户明确给出网址要求跳转时才用 navigate，且必须填写完整的 "url":"https://..." 字段（绝不允许 url 为空）。
+0. 【严格以当前已打开页面为准】只要当前网址已经是真实网站页面（非空白页），必须直接观察当前页面的元素索引 [e1..eN] 与正文，自主动态规划当前页面上的下一步动作！严禁无故调用 navigate 跨站跳走！同域名下（如小红书笔记管理切到笔记分析）可按需 navigate，但公众号后台切勿丢失 token 硬跳。只有当前是空白页或用户明确给出网址要求跳转时才用 navigate，且必须填写完整的 "url":"https://..." 字段（绝不允许 url 为空）。
 1. 若页面出现扫码登录、短信登录或任何验证码/滑块/人机验证，必须立即返回 action="ask_human" 请用户在可见浏览器中亲自处理，严禁尝试绕过。
 2. 【严禁点击「上传图片」「上传视频」「选择文件」按钮！】上传本地素材时，绝对不要 click 这些按钮（会弹出系统文件框），直接对标记为 (FILE_INPUT) 的 <input type=file> 调用 action="upload_files"（无需填 files 字段，系统自动注入）！若当前页没有可用的图片 FILE_INPUT（例如还在平台首页或「上传视频」Tab），先 click 对应图文/贴图创作入口进入编辑页，下一步再 upload_files。
 3. 填写带入的标题或正文时，直接返回 "text":"{{DRAFT_TITLE}}" 或 "text":"{{DRAFT_BODY}}"，系统会自动原样填入完整文案（零转义错误）。
 4. 若页面出现新手引导气泡（如「我知道了」），先 click 关闭后再继续。
 5. 向富文本正文框（TipTap/ProseMirror/Quill/微信公众号编辑器）追加内容时设置 "clear":false，系统自动把光标移至文末。
 6. 如用户目标含“发布/投稿/发表”，填完标题正文后直接规划 click 底部发布按钮，系统会在点击前自动弹出人工确认卡拦截。
-7. 若用户目标包含“同步/拉取/读取运营数据/笔记分析/内容分析”：
-   - 若在小红书后台但还不在笔记分析页，可同域 navigate 至 https://creator.xiaohongshu.com/statistics/data-analysis 或点击左侧「数据看板 -> 笔记分析」。
-   - 若在微信公众号后台（mp.weixin.qq.com），务必通过点击左侧菜单「统计 -> 内容分析 / 图文分析」进入数据列表页（保留登录 token）。
-   - 只要页面正文已出现数据表格（如 曝光 / 观看 / 阅读 / 封面点击率 / 点赞）或已发布图文数据行，立即调用 action="extract_ops_analytics" 自动解析并保存到云章「运营复盘」数据库（无需人工点弹窗，也无需导出 Excel）。
-   - 若刚调用过 extract_ops_analytics 且页面底部存在可点击的「下一页」按钮（最多连续翻 3 页，放慢节奏防风控），可 click 下一页后再 extract_ops_analytics；若无下一页或已同步完成，直接返回 action="done" 并总结同步结果。
+7. 若用户目标包含“同步/拉取/导出运营数据/笔记分析/内容分析”，请自主根据当前页面与下载状态动态规划最优动作：
+   - 方式 A（优先获取全字段全量数据）：若页面上存在「导出数据 / 导出表格 / 导出 Excel / 下载报表」等按钮，且本次尚未成功捕获到导出文件，优先 click 该导出按钮（系统会自动拦截下载到云章目录，不会弹保存框）；当状态出现【最新已捕获导出文件：已下载就绪，待导入】时，立即调用 action="import_downloaded_sheet" 一次性整表解析入库所有列与所有行；导入成功后即可返回 action="done"。
+   - 方式 B（网页表格直接提取兜底）：若当前页面没有导出按钮，或点击导出后未触发文件下载，可直接调用 action="extract_ops_analytics" 提取网页上的表格/卡片数据并入库；若还有下一页未提取可自行 click 翻页再提取，全部同步完成后返回 action="done"。
+   - 若当前还在后台首页：小红书可同域 navigate 至 https://creator.xiaohongshu.com/statistics/data-analysis 或点击左侧「数据看板 -> 笔记数据」；微信公众号务必通过点击左侧菜单「统计 -> 内容分析 / 图文分析」进入数据页以保留登录 token。
 8. 如当前页面明显不清晰或找不到对应元素，优先 scroll 或返回 action="ask_human" 清晰告知用户需要手动点哪一步。
 9. 已完成目标则返回 action="done"。${visionRule}`,
     },
@@ -795,6 +810,47 @@ export interface BrowserStepOutcome {
 }
 
 /** 执行单个已规划的浏览器动作（默认在进入高危动作前强制拦截，approved=true 才放行）。 */
+export async function parseDownloadedSheetBase64(params: {
+  fileName: string;
+  bytesBase64: string;
+  sourceUrl?: string;
+}): Promise<{
+  items: Awaited<ReturnType<typeof extractAnalyticsFromPageOrPaste>>["items"];
+  detectedPlatform: "wechat" | "xhs";
+}> {
+  const cleanB64 = params.bytesBase64.replace(/\s+/g, "");
+  const bin = atob(cleanB64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
+  const lower = params.fileName.toLowerCase();
+  if (lower.endsWith(".xlsx") || lower.endsWith(".xls")) {
+    const blob = new Blob([bytes.slice().buffer], {
+      type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    });
+    const rows = await readSheet(blob);
+    const sheetRes = extractAnalyticsFromSheetRows({
+      rows,
+      platformHint: "auto",
+    });
+    return {
+      items: sheetRes.items,
+      detectedPlatform: sheetRes.detectedPlatform,
+    };
+  }
+  const text = new TextDecoder("utf-8").decode(bytes);
+  const res = await extractAnalyticsFromPageOrPaste({
+    rawText: text,
+    platformHint: "auto",
+    source: "csv-import",
+    sourceUrl: params.sourceUrl,
+    allowLlmFallback: false,
+  });
+  return {
+    items: res.items,
+    detectedPlatform: res.detectedPlatform,
+  };
+}
+
 export async function executePlannedBrowserAction(params: {
   action: BrowserAgentAction;
   snapshot: BrowserPageSnapshot;
@@ -914,6 +970,28 @@ export async function executePlannedBrowserAction(params: {
         return {
           status: "executed",
           detail: `已直传 ${res.uploadedCount} 个本地文件到上传控件`,
+        };
+      }
+      case "import_downloaded_sheet": {
+        const downloaded = await browserApi.readDownloadedFile(action.path);
+        const parsed = await parseDownloadedSheetBase64({
+          fileName: downloaded.fileName,
+          bytesBase64: downloaded.bytesBase64,
+          sourceUrl: snapshot.url,
+        });
+        if (parsed.items.length === 0) {
+          return {
+            status: "executed",
+            detail: `已读取导出文件 ${downloaded.fileName}，但暂未匹配到可入库的运营数据列（可尝试改用 extract_ops_analytics 提取当前页）`,
+          };
+        }
+        const saved = await upsertOpsRecords(
+          parsed.items.map((item) => ({ ...item.draft, sourceUrl: snapshot.url || item.draft.sourceUrl })),
+        );
+        const platName = parsed.detectedPlatform === "xhs" ? "小红书" : "微信公众号";
+        return {
+          status: "executed",
+          detail: `已从导出表 ${downloaded.fileName} 全量导入 ${parsed.items.length} 条${platName}完整运营数据（新增 ${saved.addedCount}，更新 ${saved.updatedCount}，库内共 ${saved.records.length} 条）`,
         };
       }
       case "extract_ops_analytics": {

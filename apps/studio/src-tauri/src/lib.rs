@@ -4515,6 +4515,7 @@ pub fn run() {
             browser_engine::browser_upload_files,
             browser_engine::browser_eval,
             browser_engine::browser_classify_risk,
+            browser_engine::browser_read_downloaded_file,
             desktop_agent::desktop_list_windows,
             desktop_agent::desktop_screenshot,
             desktop_agent::desktop_focus_window,

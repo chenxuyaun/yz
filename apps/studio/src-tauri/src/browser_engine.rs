@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tauri::{
-    webview::{NewWindowResponse, PageLoadEvent, WebviewBuilder},
+    webview::{DownloadEvent, NewWindowResponse, PageLoadEvent, WebviewBuilder},
     window::WindowBuilder,
     AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Rect, Url, Webview, WebviewUrl,
     WindowEvent,
@@ -57,6 +57,24 @@ pub struct BrowserTabInfo {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct BrowserDownloadInfo {
+    pub path: String,
+    pub file_name: String,
+    pub url: String,
+    pub finished_at: i64,
+    pub success: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BrowserDownloadedFile {
+    pub path: String,
+    pub file_name: String,
+    pub bytes_base64: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct BrowserStateSnapshot {
     pub available: bool,
     pub visible: bool,
@@ -65,6 +83,7 @@ pub struct BrowserStateSnapshot {
     pub profile_dir: String,
     pub tabs: Vec<BrowserTabInfo>,
     pub bounds: BrowserBounds,
+    pub last_download: Option<BrowserDownloadInfo>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -108,6 +127,7 @@ pub struct BrowserActionRisk {
 
 struct BrowserInner {
     profile_dir: PathBuf,
+    downloads_dir: PathBuf,
     next_seq: u64,
     visible: bool,
     detached: bool,
@@ -115,6 +135,8 @@ struct BrowserInner {
     bounds: BrowserBounds,
     tabs: Vec<BrowserTabInfo>,
     tab_order_map: HashMap<String, usize>,
+    pending_downloads: HashMap<String, PathBuf>,
+    last_download: Option<BrowserDownloadInfo>,
 }
 
 #[derive(Clone)]
@@ -125,10 +147,13 @@ pub struct BrowserManager {
 impl BrowserManager {
     pub fn new(data_root: &Path) -> Self {
         let profile_dir = data_root.join("browser-profile");
+        let downloads_dir = data_root.join("browser-downloads");
         let _ = std::fs::create_dir_all(&profile_dir);
+        let _ = std::fs::create_dir_all(&downloads_dir);
         Self {
             inner: Arc::new(Mutex::new(BrowserInner {
                 profile_dir,
+                downloads_dir,
                 next_seq: 1,
                 visible: false,
                 detached: false,
@@ -136,6 +161,8 @@ impl BrowserManager {
                 bounds: BrowserBounds::default(),
                 tabs: Vec::new(),
                 tab_order_map: HashMap::new(),
+                pending_downloads: HashMap::new(),
+                last_download: None,
             })),
         }
     }
@@ -150,6 +177,7 @@ impl BrowserManager {
             profile_dir: g.profile_dir.to_string_lossy().into_owned(),
             tabs: g.tabs.clone(),
             bounds: g.bounds.clone(),
+            last_download: g.last_download.clone(),
         }
     }
 
@@ -897,11 +925,85 @@ pub async fn browser_open_tab(
     let app_for_new = app.clone();
     let label_for_new = label.clone();
 
+    let app_for_dl = app.clone();
+    let mgr_for_dl = manager.inner().clone();
+
     let builder = WebviewBuilder::new(&label, WebviewUrl::External(target_url.clone()))
         .data_directory(profile_dir)
         .additional_browser_args(
             "--proxy-bypass-list=*.douyin.com;*.iesdouyin.com;*.bytedance.com;*.byteimg.com;*.xiaohongshu.com;*.xhscdn.com;*.bilibili.com;*.toutiao.com;*.baidu.com",
         )
+        .on_download(move |_wv, event| {
+            match event {
+                DownloadEvent::Requested { url, destination } => {
+                    let raw_name = destination
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or("export.xlsx");
+                    let safe_name: String = raw_name
+                        .chars()
+                        .map(|c| {
+                            if matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') {
+                                '_'
+                            } else {
+                                c
+                            }
+                        })
+                        .collect();
+                    let final_name = format!(
+                        "{}-{}",
+                        chrono::Utc::now().timestamp_millis(),
+                        if safe_name.trim().is_empty() {
+                            "export.xlsx"
+                        } else {
+                            safe_name.trim()
+                        }
+                    );
+                    let dl_dir = {
+                        let g = mgr_for_dl.inner.lock().unwrap();
+                        g.downloads_dir.clone()
+                    };
+                    let _ = std::fs::create_dir_all(&dl_dir);
+                    let target = dl_dir.join(final_name);
+                    {
+                        let mut g = mgr_for_dl.inner.lock().unwrap();
+                        g.pending_downloads.insert(url.as_str().to_owned(), target.clone());
+                    }
+                    *destination = target;
+                }
+                DownloadEvent::Finished { url, path, success } => {
+                    let dl_info = {
+                        let mut g = mgr_for_dl.inner.lock().unwrap();
+                        let fallback_path = g.pending_downloads.remove(url.as_str());
+                        let final_path = path.or(fallback_path);
+                        final_path.map(|p| {
+                            let file_name = p
+                                .file_name()
+                                .and_then(|n| n.to_str())
+                                .unwrap_or("export.xlsx")
+                                .to_owned();
+                            let info = BrowserDownloadInfo {
+                                path: p.to_string_lossy().into_owned(),
+                                file_name,
+                                url: url.as_str().to_owned(),
+                                finished_at: chrono::Utc::now().timestamp_millis(),
+                                success,
+                            };
+                            if success {
+                                g.last_download = Some(info.clone());
+                            }
+                            info
+                        })
+                    };
+                    if let Some(info) = dl_info {
+                        let _ = app_for_dl.emit_to("main", "browser:download", &info);
+                        mgr_for_dl.emit_state(&app_for_dl);
+                    }
+                }
+                _ => {}
+            }
+            true
+        })
         .on_page_load(move |wv, payload| {
             let event_url = payload.url().as_str().to_owned();
             let loading = matches!(payload.event(), PageLoadEvent::Started);
@@ -1707,6 +1809,50 @@ pub async fn browser_classify_risk(
     text: Option<String>,
 ) -> Result<BrowserActionRisk, String> {
     Ok(classify_action_risk(&action, &target_label, text.as_deref().unwrap_or("")))
+}
+
+#[tauri::command]
+pub async fn browser_read_downloaded_file(
+    manager: tauri::State<'_, BrowserManager>,
+    path: Option<String>,
+) -> Result<BrowserDownloadedFile, String> {
+    use base64::Engine as _;
+    let (dl_dir, target) = {
+        let g = manager.inner.lock().unwrap();
+        let requested = path
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| g.last_download.as_ref().filter(|d| d.success).map(|d| PathBuf::from(&d.path)))
+            .ok_or_else(|| "内置浏览器暂未记录到已完成的下载文件，请先点击页面中的「导出数据 / 导出表格」。".to_owned())?;
+        (g.downloads_dir.clone(), requested)
+    };
+
+    let canon_dir = dl_dir
+        .canonicalize()
+        .map_err(|e| format!("访问浏览器下载目录失败：{e}"))?;
+    let canon_file = target
+        .canonicalize()
+        .map_err(|e| format!("下载文件不存在或尚在写入（{}）：{e}", target.display()))?;
+    if !canon_file.starts_with(&canon_dir) {
+        return Err("安全策略仅允许读取内置浏览器下载目录中的导出文件".to_owned());
+    }
+    let meta = std::fs::metadata(&canon_file).map_err(|e| format!("读取下载文件元数据失败：{e}"))?;
+    if meta.len() > 20 * 1024 * 1024 {
+        return Err("下载文件超过 20MB 上限".to_owned());
+    }
+    let bytes = std::fs::read(&canon_file).map_err(|e| format!("读取下载文件失败：{e}"))?;
+    let file_name = canon_file
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("export.xlsx")
+        .to_owned();
+    Ok(BrowserDownloadedFile {
+        path: canon_file.to_string_lossy().into_owned(),
+        file_name,
+        bytes_base64: base64::engine::general_purpose::STANDARD.encode(bytes),
+    })
 }
 
 #[cfg(test)]
