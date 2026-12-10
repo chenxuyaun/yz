@@ -25,6 +25,7 @@ import {
   parseDurationSeconds,
   parseFlexibleNumber,
   parsePercentNumber,
+  suggestCandidateDeckForRecord,
 } from "./ops-analytics-parser";
 import {
   bindOpsRecordToDeck,
@@ -753,6 +754,9 @@ export function OpsAnalyticsDrawer({
                   <div className="mt-3 divide-y divide-[#F0ECE4]">
                     {filteredRecords.map((rec) => {
                       const boundDeck = rec.deckId ? deckMap.get(rec.deckId) : null;
+                      const suggested = !boundDeck
+                        ? suggestCandidateDeckForRecord(rec.title, decks)
+                        : null;
                       return (
                         <div key={rec.id} className="flex flex-col gap-1.5 py-3">
                           <div className="flex items-start justify-between gap-2">
@@ -833,6 +837,25 @@ export function OpsAnalyticsDrawer({
                             </select>
                             {boundDeck && (
                               <span className="text-emerald-700">已绑定</span>
+                            )}
+                            {!boundDeck && suggested && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const target = deckMap.get(suggested.deckId) ?? null;
+                                  if (!target) return;
+                                  void bindOpsRecordToDeck(rec.id, target).then((next) => {
+                                    setRecords(next);
+                                    onRecordsChanged?.(next);
+                                    setNotice(`已绑定到作品「${suggested.deckTitle.slice(0, 18)}」`);
+                                  });
+                                }}
+                                className="tactile-press inline-flex items-center gap-1 rounded-md border border-[#FF7545]/35 bg-[#FFF6F2] px-2 py-0.5 text-[10.5px] font-medium text-[#C84A20] hover:bg-[#FFEBE2]"
+                                title={`标题相似度推荐：${suggested.deckTitle}（点击确认绑定并继承画风）`}
+                              >
+                                <Check className="h-3 w-3" />
+                                推荐绑定「{suggested.deckTitle.slice(0, 14)}…」
+                              </button>
                             )}
                           </div>
                         </div>

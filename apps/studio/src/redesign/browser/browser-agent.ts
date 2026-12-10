@@ -281,7 +281,7 @@ export function detectDialogueBrowserIntent(raw: string): DialogueBrowserIntent 
 
 // ── 动态索引快照压缩（@e1..@eN）与 LLM 动作规划 ──────────────────────────
 
-export function formatSnapshotForLlm(snapshot: BrowserPageSnapshot, maxElements = 60): string {
+export function formatSnapshotForLlm(snapshot: BrowserPageSnapshot, maxElements = 85): string {
   const elems = snapshot.elements.slice(0, maxElements).map((el) => {
     const bits: string[] = [`[${el.refId}] <${el.tag}${el.inputType ? ` type=${el.inputType}` : ""}>`];
     if (el.label) bits.push(`"${el.label}"`);
@@ -677,7 +677,7 @@ export async function planNextBrowserAction(params: {
 7. 若用户目标包含“同步/拉取/导出运营数据/笔记分析/内容分析”，请自主根据当前页面与下载状态动态规划最优动作：
    - 方式 A（优先获取全字段全量数据）：若页面上存在「导出数据 / 导出表格 / 导出 Excel / 下载报表」等按钮，且本次尚未成功捕获到导出文件，优先 click 该导出按钮（系统会自动拦截下载到云章目录，不会弹保存框）；当状态出现【最新已捕获导出文件：已下载就绪，待导入】时，立即调用 action="import_downloaded_sheet" 一次性整表解析入库所有列与所有行；导入成功后即可返回 action="done"。
    - 方式 B（网页表格直接提取兜底）：若当前页面没有导出按钮，或点击导出后未触发文件下载，可直接调用 action="extract_ops_analytics" 提取网页上的表格/卡片数据并入库；若还有下一页未提取可自行 click 翻页再提取，全部同步完成后返回 action="done"。
-   - 若当前还在后台首页：小红书可同域 navigate 至 https://creator.xiaohongshu.com/statistics/data-analysis 或点击左侧「数据看板 -> 笔记数据」；微信公众号务必通过点击左侧菜单「统计 -> 内容分析 / 图文分析」进入数据页以保留登录 token。
+   - 若当前还在后台首页：小红书可同域 navigate 至 https://creator.xiaohongshu.com/statistics/data-analysis 或点击左侧「数据看板 -> 笔记数据」；微信公众号务必保留当前 URL 里的 token 参数，点击或同域跳转进入「单篇群发」或「发表记录（https://mp.weixin.qq.com/cgi-bin/appmsgpublish?sub=list&begin=0&count=10&token=当前token&lang=zh_CN）」（注意：微信图文分析的「全部」Tab 是每日趋势汇总，往往没有单篇标题或近期为 0 行；若导出表为 0 行，请先切换「最近30天 / 近30天 / 单篇群发」或转往「发表记录」用 extract_ops_analytics 提取单篇卡片数据后再判断结束）。
 8. 如当前页面明显不清晰或找不到对应元素，优先 scroll 或返回 action="ask_human" 清晰告知用户需要手动点哪一步。
 9. 已完成目标则返回 action="done"。${visionRule}`,
     },

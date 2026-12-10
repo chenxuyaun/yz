@@ -22,7 +22,7 @@ describe("Story-to-Video frontend integration (P1 + P2)", () => {
     }));
 
     expect(html).toContain("剧集");
-    expect(html).toContain("brush-active");
+    expect(html).toContain("bg-[#FF7545]");
   });
 
   it("renders the clean warm-paper Story-to-Video studio shell", () => {

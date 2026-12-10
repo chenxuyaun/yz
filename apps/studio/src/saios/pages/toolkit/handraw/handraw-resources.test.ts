@@ -43,13 +43,13 @@ beforeEach(() => {
   };
 });
 
-describe("资源目录（handraw-client v2.0.0 固定版本快照）", () => {
-  it("全量 221 免费版权清理画风 / 170 图型 / 36 配色 / 16 影调，编号唯一", () => {
-    expect(HANDRAW_STYLES).toHaveLength(221);
+describe("资源目录（handraw-client v1.9.13 全量同步快照）", () => {
+  it("全量 372 画风 / 170 图型 / 36 配色 / 16 影调，编号唯一", () => {
+    expect(HANDRAW_STYLES).toHaveLength(372);
     expect(HANDRAW_LAYOUTS).toHaveLength(170);
     expect(HANDRAW_COLORS).toHaveLength(36);
     expect(HANDRAW_TONES).toHaveLength(16);
-    expect(new Set(HANDRAW_STYLES.map((style) => style.id)).size).toBe(221);
+    expect(new Set(HANDRAW_STYLES.map((style) => style.id)).size).toBe(372);
     expect(new Set(HANDRAW_LAYOUTS.map((layout) => layout.id)).size).toBe(170);
     expect(new Set(HANDRAW_COLORS.map((color) => color.id)).size).toBe(36);
     expect(new Set(HANDRAW_TONES.map((tone) => tone.id)).size).toBe(16);
@@ -70,7 +70,7 @@ describe("资源目录（handraw-client v2.0.0 固定版本快照）", () => {
     expect(getColorResource("C-10")?.zhName).toBe("鼠尾草绿");
     expect(getToneResource("T-01")?.zhName).toBe("高调");
     expect(isValidToneId("T-16")).toBe(true);
-    expect(HANDRAW_RESOURCE_VERSION).toMatch(/^handraw@v2\.0\.0/);
+    expect(HANDRAW_RESOURCE_VERSION).toMatch(/^handraw@v1\.9\.13/);
   });
 
   it("伪编号与样图 URL", () => {
