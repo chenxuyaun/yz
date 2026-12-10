@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { motion } from "motion/react";
 import {
   ArrowLeft,
   ArrowRight,
@@ -29,6 +30,7 @@ import { listEditorialDecks } from "./editorial-studio/editorial-store";
 import { OpsAnalyticsDrawer } from "./ops-analytics/OpsAnalyticsDrawer";
 import { extractAnalyticsFromPageOrPaste } from "./ops-analytics/ops-analytics-parser";
 import type { OpsParsePreviewItem } from "./ops-analytics/ops-analytics-types";
+import { TACTILE_SPRING } from "./utils/tactile-motion";
 import { browserApi } from "./browser/browser-api";
 import { BrowserPublishQueuePanel } from "./browser/BrowserPublishQueuePanel";
 import { DesktopControlPanel } from "./browser/DesktopControlPanel";
@@ -745,11 +747,11 @@ export function LiveBrowserPage({
               }}
               onChange={(e) => setUrlInput(e.target.value)}
               placeholder="输入网址（如 creator.xiaohongshu.com）或关键词直接搜索…"
-              className="h-8 flex-1 rounded-lg border border-line bg-paper px-3 font-mono text-[12px] text-ink outline-none focus:border-cinnabar/55"
+              className="tactile-input h-8 flex-1 rounded-[10px] border border-line bg-paper px-3 font-mono text-[12px] text-ink"
             />
             <button
               type="submit"
-              className="h-8 rounded-lg bg-ink px-3 text-[12px] font-medium text-paper hover:bg-ink/90"
+              className="tactile-press h-8 rounded-[10px] bg-ink px-3 text-[12px] font-medium text-paper hover:bg-ink/90"
             >
               前往
             </button>
@@ -911,49 +913,52 @@ export function LiveBrowserPage({
           </div>
         </div>
 
-        {/* 右侧：AI 网页执行器 + 发版排期队列 + 元素索引 */}
+        {/* 右侧：AI 网页执行器 + 发版排期队列 + 元素索引（共享 layoutId 滑块） */}
         <aside className="flex w-[370px] shrink-0 flex-col border-l border-line bg-paper">
           <div className="flex items-center gap-1 border-b border-line px-3 py-2.5">
-            <button
-              type="button"
-              onClick={() => setRightTab("agent")}
-              className={`rounded-lg px-2 py-1 text-[11.5px] font-medium ${
-                rightTab === "agent" ? "bg-ink text-paper" : "text-ink-2 hover:bg-paper-2"
-              }`}
-            >
-              AI 执行台
-            </button>
-            <button
-              type="button"
-              onClick={() => setRightTab("desktop")}
-              className={`rounded-lg px-2 py-1 text-[11.5px] font-medium ${
-                rightTab === "desktop" ? "bg-[#FF7545] text-white" : "text-ink-2 hover:bg-paper-2"
-              }`}
-              title="Windows 全桌面 Computer-Use（跨软件操作剪映/微信等）"
-            >
-              桌面接管
-            </button>
-            <button
-              type="button"
-              onClick={() => setRightTab("queue")}
-              className={`rounded-lg px-2 py-1 text-[11.5px] font-medium ${
-                rightTab === "queue" ? "bg-ink text-paper" : "text-ink-2 hover:bg-paper-2"
-              }`}
-            >
-              排期队列 ({queuePendingCount})
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setRightTab("elements");
-                if (!snapshot) void handleRefreshSnapshot();
-              }}
-              className={`rounded-lg px-2 py-1 text-[11.5px] font-medium ${
-                rightTab === "elements" ? "bg-ink text-paper" : "text-ink-2 hover:bg-paper-2"
-              }`}
-            >
-              元素 ({snapshot?.elements.length ?? 0})
-            </button>
+            {(
+              [
+                { id: "agent", label: "AI 执行台", accent: false },
+                {
+                  id: "desktop",
+                  label: "桌面接管",
+                  accent: true,
+                  title: "Windows 全桌面 Computer-Use（跨软件操作剪映/微信等）",
+                },
+                { id: "queue", label: `排期队列 (${queuePendingCount})`, accent: false },
+                { id: "elements", label: `元素 (${snapshot?.elements.length ?? 0})`, accent: false },
+              ] as const
+            ).map((item) => {
+              const activeTab = rightTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  title={"title" in item ? item.title : undefined}
+                  onClick={() => {
+                    setRightTab(item.id);
+                    if (item.id === "elements" && !snapshot) {
+                      void handleRefreshSnapshot();
+                    }
+                  }}
+                  className={`tactile-press relative rounded-[9px] px-2 py-1 text-[11.5px] font-medium ${
+                    activeTab ? "text-white" : "text-ink-2 hover:bg-paper-2"
+                  }`}
+                >
+                  {activeTab && (
+                    <motion.span
+                      layoutId="browser-right-tab"
+                      transition={TACTILE_SPRING}
+                      aria-hidden="true"
+                      className={`pointer-events-none absolute inset-0 rounded-[9px] shadow-xs ${
+                        item.accent ? "bg-[#FF7545]" : "bg-[#17191D]"
+                      }`}
+                    />
+                  )}
+                  <span className="tabular-nums-strict relative z-10">{item.label}</span>
+                </button>
+              );
+            })}
             {rightTab === "agent" && steps.length > 0 && (
               <button
                 type="button"
@@ -961,7 +966,7 @@ export function LiveBrowserPage({
                   setSteps([]);
                   setPausedState(null);
                 }}
-                className="ml-auto text-[11px] text-ink-3 hover:text-cinnabar"
+                className="tactile-press ml-auto text-[11px] text-ink-3 hover:text-cinnabar"
               >
                 清空
               </button>
@@ -991,14 +996,14 @@ export function LiveBrowserPage({
                     value={draftTitle}
                     onChange={(e) => setDraftTitle(e.target.value)}
                     placeholder="待填标题（可选，画册/剧集送入时自动填充）"
-                    className="w-full rounded-lg border border-line bg-paper px-2.5 py-1.5 text-[12px] outline-none"
+                    className="tactile-input w-full rounded-[10px] border border-line bg-paper px-2.5 py-1.5 text-[12px]"
                   />
                   <textarea
                     rows={2}
                     value={draftBody}
                     onChange={(e) => setDraftBody(e.target.value)}
                     placeholder="待填正文 / 简介 / 标签（可选）"
-                    className="w-full rounded-lg border border-line bg-paper px-2.5 py-1.5 text-[12px] outline-none"
+                    className="tactile-input w-full rounded-[10px] border border-line bg-paper px-2.5 py-1.5 text-[12px]"
                   />
                 </div>
 
@@ -1042,7 +1047,7 @@ export function LiveBrowserPage({
                   value={goal}
                   onChange={(e) => setGoal(e.target.value)}
                   placeholder="例如：帮我把挂载的封面图上传到当前发布页，填入标题和正文，到「发布」按钮前停下让我确认…"
-                  className="w-full rounded-xl border border-line bg-paper-2/45 p-2.5 text-[12.5px] leading-relaxed outline-none focus:border-cinnabar/55"
+                  className="tactile-input w-full rounded-[12px] border border-line bg-paper-2/45 p-2.5 text-[12.5px] leading-relaxed"
                 />
                 <div className="flex flex-wrap gap-1.5">
                   {[

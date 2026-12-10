@@ -37,7 +37,7 @@ export function TopicHeader({
           type="button"
           disabled={liveRefreshing}
           onClick={onRefreshLive}
-          className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-[#FF7545]/35 bg-[#FFF5F1] px-4 text-[13px] font-medium text-[#D84E24] shadow-[0_1px_2px_rgba(23,25,29,0.03)] transition-colors hover:bg-[#FFEBE3] disabled:opacity-55"
+          className="tactile-press inline-flex h-10 items-center gap-1.5 rounded-[12px] border border-[#FF7545]/35 bg-[#FFF5F1] px-4 text-[13px] font-medium text-[#D84E24] shadow-[0_1px_2px_rgba(23,25,29,0.03)] hover:bg-[#FFEBE3] disabled:opacity-55"
         >
           <RefreshCw className={`h-4 w-4 ${liveRefreshing ? "animate-spin" : ""}`} />
           {liveRefreshing ? "拉取实时热榜…" : "刷新实时热榜"}
@@ -45,7 +45,7 @@ export function TopicHeader({
         <button
           type="button"
           onClick={onOpenCommentSequel}
-          className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-[#E5E2DB] bg-white px-4 text-[13px] font-medium text-[#17191D] shadow-[0_1px_2px_rgba(23,25,29,0.03)] transition-colors hover:border-[#FF7545]/50 hover:bg-[#FFF8F4]"
+          className="tactile-press inline-flex h-10 items-center gap-1.5 rounded-[12px] border border-black/[0.08] bg-white px-4 text-[13px] font-medium text-[#17191D] shadow-[0_1px_2px_rgba(23,25,29,0.03)] hover:border-[#FF7545]/50 hover:bg-[#FFF8F4]"
         >
           <MessageSquareText className="h-4 w-4 text-[#FF7545]" />
           评论区挖续篇
@@ -53,7 +53,7 @@ export function TopicHeader({
         <button
           type="button"
           onClick={onOpenPasteLink}
-          className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-[#E5E2DB] bg-white px-4 text-[13px] font-medium text-[#17191D] shadow-[0_1px_2px_rgba(23,25,29,0.03)] transition-colors hover:border-[#D5D0C7] hover:bg-[#FAF9F7]"
+          className="tactile-press inline-flex h-10 items-center gap-1.5 rounded-[12px] border border-black/[0.08] bg-white px-4 text-[13px] font-medium text-[#17191D] shadow-[0_1px_2px_rgba(23,25,29,0.03)] hover:border-black/[0.16] hover:bg-[#FAF9F7]"
         >
           <Link2 className="h-4 w-4 text-[#525866]" />
           粘贴链接拆解
@@ -61,7 +61,7 @@ export function TopicHeader({
         <button
           type="button"
           onClick={onOpenCreateTopic}
-          className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-[#17191D] px-4 text-[13px] font-medium text-white shadow-[0_2px_8px_rgba(23,25,29,0.14)] transition-opacity hover:opacity-90"
+          className="tactile-press inline-flex h-10 items-center gap-1.5 rounded-[12px] bg-[#17191D] px-4 text-[13px] font-medium text-white shadow-[0_2px_10px_rgba(23,25,29,0.16)] hover:bg-[#24272D]"
         >
           <Plus className="h-4 w-4" />
           新建我的选题

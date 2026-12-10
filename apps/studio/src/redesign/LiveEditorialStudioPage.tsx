@@ -1374,8 +1374,10 @@ export function LiveEditorialStudioPage({
       </AnimatePresence>
 
       {/* 可折叠抽屉 4：全量 Handraw 样式库（372 画风 + 170 图型 + 36 配色） */}
+      <AnimatePresence>
       {openDrawer === "handraw" && (
         <HandrawStyleGalleryDrawer
+          key="drawer-handraw"
           activeStyleId={activeHandrawStyle.id}
           activeLayoutId={deck.handrawLayoutId}
           activeColorId={deck.handrawColorId}
@@ -1402,6 +1404,7 @@ export function LiveEditorialStudioPage({
           onClose={() => setOpenDrawer("none")}
         />
       )}
+      </AnimatePresence>
 
       {/* 核心 3 栏所见即所得作品区 */}
       <div className="flex min-h-0 flex-1 overflow-hidden">

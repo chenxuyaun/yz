@@ -1,5 +1,7 @@
 import { useMemo, useState } from "react";
+import { motion } from "motion/react";
 import { Search, Sparkles, Star, X } from "lucide-react";
+import { TACTILE_SPRING, TOP_DRAWER_TRANSITION } from "../utils/tactile-motion";
 import {
   HANDRAW_COLORS,
   HANDRAW_LAYOUTS,
@@ -72,52 +74,58 @@ export function HandrawStyleGalleryDrawer({
   );
 
   return (
-    <section className="shrink-0 border-b border-[#E5E1D8] bg-white px-6 py-4 shadow-sm">
+    <motion.section
+      initial={{ opacity: 0, y: -8 }}
+      animate={{ opacity: 1, y: 0 }}
+      exit={{ opacity: 0, y: -6 }}
+      transition={TOP_DRAWER_TRANSITION}
+      className="shrink-0 border-b border-black/[0.07] bg-white px-6 py-4 shadow-[0_8px_24px_-12px_rgba(17,19,24,0.08)]"
+    >
       <div className="mx-auto max-w-6xl">
         {/* 顶行：3 类大库切换 + 搜索 + 整套直出 + 关闭 */}
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2">
-            <div className="inline-flex rounded-xl bg-[#F5F2EC] p-1 text-[12px]">
-              <button
-                type="button"
-                onClick={() => {
-                  setTab("style");
-                  setQuery("");
-                }}
-                className={`rounded-lg px-3 py-1 font-semibold transition-colors ${
-                  tab === "style" ? "bg-[#17191D] text-white" : "text-[#525866] hover:text-[#17191D]"
-                }`}
-              >
-                画风 ({HANDRAW_STYLES.length})
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setTab("layout");
-                  setQuery("");
-                }}
-                className={`rounded-lg px-3 py-1 font-semibold transition-colors ${
-                  tab === "layout" ? "bg-[#17191D] text-white" : "text-[#525866] hover:text-[#17191D]"
-                }`}
-              >
-                图型版式 ({HANDRAW_LAYOUTS.length})
-                {activeLayoutId ? ` · ${activeLayoutId}` : ""}
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setTab("color");
-                  setQuery("");
-                }}
-                className={`rounded-lg px-3 py-1 font-semibold transition-colors ${
-                  tab === "color" ? "bg-[#17191D] text-white" : "text-[#525866] hover:text-[#17191D]"
-                }`}
-              >
-                经典配色 ({HANDRAW_COLORS.length})
-                {activeColorId ? ` · ${activeColorId}` : ""}
-              </button>
+            <div className="inline-flex rounded-[12px] bg-[#F4F2EC] p-1 text-[12px]">
+              {(
+                [
+                  { id: "style", label: `画风 (${HANDRAW_STYLES.length})` },
+                  {
+                    id: "layout",
+                    label: `图型版式 (${HANDRAW_LAYOUTS.length})${activeLayoutId ? ` · ${activeLayoutId}` : ""}`,
+                  },
+                  {
+                    id: "color",
+                    label: `经典配色 (${HANDRAW_COLORS.length})${activeColorId ? ` · ${activeColorId}` : ""}`,
+                  },
+                ] as const
+              ).map((item) => {
+                const active = tab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      setTab(item.id);
+                      setQuery("");
+                    }}
+                    className={`tactile-press relative rounded-[9px] px-3 py-1 font-semibold ${
+                      active ? "text-white" : "text-[#525866] hover:text-[#17191D]"
+                    }`}
+                  >
+                    {active && (
+                      <motion.span
+                        layoutId="handraw-gallery-tab"
+                        transition={TACTILE_SPRING}
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-0 rounded-[9px] bg-[#17191D] shadow-xs"
+                      />
+                    )}
+                    <span className="tabular-nums-strict relative z-10">{item.label}</span>
+                  </button>
+                );
+              })}
             </div>
-            <span className="text-[11px] text-[#8C93A4]">
+            <span className="tabular-nums-strict text-[11px] text-[#8C93A4]">
               当前匹配{" "}
               {tab === "style"
                 ? filteredStyles.length
@@ -141,13 +149,13 @@ export function HandrawStyleGalleryDrawer({
                       ? "搜图型（如 SC- / 信息图 / 四格 / 电商 / 对比）"
                       : "搜配色（如 克莱因蓝 / 鼠尾草 / 佩恩灰）"
                 }
-                className="h-8 w-64 rounded-lg border border-[#E5E2DB] bg-[#FAF8F4] pl-8 pr-2.5 text-[11.5px] outline-none focus:border-[#17191D] focus:bg-white"
+                className="tactile-input h-8 w-64 rounded-[10px] border border-black/[0.08] bg-[#FAF9F7] pl-8 pr-2.5 text-[11.5px]"
               />
             </label>
             <button
               type="button"
               onClick={onBatchFullGraphicText}
-              className="inline-flex h-8 items-center gap-1 rounded-lg bg-[#17191D] px-3 text-[11.5px] font-semibold text-white hover:opacity-90"
+              className="tactile-press inline-flex h-8 items-center gap-1 rounded-[10px] bg-[#17191D] px-3 text-[11.5px] font-semibold text-white hover:bg-[#24272D]"
             >
               <Sparkles className="h-3.5 w-3.5 text-[#FF7545]" />
               <span>按此配方全套手绘整图直出</span>
@@ -155,7 +163,7 @@ export function HandrawStyleGalleryDrawer({
             <button
               type="button"
               onClick={onClose}
-              className="rounded-lg p-1 text-[#8C93A4] hover:bg-[#F3F1EC] hover:text-[#17191D]"
+              className="tactile-press rounded-lg p-1 text-[#8C93A4] hover:bg-[#F3F1EC] hover:text-[#17191D]"
             >
               <X className="h-4 w-4" />
             </button>
@@ -421,6 +429,6 @@ export function HandrawStyleGalleryDrawer({
             })}
         </div>
       </div>
-    </section>
+    </motion.section>
   );
 }

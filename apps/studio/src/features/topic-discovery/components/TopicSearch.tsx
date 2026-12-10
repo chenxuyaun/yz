@@ -25,14 +25,14 @@ export function TopicSearch({ value, sortBy, onChange, onSortChange }: Props) {
           value={value}
           onChange={(e) => onChange(e.target.value)}
           placeholder="搜索关键词 / 赛道过滤选题..."
-          className="h-10 w-full rounded-xl border border-[#E9E6E0] bg-white pl-10 pr-9 text-[13px] text-[#17191D] placeholder:text-[#9AA0AC] outline-none transition-colors focus:border-[#17191D]/40"
+          className="tactile-input h-10 w-full rounded-[12px] border border-black/[0.08] bg-white pl-10 pr-9 text-[13px] text-[#17191D] placeholder:text-[#9AA0AC]"
         />
         {value && (
           <button
             type="button"
             onClick={() => onChange("")}
             aria-label="清除搜索"
-            className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-full p-1 text-[#8C93A4] hover:bg-[#F3F1EC] hover:text-[#17191D]"
+            className="tactile-press absolute right-2.5 top-1/2 -translate-y-1/2 rounded-full p-1 text-[#8C93A4] hover:bg-[#F3F1EC] hover:text-[#17191D]"
           >
             <X className="h-3.5 w-3.5" />
           </button>
@@ -45,7 +45,7 @@ export function TopicSearch({ value, sortBy, onChange, onSortChange }: Props) {
           aria-label="排序方式"
           value={sortBy}
           onChange={(e) => onSortChange(e.target.value as TopicSortBy)}
-          className="h-10 rounded-xl border border-[#E9E6E0] bg-white px-3 py-0 text-[13px] font-medium leading-10 text-[#17191D] outline-none transition-colors focus:border-[#17191D]/40"
+          className="tactile-input h-10 rounded-[12px] border border-black/[0.08] bg-white px-3 py-0 text-[13px] font-medium leading-10 text-[#17191D]"
         >
           {SORT_OPTIONS.map((opt) => (
             <option key={opt.value} value={opt.value}>
