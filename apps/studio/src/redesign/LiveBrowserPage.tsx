@@ -40,6 +40,7 @@ import {
   captureSetOfMarkScreenshot,
   deleteCustomBookmark,
   executePlannedBrowserAction,
+  getAnalyticsSyncPreset,
   planNextBrowserAction,
   readBrowserBookmarks,
 } from "./browser/browser-agent";
@@ -257,6 +258,14 @@ export function LiveBrowserPage({
     };
   }, [active, isDesktop, browserState.detached, syncBoundsToNative]);
 
+  const runAgentLoopRef = useRef<
+    ((options?: {
+      maxSteps?: number;
+      approvedAction?: BrowserAgentAction;
+      overrideGoal?: string;
+    }) => Promise<void>) | null
+  >(null);
+
   // 处理来自「对话 / 画册 / 剧集 / 作品」的一键交接
   useEffect(() => {
     if (!incomingHandoff || incomingHandoff.nonce === lastHandoffNonceRef.current) return;
@@ -271,6 +280,7 @@ export function LiveBrowserPage({
     if (incomingHandoff.targetUrl) setUrlInput(incomingHandoff.targetUrl);
     if (incomingHandoff.openTab) setRightTab(incomingHandoff.openTab);
 
+    const autoRunRequested = Boolean(incomingHandoff.autoRun);
     if (isDesktop && incomingHandoff.targetUrl) {
       const targetUrl = incomingHandoff.targetUrl;
       window.setTimeout(() => {
@@ -279,6 +289,15 @@ export function LiveBrowserPage({
             const st = await browserApi.state();
             const b = measureHostBounds();
             const shouldShow = activeRef.current && !obscuredRef.current;
+            const curTab = st.tabs.find((t) => t.id === st.activeTabId);
+            const curUrl = (curTab?.url || "").toLowerCase();
+            // 自动拉取公众号数据时若当前已在公众号后台，保留 ?token= 登录态不硬跳
+            const alreadyAtTarget =
+              curUrl.startsWith(targetUrl.toLowerCase()) ||
+              (autoRunRequested &&
+                targetUrl === "https://mp.weixin.qq.com/" &&
+                curUrl.includes("mp.weixin.qq.com"));
+            let navigated = false;
             if (st.tabs.length === 0) {
               const opened = await browserApi.openTab({
                 url: targetUrl,
@@ -286,12 +305,23 @@ export function LiveBrowserPage({
                 show: shouldShow,
               });
               setBrowserState(opened);
-            } else {
+              navigated = true;
+            } else if (!alreadyAtTarget) {
               const nav = await browserApi.navigate(targetUrl);
               setBrowserState(nav);
-              if (b && shouldShow) {
-                await browserApi.setBounds(b);
-                await browserApi.setVisible(true);
+              navigated = true;
+            }
+            if (b && shouldShow) {
+              await browserApi.setBounds(b);
+              await browserApi.setVisible(true);
+            }
+            if (autoRunRequested && !stopFlagRef.current) {
+              await new Promise((r) => setTimeout(r, navigated ? 2200 : 250));
+              if (!stopFlagRef.current) {
+                void runAgentLoopRef.current?.({
+                  maxSteps: MAX_AGENT_STEPS,
+                  overrideGoal: incomingHandoff.goal,
+                });
               }
             }
           } catch (err) {
@@ -299,6 +329,15 @@ export function LiveBrowserPage({
           }
         })();
       }, 120);
+    } else if (isDesktop && autoRunRequested) {
+      window.setTimeout(() => {
+        if (!stopFlagRef.current) {
+          void runAgentLoopRef.current?.({
+            maxSteps: MAX_AGENT_STEPS,
+            overrideGoal: incomingHandoff.goal,
+          });
+        }
+      }, 240);
     }
   }, [incomingHandoff, isDesktop, active, obscured, measureHostBounds]);
 
@@ -436,12 +475,17 @@ export function LiveBrowserPage({
   };
 
   // 核心 AI 浏览器执行循环（支持自动多步、单步试跑、批准高危动作后继续）
-  const runAgentLoop = async (options?: { maxSteps?: number; approvedAction?: BrowserAgentAction }) => {
+  const runAgentLoop = async (options?: {
+    maxSteps?: number;
+    approvedAction?: BrowserAgentAction;
+    overrideGoal?: string;
+  }) => {
     if (!isDesktop) {
       setErrorMsg("AI 浏览器直接执行需要在云章桌面端运行。");
       return;
     }
     const effectiveGoalInput =
+      options?.overrideGoal?.trim() ||
       goal.trim() ||
       (draftTitle.trim() || draftBody.trim() || attachedFiles.length > 0
         ? "将云章带入的标题、正文与本地图片填入当前已打开平台的创作/草稿区（请人工核对后再发布）"
@@ -450,7 +494,7 @@ export function LiveBrowserPage({
       setErrorMsg("请先输入想让 AI 在浏览器中执行的目标任务。");
       return;
     }
-    if (!goal.trim()) setGoal(effectiveGoalInput);
+    if (options?.overrideGoal?.trim() || !goal.trim()) setGoal(effectiveGoalInput);
     stopFlagRef.current = false;
     setRunning(true);
     setErrorMsg("");
@@ -592,7 +636,9 @@ export function LiveBrowserPage({
             ? 3500
             : action.action === "navigate"
               ? 1800
-              : 1100;
+              : action.action === "extract_ops_analytics"
+                ? 1400
+                : 1100;
         await new Promise((r) => setTimeout(r, settleMs));
       }
     } catch (err) {
@@ -600,6 +646,59 @@ export function LiveBrowserPage({
     } finally {
       setRunning(false);
       setBusyMsg("");
+    }
+  };
+  runAgentLoopRef.current = runAgentLoop;
+
+  const handleOneClickAnalyticsSync = async (platform: "xhs" | "wechat") => {
+    if (!isDesktop) {
+      setErrorMsg("AI 自动同步运营数据需要在云章桌面端运行。");
+      return;
+    }
+    const preset = getAnalyticsSyncPreset(platform);
+    setGoal(preset.goal);
+    setSourceLabel(preset.sourceLabel);
+    setRightTab("agent");
+    setErrorMsg("");
+
+    try {
+      const st = await browserApi.state();
+      const b = measureHostBounds();
+      const shouldShow = activeRef.current && !obscuredRef.current;
+      const curTab = st.tabs.find((t) => t.id === st.activeTabId);
+      const curUrl = (curTab?.url || "").toLowerCase();
+      const alreadyOnTarget =
+        platform === "wechat"
+          ? curUrl.includes("mp.weixin.qq.com")
+          : curUrl.includes("creator.xiaohongshu.com/statistics/data-analysis");
+
+      let navigated = false;
+      if (st.tabs.length === 0) {
+        const opened = await browserApi.openTab({
+          url: preset.targetUrl,
+          bounds: b ?? undefined,
+          show: shouldShow,
+        });
+        setBrowserState(opened);
+        setUrlInput(preset.targetUrl);
+        navigated = true;
+      } else if (!alreadyOnTarget) {
+        const nav = await browserApi.navigate(preset.targetUrl);
+        setBrowserState(nav);
+        setUrlInput(preset.targetUrl);
+        navigated = true;
+      }
+      if (b && shouldShow) {
+        await browserApi.setBounds(b);
+        await browserApi.setVisible(true);
+      }
+      await new Promise((r) => setTimeout(r, navigated ? 2200 : 120));
+      await runAgentLoopRef.current?.({
+        maxSteps: MAX_AGENT_STEPS,
+        overrideGoal: preset.goal,
+      });
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
     }
   };
 
@@ -1050,6 +1149,24 @@ export function LiveBrowserPage({
                   className="tactile-input w-full rounded-[12px] border border-line bg-paper-2/45 p-2.5 text-[12.5px] leading-relaxed"
                 />
                 <div className="flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    disabled={!isDesktop || running}
+                    onClick={() => void handleOneClickAnalyticsSync("xhs")}
+                    className="tactile-press inline-flex items-center gap-1 rounded-full border border-[#FF7545]/35 bg-[#FF7545]/10 px-2.5 py-0.5 text-[11px] font-medium text-[#C84A20] hover:bg-[#FF7545]/15 disabled:opacity-45"
+                  >
+                    <Sparkles className="h-3 w-3" />
+                    AI 一键同步小红书数据
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!isDesktop || running}
+                    onClick={() => void handleOneClickAnalyticsSync("wechat")}
+                    className="tactile-press inline-flex items-center gap-1 rounded-full border border-emerald-600/30 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-medium text-emerald-700 hover:bg-emerald-100/70 disabled:opacity-45"
+                  >
+                    <Sparkles className="h-3 w-3" />
+                    AI 一键同步公众号数据
+                  </button>
                   {[
                     "若在上传视频先切到上传图文，上传全部素材并填好标题正文，到发布按钮前停下让我确认",
                     "把已挂载素材上传并填好标题正文草稿，发布前停下确认",
@@ -1367,6 +1484,9 @@ export function LiveBrowserPage({
         onClose={() => setOpsDrawerOpen(false)}
         initialTab="import"
         incomingPreview={opsIncomingPreview}
+        onAutoSyncPlatform={(platform) => {
+          void handleOneClickAnalyticsSync(platform);
+        }}
       />
     </div>
   );

@@ -3,6 +3,8 @@
  * 借鉴 vercel-labs/agent-browser 与 browser-use/jev-ultrafast 的动态索引动作空间（@e1..@eN）。
  */
 import { saiosRpc } from "../../saios/saios-api";
+import { extractAnalyticsFromPageOrPaste } from "../ops-analytics/ops-analytics-parser";
+import { upsertOpsRecords } from "../ops-analytics/ops-analytics-store";
 import { browserApi } from "./browser-api";
 import type {
   BrowserActionRisk,
@@ -15,6 +17,33 @@ import type {
 } from "./browser-types";
 
 const BOOKMARKS_KEY = "yuncai.browser.bookmarks.v1";
+
+export function getAnalyticsSyncPreset(platform: "xhs" | "wechat"): {
+  platform: "xhs" | "wechat";
+  targetUrl: string;
+  hostHint: string;
+  goal: string;
+  sourceLabel: string;
+} {
+  if (platform === "xhs") {
+    return {
+      platform: "xhs",
+      targetUrl: "https://creator.xiaohongshu.com/statistics/data-analysis",
+      hostHint: "creator.xiaohongshu.com",
+      goal:
+        "前往小红书笔记分析页（https://creator.xiaohongshu.com/statistics/data-analysis），等待表格渲染后调用 extract_ops_analytics 自动提取并入库当前页运营数据（若有下一页最多慢速翻 3 页），完成后结束。",
+      sourceLabel: "运营复盘 · 小红书 AI 自动同步",
+    };
+  }
+  return {
+    platform: "wechat",
+    targetUrl: "https://mp.weixin.qq.com/",
+    hostHint: "mp.weixin.qq.com",
+    goal:
+      "在微信公众号后台点击进入「统计 -> 内容分析 / 图文分析」列表页（保留当前登录 token），看到数据表格或文章数据行后调用 extract_ops_analytics 自动提取并入库运营数据（若有下一页最多慢速翻 3 页），完成后结束。",
+    sourceLabel: "运营复盘 · 公众号 AI 自动同步",
+  };
+}
 
 export const BUILTIN_BROWSER_BOOKMARKS: BrowserBookmark[] = [
   {
@@ -245,7 +274,7 @@ export function formatSnapshotForLlm(snapshot: BrowserPageSnapshot, maxElements 
     `可交互元素索引（共 ${snapshot.elements.length} 个，展示前 ${elems.length} 个）:`,
     elems.join("\n") || "（无可见交互元素）",
     `页面正文摘录:`,
-    snapshot.textSummary.slice(0, 1400) || "（空白）",
+    snapshot.textSummary.slice(0, 2400) || "（空白）",
   ].join("\n");
 }
 
@@ -343,6 +372,7 @@ export function parsePlannedBrowserAction(rawContent: string): BrowserAgentActio
     "click",
     "type",
     "upload_files",
+    "extract_ops_analytics",
     "scroll",
     "wait",
     "done",
@@ -556,17 +586,22 @@ export async function planNextBrowserAction(params: {
       role: "system",
       content: `你是云章内置浏览器的通用动态执行智能体，能够根据任意当前打开的网页（微信公众号后台、小红书、抖音、知乎、B站等）动态规划【下一步】原子动作。
 必须直接输出一个简短合法的单行纯 JSON 对象（不要 \`\`\`json 代码块，不要额外解释，thought 不超过 20 字）：
-{"thought":"简短推理","summary":"一句话说明","action":"navigate|click|type|upload_files|scroll|wait|done|ask_human","refId":"e1","url":"https://...","text":"{{DRAFT_TITLE}}","clear":true}
+{"thought":"简短推理","summary":"一句话说明","action":"navigate|click|type|upload_files|extract_ops_analytics|scroll|wait|done|ask_human","refId":"e1","url":"https://...","text":"{{DRAFT_TITLE}}","clear":true}
 硬性规则：
-0. 【严格以当前已打开页面为准】只要当前网址已经是真实网站页面（非空白页），必须直接观察当前页面的元素索引 [e1..eN] 与正文，规划当前页面上的 click / type / upload_files / scroll / ask_human 动作！例如在微信公众号后台（mp.weixin.qq.com）首页看到「贴图 / 图片消息 / 图文消息 / 新建群发 / 写新图文」入口就直接 click 进入编辑页。严禁无故调用 navigate 跳走！只有当前是空白页或用户明确给出网址要求跳转时才用 navigate，且必须填写完整的 "url":"https://..." 字段（绝不允许 url 为空）。
+0. 【严格以当前已打开页面为准】只要当前网址已经是真实网站页面（非空白页），必须直接观察当前页面的元素索引 [e1..eN] 与正文，规划当前页面上的 click / type / upload_files / extract_ops_analytics / scroll / ask_human 动作！例如在微信公众号后台（mp.weixin.qq.com）首页看到「贴图 / 图片消息 / 图文消息 / 新建群发 / 写新图文」或「内容分析 / 统计」入口就直接 click 进入。严禁无故调用 navigate 跨站跳走！同域名下（如小红书笔记管理切到笔记分析）可按需 navigate，但公众号后台切勿丢失 token 硬跳。只有当前是空白页或用户明确给出网址要求跳转时才用 navigate，且必须填写完整的 "url":"https://..." 字段（绝不允许 url 为空）。
 1. 若页面出现扫码登录、短信登录或任何验证码/滑块/人机验证，必须立即返回 action="ask_human" 请用户在可见浏览器中亲自处理，严禁尝试绕过。
 2. 【严禁点击「上传图片」「上传视频」「选择文件」按钮！】上传本地素材时，绝对不要 click 这些按钮（会弹出系统文件框），直接对标记为 (FILE_INPUT) 的 <input type=file> 调用 action="upload_files"（无需填 files 字段，系统自动注入）！若当前页没有可用的图片 FILE_INPUT（例如还在平台首页或「上传视频」Tab），先 click 对应图文/贴图创作入口进入编辑页，下一步再 upload_files。
 3. 填写带入的标题或正文时，直接返回 "text":"{{DRAFT_TITLE}}" 或 "text":"{{DRAFT_BODY}}"，系统会自动原样填入完整文案（零转义错误）。
 4. 若页面出现新手引导气泡（如「我知道了」），先 click 关闭后再继续。
 5. 向富文本正文框（TipTap/ProseMirror/Quill/微信公众号编辑器）追加内容时设置 "clear":false，系统自动把光标移至文末。
 6. 如用户目标含“发布/投稿/发表”，填完标题正文后直接规划 click 底部发布按钮，系统会在点击前自动弹出人工确认卡拦截。
-7. 如当前页面明显不清晰或找不到对应元素，优先 scroll 或返回 action="ask_human" 清晰告知用户需要手动点哪一步。
-8. 已完成目标则返回 action="done"。${visionRule}`,
+7. 若用户目标包含“同步/拉取/读取运营数据/笔记分析/内容分析”：
+   - 若在小红书后台但还不在笔记分析页，可同域 navigate 至 https://creator.xiaohongshu.com/statistics/data-analysis 或点击左侧「数据看板 -> 笔记分析」。
+   - 若在微信公众号后台（mp.weixin.qq.com），务必通过点击左侧菜单「统计 -> 内容分析 / 图文分析」进入数据列表页（保留登录 token）。
+   - 只要页面正文已出现数据表格（如 曝光 / 观看 / 阅读 / 封面点击率 / 点赞）或已发布图文数据行，立即调用 action="extract_ops_analytics" 自动解析并保存到云章「运营复盘」数据库（无需人工点弹窗，也无需导出 Excel）。
+   - 若刚调用过 extract_ops_analytics 且页面底部存在可点击的「下一页」按钮（最多连续翻 3 页，放慢节奏防风控），可 click 下一页后再 extract_ops_analytics；若无下一页或已同步完成，直接返回 action="done" 并总结同步结果。
+8. 如当前页面明显不清晰或找不到对应元素，优先 scroll 或返回 action="ask_human" 清晰告知用户需要手动点哪一步。
+9. 已完成目标则返回 action="done"。${visionRule}`,
     },
     {
       role: "user",
@@ -814,6 +849,27 @@ export async function executePlannedBrowserAction(params: {
         return {
           status: "executed",
           detail: `已直传 ${res.uploadedCount} 个本地文件到上传控件`,
+        };
+      }
+      case "extract_ops_analytics": {
+        const extracted = await extractAnalyticsFromPageOrPaste({
+          rawText: snapshot.textSummary || "",
+          platformHint: "auto",
+          source: "browser-page",
+          sourceUrl: snapshot.url,
+          allowLlmFallback: false,
+        });
+        if (extracted.items.length === 0) {
+          return {
+            status: "executed",
+            detail: "当前页面暂未识别到运营数据表格/卡片，请先进入「笔记分析 / 内容分析」列表页或向下滚动加载",
+          };
+        }
+        const saved = await upsertOpsRecords(extracted.items.map((item) => item.draft));
+        const platName = extracted.detectedPlatform === "xhs" ? "小红书" : "微信公众号";
+        return {
+          status: "executed",
+          detail: `已自动解析并入库 ${extracted.items.length} 条${platName}运营数据（新增 ${saved.addedCount}，更新 ${saved.updatedCount}，库内共 ${saved.records.length} 条）`,
         };
       }
       case "scroll": {

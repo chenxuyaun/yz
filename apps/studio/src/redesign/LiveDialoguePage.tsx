@@ -16,7 +16,11 @@ import { LiveImageInspirationPage } from "./LiveImageInspirationPage";
 import { LiveStoryVideoPage, type StoryStylePresetHandoff } from "./LiveStoryVideoPage";
 import { LiveHandrawPage, type HandrawIncomingFocus } from "./LiveHandrawPage";
 import { LiveBrowserPage } from "./LiveBrowserPage";
-import { BUILTIN_BROWSER_BOOKMARKS, detectDialogueBrowserIntent } from "./browser/browser-agent";
+import {
+  BUILTIN_BROWSER_BOOKMARKS,
+  detectDialogueBrowserIntent,
+  getAnalyticsSyncPreset,
+} from "./browser/browser-agent";
 import type { BrowserHandoffPayload } from "./browser/browser-types";
 import { HandrawQuickShotModal } from "./handraw/HandrawQuickShotModal";
 import { listAllRecipes } from "./handraw/handraw-store";
@@ -1540,6 +1544,15 @@ export default function LiveDialoguePage({ initialBotId }: { initialBotId?: stri
             goal: "将创作工坊成品填入发布草稿箱（请人工核对后再发布）",
             autoRun: false,
             sourceLabel: "作品资产 · 创作工坊成片",
+            openTab: "agent",
+          });
+        }} onAutoSyncAnalytics={(platform) => {
+          const preset = getAnalyticsSyncPreset(platform);
+          openInBrowser({
+            targetUrl: preset.targetUrl,
+            goal: preset.goal,
+            autoRun: true,
+            sourceLabel: preset.sourceLabel,
             openTab: "agent",
           });
         }} onResume={(work) => {

@@ -9,20 +9,27 @@ import {
   detectDialogueBrowserIntent,
   executePlannedBrowserAction,
   formatSnapshotForLlm,
+  getAnalyticsSyncPreset,
   parsePlannedBrowserAction,
   readBrowserBookmarks,
   resolveClickCoordinates,
   resolveDraftPlaceholders,
 } from "./browser-agent";
+import { listOpsRecords } from "../ops-analytics/ops-analytics-store";
 import type { BrowserPageSnapshot } from "./browser-types";
 
 const backing = new Map<string, string>();
 beforeEach(() => {
   backing.clear();
-  (globalThis as { localStorage?: unknown }).localStorage = {
+  const storage = {
     getItem: (key: string) => backing.get(key) ?? null,
     setItem: (key: string, value: string) => void backing.set(key, value),
     removeItem: (key: string) => void backing.delete(key),
+  };
+  (globalThis as { localStorage?: unknown }).localStorage = storage;
+  (globalThis as { window?: unknown }).window = {
+    localStorage: storage,
+    dispatchEvent: () => true,
   };
 });
 
@@ -232,5 +239,44 @@ describe("内置浏览器 AI 执行器、安全门禁与对话路由", () => {
       '{"thought":"打开链接","summary":"打开公众号","action":"navigate","targetUrl":"https://mp.weixin.qq.com/"}',
     );
     expect(rescued.url).toBe("https://mp.weixin.qq.com/");
+  });
+
+  it("模型可通过 extract_ops_analytics 动作直接抽取当前页表格并免确认入库运营复盘库", async () => {
+    const parsed = parsePlannedBrowserAction(
+      '{"thought":"页面已展示笔记分析表","summary":"提取并保存运营数据","action":"extract_ops_analytics"}',
+    );
+    expect(parsed.action).toBe("extract_ops_analytics");
+
+    const xhsPreset = getAnalyticsSyncPreset("xhs");
+    expect(xhsPreset.targetUrl).toContain("statistics/data-analysis");
+    const wechatPreset = getAnalyticsSyncPreset("wechat");
+    expect(wechatPreset.targetUrl).toContain("mp.weixin.qq.com");
+
+    const analyticsSnap: BrowserPageSnapshot = {
+      ...SAMPLE_SNAP,
+      url: "https://creator.xiaohongshu.com/statistics/data-analysis",
+      title: "小红书笔记分析",
+      textSummary: [
+        "笔记标题\t发布时间\t曝光数\t观看数\t封面点击率\t点赞\t收藏\t涨粉",
+        "哈尔滨冰雕省钱动线实测\t2026-12-08\t12500\t1620\t12.9%\t145\t89\t32",
+        "冬天拍照不冻手攻略\t2026-12-06\t6400\t780\t11.2%\t56\t41\t14",
+      ].join("\n"),
+    };
+
+    const outcome = await executePlannedBrowserAction({
+      action: parsed,
+      snapshot: analyticsSnap,
+      approved: false,
+    });
+    expect(outcome.status).toBe("executed");
+    expect(outcome.detail).toContain("2 条小红书运营数据");
+
+    const stored = await listOpsRecords();
+    expect(stored.length).toBe(2);
+    expect(stored[0].title).toBe("哈尔滨冰雕省钱动线实测");
+    expect(stored[0].impressions).toBe(12500);
+    expect(stored[0].views).toBe(1620);
+    expect(stored[0].coverCtrPct).toBe(12.9);
+    expect(stored[0].newFollowers).toBe(32);
   });
 });

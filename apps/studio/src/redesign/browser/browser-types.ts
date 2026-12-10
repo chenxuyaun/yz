@@ -86,6 +86,7 @@ export type BrowserAgentActionType =
   | "click"
   | "type"
   | "upload_files"
+  | "extract_ops_analytics"
   | "scroll"
   | "wait"
   | "done"

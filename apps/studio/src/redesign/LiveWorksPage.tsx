@@ -162,6 +162,7 @@ interface Props {
   onOpenEditorialDeck?: (deckId: string) => void;
   onOpenCreatorDraft?: (draftId: string) => void;
   onPublishCreatorDraft?: (draft: CreatorFlowDraftRecord) => void;
+  onAutoSyncAnalytics?: (platform: "xhs" | "wechat") => void;
 }
 
 export function LiveWorksPage({
@@ -173,6 +174,7 @@ export function LiveWorksPage({
   onOpenEditorialDeck,
   onOpenCreatorDraft,
   onPublishCreatorDraft,
+  onAutoSyncAnalytics,
 }: Props) {
   const [snapshot, setSnapshot] = useState<CrossMediaWorkspaceSnapshot | null>(null);
   const [editorialDecks, setEditorialDecks] = useState<EditorialDeck[]>([]);
@@ -715,6 +717,7 @@ export function LiveWorksPage({
         initialTab={opsDrawerTab}
         preselectedDeck={opsPreselectedDeck}
         onRecordsChanged={setOpsRecords}
+        onAutoSyncPlatform={onAutoSyncAnalytics}
       />
     </section>
   );

@@ -64,6 +64,7 @@ export interface OpsAnalyticsDrawerProps {
     rawText?: string;
   } | null;
   onRecordsChanged?: (records: OpsAnalyticsRecord[]) => void;
+  onAutoSyncPlatform?: (platform: "xhs" | "wechat") => void;
 }
 
 interface PreviewRowState {
@@ -81,6 +82,7 @@ export function OpsAnalyticsDrawer({
   preselectedDeck = null,
   incomingPreview = null,
   onRecordsChanged,
+  onAutoSyncPlatform,
 }: OpsAnalyticsDrawerProps) {
   const [tab, setTab] = useState<"overview" | "import" | "manual">(initialTab);
   const [records, setRecords] = useState<OpsAnalyticsRecord[]>([]);
@@ -610,7 +612,33 @@ export function OpsAnalyticsDrawer({
                   <h3 className="text-[13px] font-semibold text-[#17191D]">
                     已入库运营记录（{filteredRecords.length}）
                   </h3>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    {onAutoSyncPlatform && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onClose();
+                            onAutoSyncPlatform("xhs");
+                          }}
+                          className="tactile-press inline-flex items-center gap-1 rounded-lg border border-[#FF7545]/35 bg-[#FF7545]/10 px-2.5 py-1 text-[11px] font-medium text-[#C84A20] hover:bg-[#FF7545]/15"
+                        >
+                          <Sparkles className="h-3 w-3" />
+                          AI 自动拉小红书
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onClose();
+                            onAutoSyncPlatform("wechat");
+                          }}
+                          className="tactile-press inline-flex items-center gap-1 rounded-lg border border-emerald-600/30 bg-emerald-50 px-2.5 py-1 text-[11px] font-medium text-emerald-700 hover:bg-emerald-100/70"
+                        >
+                          <Sparkles className="h-3 w-3" />
+                          AI 自动拉公众号
+                        </button>
+                      </>
+                    )}
                     {records.length > 0 && (
                       <button
                         type="button"
@@ -667,9 +695,35 @@ export function OpsAnalyticsDrawer({
                       还没有运营复盘记录
                     </p>
                     <p className="mt-1 text-[11.5px] text-[#777B83]">
-                      去「04 平台发布」打开公众号内容分析或小红书笔记分析页，点顶栏「读取当前页数据」，或者直接导入 CSV / 粘贴表格。
+                      无需安装插件或手工导出，直接点击下方让内置浏览器 AI 自动进后台抓取入库，或手工导入表格。
                     </p>
-                    <div className="mt-3 flex justify-center gap-2">
+                    <div className="mt-3 flex flex-wrap justify-center gap-2">
+                      {onAutoSyncPlatform && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onClose();
+                              onAutoSyncPlatform("xhs");
+                            }}
+                            className="tactile-press inline-flex items-center gap-1.5 rounded-xl bg-[#FF7545] px-3.5 py-1.5 text-[12px] font-medium text-white shadow-xs"
+                          >
+                            <Sparkles className="h-3.5 w-3.5" />
+                            AI 自动去小红书拉取
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onClose();
+                              onAutoSyncPlatform("wechat");
+                            }}
+                            className="tactile-press inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-1.5 text-[12px] font-medium text-white shadow-xs"
+                          >
+                            <Sparkles className="h-3.5 w-3.5" />
+                            AI 自动去公众号拉取
+                          </button>
+                        </>
+                      )}
                       <button
                         type="button"
                         onClick={() => setTab("import")}
@@ -793,7 +847,33 @@ export function OpsAnalyticsDrawer({
                       公众号去「内容分析→已发表内容」导出 .xlsx/.csv；小红书去「数据看板→笔记分析」一键读取，或用插件导出 .xlsx 拖入
                     </p>
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    {onAutoSyncPlatform && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onClose();
+                            onAutoSyncPlatform("xhs");
+                          }}
+                          className="tactile-press inline-flex h-8 items-center gap-1 rounded-lg border border-[#FF7545]/35 bg-[#FF7545]/10 px-2.5 text-[11.5px] font-medium text-[#C84A20] hover:bg-[#FF7545]/15"
+                        >
+                          <Sparkles className="h-3.5 w-3.5" />
+                          AI 拉小红书
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onClose();
+                            onAutoSyncPlatform("wechat");
+                          }}
+                          className="tactile-press inline-flex h-8 items-center gap-1 rounded-lg border border-emerald-600/30 bg-emerald-50 px-2.5 text-[11.5px] font-medium text-emerald-700 hover:bg-emerald-100/70"
+                        >
+                          <Sparkles className="h-3.5 w-3.5" />
+                          AI 拉公众号
+                        </button>
+                      </>
+                    )}
                     <select
                       value={importPlatform}
                       onChange={(e) => setImportPlatform(e.target.value as "auto" | OpsPlatform)}
