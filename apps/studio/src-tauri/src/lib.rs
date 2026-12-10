@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex, mpsc};
 
 mod autocut;
 pub mod browser_engine;
+mod nle;
 mod bridge_video;
 mod chat;
 mod close_guard;
@@ -4444,6 +4445,10 @@ pub fn run() {
             autocut::autocut_batch_render,
             autocut::autocut_export_timeline,
             autocut::autocut_transcribe,
+            nle::nle_extract_clip_thumbs,
+            nle::nle_narrate_tts,
+            nle::nle_vision_highlight_scan,
+            nle::nle_render,
             browser_engine::browser_state,
             browser_engine::browser_open_tab,
             browser_engine::browser_open_external,

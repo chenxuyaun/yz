@@ -1312,6 +1312,33 @@ pub fn dispatch_rpc(ctx: &ServerContext, method: &str, args: Value) -> Result<Va
                     .map_err(|e| format!("JEV 复核参数错误：{e}"))?;
             to_json(crate::autocut::jev_review_suggestions(root, &req))
         }
+        "nle_extract_clip_thumbs" => {
+            let source_path = str_arg(&args, "sourcePath");
+            let count = args.get("count").and_then(|v| v.as_u64()).map(|n| n as usize);
+            to_json(crate::nle::extract_clip_thumbs(root, &source_path, count)?)
+        }
+        "nle_narrate_tts" => {
+            let text = str_arg(&args, "text");
+            let voice = opt_str_arg(&args, "voice");
+            to_json(crate::nle::narrate_tts(root, &text, voice.as_deref())?)
+        }
+        "nle_vision_highlight_scan" => {
+            let req: crate::nle::NleVisionScanRequest =
+                serde_json::from_value(args.get("request").cloned().unwrap_or(args))
+                    .map_err(|e| format!("视觉扫描参数错误：{e}"))?;
+            to_json(crate::nle::vision_highlight_scan(root, &req))
+        }
+        "nle_render" => {
+            let req: crate::nle::NleRenderRequest =
+                serde_json::from_value(args.get("request").cloned().unwrap_or(Value::Null))
+                    .map_err(|e| format!("多轨合成参数错误：{e}"))?;
+            let render_id = opt_str_arg(&args, "renderId");
+            to_json(crate::nle::nle_render_video(
+                &ctx.app.data,
+                &req,
+                render_id.as_deref(),
+            )?)
+        }
         "local_motion_render" => {
             let req: crate::local_motion::LocalMotionRenderRequest =
                 serde_json::from_value(args.get("request").cloned().unwrap_or(args))

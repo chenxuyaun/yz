@@ -16,7 +16,7 @@
 
 use std::io::Read;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// 单次音频上限：录音 12MB、朗读响应 12MB（短句足够；超限如实报错而不是截断）。
 const MAX_AUDIO_BYTES: usize = 12 * 1024 * 1024;
@@ -209,6 +209,14 @@ pub fn transcribe_blocking(
     Ok(text)
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VoiceWord {
+    pub start: f64,
+    pub end: f64,
+    pub word: String,
+}
+
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VoiceTranscriptSegment {
@@ -217,6 +225,8 @@ pub struct VoiceTranscriptSegment {
     pub text: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub speaker: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub words: Vec<VoiceWord>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -224,6 +234,8 @@ pub struct VoiceTranscriptSegment {
 pub struct VoiceSegmentsTranscript {
     pub text: String,
     pub segments: Vec<VoiceTranscriptSegment>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub words: Vec<VoiceWord>,
     pub estimated_timing: bool,
     pub model: String,
     pub latency_ms: u64,
@@ -275,6 +287,18 @@ pub fn transcribe_segments_blocking(
     );
     body.extend_from_slice(
         format!(
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"timestamp_granularities[]\"\r\n\r\nword\r\n"
+        )
+        .as_bytes(),
+    );
+    body.extend_from_slice(
+        format!(
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"timestamp_granularities[]\"\r\n\r\nsegment\r\n"
+        )
+        .as_bytes(),
+    );
+    body.extend_from_slice(
+        format!(
             "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{safe_filename}\"\r\nContent-Type: {safe_mime}\r\n\r\n"
         )
         .as_bytes(),
@@ -307,6 +331,27 @@ pub fn transcribe_segments_blocking(
     let value: serde_json::Value = serde_json::from_str(&raw)
         .map_err(|error| format!("转写响应不是 JSON：{error}"))?;
 
+    let mut parsed_words: Vec<VoiceWord> = Vec::new();
+    if let Some(warr) = value.get("words").and_then(|v| v.as_array()) {
+        for item in warr {
+            let start = item.get("start").and_then(|v| v.as_f64()).unwrap_or(0.0).max(0.0);
+            let end = item.get("end").and_then(|v| v.as_f64()).unwrap_or(start);
+            let wtext = item
+                .get("word")
+                .or_else(|| item.get("text"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim();
+            if !wtext.is_empty() && end >= start {
+                parsed_words.push(VoiceWord {
+                    start: (start * 1000.0).round() / 1000.0,
+                    end: (end.max(start + 0.02) * 1000.0).round() / 1000.0,
+                    word: wtext.to_owned(),
+                });
+            }
+        }
+    }
+
     let mut segments: Vec<VoiceTranscriptSegment> = Vec::new();
     if let Some(arr) = value.get("segments").and_then(|v| v.as_array()) {
         for item in arr {
@@ -319,15 +364,46 @@ pub fn transcribe_segments_blocking(
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
                 .map(str::to_owned);
+            let mut seg_words: Vec<VoiceWord> = Vec::new();
+            if let Some(item_words) = item.get("words").and_then(|v| v.as_array()) {
+                for w in item_words {
+                    let ws = w.get("start").and_then(|v| v.as_f64()).unwrap_or(start).max(0.0);
+                    let we = w.get("end").and_then(|v| v.as_f64()).unwrap_or(ws);
+                    let wt = w
+                        .get("word")
+                        .or_else(|| w.get("text"))
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .trim();
+                    if !wt.is_empty() && we >= ws {
+                        seg_words.push(VoiceWord {
+                            start: (ws * 1000.0).round() / 1000.0,
+                            end: (we.max(ws + 0.02) * 1000.0).round() / 1000.0,
+                            word: wt.to_owned(),
+                        });
+                    }
+                }
+            }
+            if seg_words.is_empty() && !parsed_words.is_empty() {
+                seg_words = parsed_words
+                    .iter()
+                    .filter(|w| w.end > start - 0.04 && w.start < end + 0.04)
+                    .cloned()
+                    .collect();
+            }
             if !seg_text.is_empty() && end > start + 0.02 {
                 segments.push(VoiceTranscriptSegment {
                     start: (start * 1000.0).round() / 1000.0,
                     end: (end * 1000.0).round() / 1000.0,
                     text: seg_text.to_owned(),
                     speaker,
+                    words: seg_words,
                 });
             }
         }
+    }
+    if segments.is_empty() && !parsed_words.is_empty() {
+        segments = group_words_into_segments(&parsed_words);
     }
 
     let text = value
@@ -348,6 +424,7 @@ pub fn transcribe_segments_blocking(
             end: fallback_duration_sec.max(0.5),
             text: text.clone(),
             speaker: None,
+            words: Vec::new(),
         });
     }
 
@@ -358,6 +435,7 @@ pub fn transcribe_segments_blocking(
             text
         },
         segments,
+        words: parsed_words,
         estimated_timing,
         model: config.model.clone(),
         latency_ms: elapsed_ms as u64,
@@ -512,6 +590,193 @@ pub async fn voice_transcribe(
     })
     .await
     .map_err(|error| format!("转写线程失败：{error}"))?
+}
+
+/// 当上游仅返回词级时间码 `words[]` 时，按句末标点或较长停顿自动归并为句级字幕段。
+fn group_words_into_segments(words: &[VoiceWord]) -> Vec<VoiceTranscriptSegment> {
+    let mut out = Vec::new();
+    let mut buf: Vec<VoiceWord> = Vec::new();
+    for w in words {
+        let gap = buf
+            .last()
+            .map(|prev| w.start - prev.end)
+            .unwrap_or(0.0);
+        if !buf.is_empty() && (gap >= 0.45 || buf.len() >= 14) {
+            let text = buf.iter().map(|x| x.word.as_str()).collect::<Vec<_>>().join(" ");
+            let start = buf.first().map(|x| x.start).unwrap_or(0.0);
+            let end = buf.last().map(|x| x.end).unwrap_or(start + 0.2);
+            out.push(VoiceTranscriptSegment {
+                start,
+                end,
+                text,
+                speaker: None,
+                words: std::mem::take(&mut buf),
+            });
+        }
+        let ends_sentence = w
+            .word
+            .chars()
+            .last()
+            .is_some_and(|c| matches!(c, '。' | '！' | '？' | '.' | '!' | '?' | '，' | ','));
+        buf.push(w.clone());
+        if ends_sentence && buf.len() >= 4 {
+            let text = buf.iter().map(|x| x.word.as_str()).collect::<Vec<_>>().join(" ");
+            let start = buf.first().map(|x| x.start).unwrap_or(0.0);
+            let end = buf.last().map(|x| x.end).unwrap_or(start + 0.2);
+            out.push(VoiceTranscriptSegment {
+                start,
+                end,
+                text,
+                speaker: None,
+                words: std::mem::take(&mut buf),
+            });
+        }
+    }
+    if !buf.is_empty() {
+        let text = buf.iter().map(|x| x.word.as_str()).collect::<Vec<_>>().join(" ");
+        let start = buf.first().map(|x| x.start).unwrap_or(0.0);
+        let end = buf.last().map(|x| x.end).unwrap_or(start + 0.2);
+        out.push(VoiceTranscriptSegment {
+            start,
+            end,
+            text,
+            speaker: None,
+            words: buf,
+        });
+    }
+    out
+}
+
+fn parse_vtt_clock(raw: &str) -> Option<f64> {
+    let clean = raw.trim().replace(',', ".");
+    let parts: Vec<&str> = clean.split(':').collect();
+    match parts.len() {
+        2 => {
+            let m = parts[0].parse::<f64>().ok()?;
+            let s = parts[1].parse::<f64>().ok()?;
+            Some((m * 60.0 + s).max(0.0))
+        }
+        3 => {
+            let h = parts[0].parse::<f64>().ok()?;
+            let m = parts[1].parse::<f64>().ok()?;
+            let s = parts[2].parse::<f64>().ok()?;
+            Some((h * 3600.0 + m * 60.0 + s).max(0.0))
+        }
+        _ => None,
+    }
+}
+
+pub(crate) fn parse_vtt_cues(raw: &str) -> Vec<VoiceTranscriptSegment> {
+    let mut cues = Vec::new();
+    let normalized = raw.replace("\r\n", "\n");
+    for block in normalized.split("\n\n") {
+        let lines: Vec<&str> = block.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+        if lines.is_empty() || lines[0].starts_with("WEBVTT") {
+            continue;
+        }
+        let Some(time_idx) = lines.iter().position(|l| l.contains("-->")) else {
+            continue;
+        };
+        let mut sides = lines[time_idx].split("-->");
+        let Some(start) = sides.next().and_then(parse_vtt_clock) else {
+            continue;
+        };
+        let Some(end) = sides
+            .next()
+            .and_then(|s| s.split_whitespace().next())
+            .and_then(parse_vtt_clock)
+        else {
+            continue;
+        };
+        let text = lines[time_idx + 1..].join(" ").trim().to_owned();
+        if !text.is_empty() && end > start + 0.02 {
+            cues.push(VoiceTranscriptSegment {
+                start: (start * 1000.0).round() / 1000.0,
+                end: (end * 1000.0).round() / 1000.0,
+                text,
+                speaker: None,
+                words: Vec::new(),
+            });
+        }
+    }
+    cues
+}
+
+/// 用 Edge-TTS 生成配音文件并原生写出同步 `.vtt` 字幕（零错位）。
+pub fn speak_edge_tts_with_subtitles_blocking(
+    text: &str,
+    voice_name: &str,
+    out_dir: &std::path::Path,
+) -> Result<(std::path::PathBuf, Vec<VoiceTranscriptSegment>), String> {
+    let Some(clean) = speech_text(text) else {
+        return Err("没有要配音的文案".to_owned());
+    };
+    let voice = if voice_name.trim().is_empty() {
+        "zh-CN-XiaoxiaoNeural"
+    } else {
+        voice_name.trim()
+    };
+    std::fs::create_dir_all(out_dir).map_err(|e| format!("建配音目录失败：{e}"))?;
+    let id = uuid::Uuid::new_v4().simple().to_string();
+    let mp3_path = out_dir.join(format!("tts-{id}.mp3"));
+    let vtt_path = out_dir.join(format!("tts-{id}.vtt"));
+    let mp3_str = mp3_path.to_string_lossy().to_string();
+    let vtt_str = vtt_path.to_string_lossy().to_string();
+
+    let run_cmd = |program: &str, args: &[&str]| -> Result<std::process::Output, std::io::Error> {
+        let mut cmd = std::process::Command::new(program);
+        cmd.args(args);
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x08000000);
+        }
+        cmd.output()
+    };
+
+    let output = match run_cmd(
+        "edge-tts",
+        &[
+            "--voice",
+            voice,
+            "--text",
+            &clean,
+            "--write-media",
+            &mp3_str,
+            "--write-subtitles",
+            &vtt_str,
+        ],
+    ) {
+        Ok(out) => out,
+        Err(_) => run_cmd(
+            "python",
+            &[
+                "-m",
+                "edge_tts",
+                "--voice",
+                voice,
+                "--text",
+                &clean,
+                "--write-media",
+                &mp3_str,
+                "--write-subtitles",
+                &vtt_str,
+            ],
+        )
+        .map_err(|err| format!("未检测到本机 edge-tts（请先运行 pip install edge-tts）：{err}"))?,
+    };
+
+    if !output.status.success() {
+        let _ = std::fs::remove_file(&mp3_path);
+        let _ = std::fs::remove_file(&vtt_path);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let detail = stderr.trim().lines().last().unwrap_or("未知错误");
+        return Err(format!("Edge 配音合成失败：{detail}"));
+    }
+    let vtt_raw = std::fs::read_to_string(&vtt_path).unwrap_or_default();
+    let _ = std::fs::remove_file(&vtt_path);
+    let cues = parse_vtt_cues(&vtt_raw);
+    Ok((mp3_path, cues))
 }
 
 /// 内置免费微软 Edge 神经语音（无需 API Key，走本机 edge-tts CLI 或 python -m edge_tts）。

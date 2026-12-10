@@ -192,6 +192,8 @@ pub struct AutoCutSubtitleCue {
     pub text: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub speaker: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub words: Vec<crate::voice::VoiceWord>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -1418,6 +1420,7 @@ pub fn transcribe_media(root: &Path, source_path: &str) -> Result<AutoCutTranscr
             end: s.end,
             text: s.text,
             speaker: s.speaker,
+            words: s.words,
         })
         .collect();
     Ok(AutoCutTranscribeResponse {
@@ -2484,6 +2487,7 @@ mod tests {
                     end: 1.5,
                     text: "第一段语音".to_owned(),
                     speaker: Some("主讲人".to_owned()),
+                    words: vec![],
                 }],
                 subtitle_mode: Some("sidecar".to_owned()),
                 ratio: Some("source".to_owned()),
@@ -2536,6 +2540,7 @@ mod tests {
                     end: 1.4,
                     text: "测试台词".to_owned(),
                     speaker: Some("A".to_owned()),
+                    words: vec![],
                 }],
                 fps: Some(24.0),
             },
@@ -2562,6 +2567,7 @@ mod tests {
                     end: 1.4,
                     text: "A & B <台词>".to_owned(),
                     speaker: Some("主讲人".to_owned()),
+                    words: vec![],
                 }],
                 fps: Some(24.0),
             },
@@ -2609,6 +2615,7 @@ mod tests {
             end: 1.5,
             text: "欢迎收看".to_owned(),
             speaker: Some("主持人".to_owned()),
+            words: vec![],
         }];
 
         let (otio, otio_markers) = build_otio_json("访谈", &probe, &segs, &[5.0], &subs, 30.0);

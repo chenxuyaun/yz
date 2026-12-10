@@ -1,0 +1,1523 @@
+//! 云章「多轨 NLE 智能视频剪辑引擎」（P0）。
+//!
+//! 能力边界：
+//! - **多素材混剪与精准合成（`nle_render`）**：支持多段视频 + 图片混合入轨、片段级入出点裁剪、
+//!   倍速（0.5x–2.0x）、独立跨镜转场（`xfade` + `acrossfade` / `concat`）、强制恒定帧率
+//!   （`-vsync cfr`）与 48kHz 统一采样率防音画漂移、独立口播轨（A1）+ BGM 轨（A2）
+//!   基于 `sidechaincompress` 的口播自动压低（Ducking），以及支持词级 `\k` 高亮的样式化 `.ass` 字幕烧录；
+//! - **片段缩略条提取（`nle_extract_clip_thumbs`）**：按内容指纹缓存抽帧 JPEG 条带供时间线展示；
+//! - **精准配音 + 字幕生成（`nle_narrate_tts`）**：优先用 `edge-tts --write-subtitles` 直出毫秒级原生 VTT，
+//!   或调已配置语音服务 + STT 反向对齐；
+//! - **多模态高光挑镜（`nle_vision_highlight_scan`）**：抽关键帧交给已配置视觉模型（VLM）打分与标注高光区间，
+//!   未配 VLM 时透明降级为镜头切点/均匀采样分段。
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::atomic::Ordering;
+use std::time::{Duration, Instant};
+
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use yz_kernel::UserData;
+
+use crate::autocut::{ffprobe_path, probe_media};
+use crate::dsh_bridge::{chat_complete_v2_blocking_with_images_and_tier, ChatMessageInput};
+use crate::video_tools::{self, ffmpeg_path};
+use crate::voice::{
+    resolve_config, speak_blocking, speak_edge_tts_with_subtitles_blocking,
+    transcribe_segments_blocking, VoiceWord,
+};
+
+const NLE_RENDER_TIMEOUT: Duration = Duration::from_secs(600);
+const MAX_NLE_CLIPS: usize = 120;
+const MAX_NLE_SECONDS: f64 = 1800.0;
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NleClipThumbsResult {
+    pub source_path: String,
+    pub duration_sec: f64,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    pub has_audio: bool,
+    pub thumbs: Vec<String>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NleNarrateCue {
+    pub start: f64,
+    pub end: f64,
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub words: Vec<VoiceWord>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NleNarrateResult {
+    pub audio_path: String,
+    pub duration_sec: f64,
+    pub cues: Vec<NleNarrateCue>,
+    pub estimated_timing: bool,
+    pub engine: String,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NleVisionScanRequest {
+    pub source_paths: Vec<String>,
+    #[serde(default)]
+    pub goal: String,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NleHighlightCandidate {
+    pub source_path: String,
+    pub in_sec: f64,
+    pub out_sec: f64,
+    pub label: String,
+    pub score: f64,
+    pub summary: String,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NleVisionScanResponse {
+    pub source: String,
+    pub model: Option<String>,
+    pub highlights: Vec<NleHighlightCandidate>,
+    pub note: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NleVideoClipInput {
+    pub source_path: String,
+    /// "video" | "image"
+    #[serde(default = "default_media_type")]
+    pub media_type: String,
+    pub source_start: f64,
+    pub source_end: f64,
+    #[serde(default = "default_one")]
+    pub speed: f64,
+    #[serde(default = "default_one")]
+    pub volume: f64,
+    /// "cover" | "contain"
+    #[serde(default = "default_cover")]
+    pub fit: String,
+    /// 转场至下一片段："none" | "fade" | "slide" | "up" | "zoom" | "wipe" | "dissolve" | "flash"
+    #[serde(default = "default_none")]
+    pub transition_after: String,
+    #[serde(default = "default_trans_dur")]
+    pub transition_duration: f64,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NleAudioClipInput {
+    pub source_path: String,
+    pub timeline_start: f64,
+    pub source_start: f64,
+    pub source_end: f64,
+    #[serde(default = "default_one")]
+    pub volume: f64,
+    #[serde(default)]
+    pub fade_in: f64,
+    #[serde(default)]
+    pub fade_out: f64,
+    #[serde(default = "default_true")]
+    pub duck_on_speech: bool,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NleSubtitleCueInput {
+    pub start: f64,
+    pub end: f64,
+    pub text: String,
+    #[serde(default)]
+    pub speaker: Option<String>,
+    #[serde(default)]
+    pub words: Vec<VoiceWord>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NleRenderRequest {
+    pub clips: Vec<NleVideoClipInput>,
+    #[serde(default)]
+    pub subtitles: Vec<NleSubtitleCueInput>,
+    /// "none" | "sidecar" | "burn"
+    #[serde(default = "default_burn")]
+    pub subtitle_mode: String,
+    /// "douyin" | "xhs" | "cinema" | "classic"
+    #[serde(default = "default_douyin")]
+    pub subtitle_preset: String,
+    #[serde(default)]
+    pub voiceover_clips: Vec<NleAudioClipInput>,
+    #[serde(default)]
+    pub bgm_clips: Vec<NleAudioClipInput>,
+    /// "source" | "16:9" | "9:16" | "1:1"
+    #[serde(default = "default_ratio")]
+    pub ratio: String,
+    #[serde(default)]
+    pub fps: Option<u32>,
+    #[serde(default)]
+    pub output_name: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NleRenderResult {
+    pub output_path: String,
+    pub subtitle_path: Option<String>,
+    pub file_size: u64,
+    pub expected_duration_sec: f64,
+    pub actual_duration_sec: f64,
+    pub width: u32,
+    pub height: u32,
+    pub verified: bool,
+    pub warnings: Vec<String>,
+}
+
+fn default_media_type() -> String {
+    "video".to_owned()
+}
+fn default_one() -> f64 {
+    1.0
+}
+fn default_cover() -> String {
+    "cover".to_owned()
+}
+fn default_none() -> String {
+    "none".to_owned()
+}
+fn default_trans_dur() -> f64 {
+    0.5
+}
+fn default_true() -> bool {
+    true
+}
+fn default_burn() -> String {
+    "burn".to_owned()
+}
+fn default_douyin() -> String {
+    "douyin".to_owned()
+}
+fn default_ratio() -> String {
+    "16:9".to_owned()
+}
+
+fn is_image_ext(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|ext| {
+            matches!(
+                ext.to_ascii_lowercase().as_str(),
+                "png" | "jpg" | "jpeg" | "webp" | "bmp"
+            )
+        })
+}
+
+pub fn nle_xfade_name(transition: &str) -> Option<&'static str> {
+    match transition.trim() {
+        "fade" => Some("fade"),
+        "slide" => Some("slideleft"),
+        "up" => Some("slideup"),
+        "zoom" => Some("smoothleft"),
+        "wipe" => Some("wipeleft"),
+        "dissolve" => Some("dissolve"),
+        "flash" => Some("fadewhite"),
+        _ => None,
+    }
+}
+
+fn run_hidden_cmd(program: &Path) -> Command {
+    let mut cmd = Command::new(program);
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    cmd
+}
+
+/// 提取时间线片段缩略图带（按指纹缓存到 `<dataRoot>/thumbs/nle/<fp>/`）。
+pub fn extract_clip_thumbs(
+    root: &Path,
+    source_path: &str,
+    count: Option<usize>,
+) -> Result<NleClipThumbsResult, String> {
+    let source = Path::new(source_path.trim());
+    if !source.is_file() {
+        return Err(format!("找不到素材文件：{}", source.display()));
+    }
+    if is_image_ext(source) {
+        return Ok(NleClipThumbsResult {
+            source_path: source.to_string_lossy().to_string(),
+            duration_sec: 4.0,
+            width: None,
+            height: None,
+            has_audio: false,
+            thumbs: vec![source.to_string_lossy().to_string()],
+        });
+    }
+
+    let probe = probe_media(source)?;
+    let n = count.unwrap_or(6).clamp(1, 16);
+    let mut hasher = Sha256::new();
+    hasher.update(probe.fingerprint.as_bytes());
+    let key = format!("{:x}", hasher.finalize());
+    let short_key = &key[..16];
+    let dir = root.join("thumbs").join("nle").join(short_key);
+    std::fs::create_dir_all(&dir).map_err(|e| format!("建缩略图目录失败：{e}"))?;
+
+    let ffmpeg = ffmpeg_path()?;
+    let mut thumbs = Vec::with_capacity(n);
+    for i in 0..n {
+        let out_file = dir.join(format!("thumb-{i:02}.jpg"));
+        if !out_file.is_file() {
+            let ratio = (i as f64 + 0.5) / n as f64;
+            let ts = (probe.duration_sec * ratio).max(0.0);
+            let out = run_hidden_cmd(&ffmpeg)
+                .args([
+                    "-y",
+                    "-hide_banner",
+                    "-loglevel",
+                    "error",
+                    "-ss",
+                    &format!("{ts:.3}"),
+                    "-i",
+                    &probe.path,
+                    "-frames:v",
+                    "1",
+                    "-vf",
+                    "scale=240:-2",
+                    "-q:v",
+                    "4",
+                ])
+                .arg(&out_file)
+                .output();
+            if let Ok(o) = out {
+                if !o.status.success() {
+                    continue;
+                }
+            } else {
+                continue;
+            }
+        }
+        if out_file.is_file() {
+            thumbs.push(out_file.to_string_lossy().to_string());
+        }
+    }
+
+    Ok(NleClipThumbsResult {
+        source_path: probe.path,
+        duration_sec: probe.duration_sec,
+        width: probe.width,
+        height: probe.height,
+        has_audio: probe.has_audio,
+        thumbs,
+    })
+}
+
+/// 生成口播配音并返回毫秒级同步台词时间轴。
+pub fn narrate_tts(
+    root: &Path,
+    text: &str,
+    voice: Option<&str>,
+) -> Result<NleNarrateResult, String> {
+    let clean_text = text.trim();
+    if clean_text.is_empty() {
+        return Err("配音文案不能为空".to_owned());
+    }
+    let out_dir = root.join("videos");
+    std::fs::create_dir_all(&out_dir).map_err(|e| format!("建配音输出目录失败：{e}"))?;
+    let ffprobe = ffprobe_path().ok();
+
+    let requested = voice.unwrap_or("").trim();
+    let prefer_edge = requested.is_empty() || requested.starts_with("edge:");
+    if prefer_edge {
+        let edge_voice = requested.strip_prefix("edge:").unwrap_or(requested);
+        if let Ok((mp3_path, segs)) = speak_edge_tts_with_subtitles_blocking(clean_text, edge_voice, &out_dir) {
+            let dur = probe_audio_duration(ffprobe.as_deref(), &mp3_path)
+                .unwrap_or_else(|| segs.last().map(|s| s.end).unwrap_or(1.5));
+            let estimated = segs.is_empty();
+            let cues = if segs.is_empty() {
+                build_sentence_fallback_cues(clean_text, dur)
+            } else {
+                segs.into_iter()
+                    .map(|s| NleNarrateCue {
+                        start: s.start,
+                        end: s.end,
+                        text: s.text,
+                        words: s.words,
+                    })
+                    .collect()
+            };
+            return Ok(NleNarrateResult {
+                audio_path: mp3_path.to_string_lossy().to_string(),
+                duration_sec: dur,
+                cues,
+                estimated_timing: estimated,
+                engine: "edge-tts".to_owned(),
+            });
+        }
+    }
+
+    let config = resolve_config(root)?;
+    let (bytes, mime) = speak_blocking(&config, clean_text, voice)?;
+    let ext = if mime.contains("wav") { "wav" } else { "mp3" };
+    let audio_path = out_dir.join(format!("tts-{}.{ext}", uuid::Uuid::new_v4().simple()));
+    std::fs::write(&audio_path, &bytes).map_err(|e| format!("写入配音文件失败：{e}"))?;
+    let dur = probe_audio_duration(ffprobe.as_deref(), &audio_path).unwrap_or(2.0);
+
+    // 若同一模型中心支持 STT，立刻反向校准出真实句/词时间轴，确保 0 错位
+    let (cues, estimated_timing) = match transcribe_segments_blocking(
+        &config,
+        &bytes,
+        &format!("tts.{ext}"),
+        &mime,
+        dur,
+    ) {
+        Ok(tr) if !tr.segments.is_empty() => (
+            tr.segments
+                .into_iter()
+                .map(|s| NleNarrateCue {
+                    start: s.start,
+                    end: s.end,
+                    text: s.text,
+                    words: s.words,
+                })
+                .collect(),
+            tr.estimated_timing,
+        ),
+        _ => (build_sentence_fallback_cues(clean_text, dur), true),
+    };
+
+    Ok(NleNarrateResult {
+        audio_path: audio_path.to_string_lossy().to_string(),
+        duration_sec: dur,
+        cues,
+        estimated_timing,
+        engine: config.label,
+    })
+}
+
+fn probe_audio_duration(ffprobe: Option<&Path>, path: &Path) -> Option<f64> {
+    if let Some(p) = ffprobe {
+        let out = run_hidden_cmd(p)
+            .args([
+                "-v",
+                "error",
+                "-show_entries",
+                "format=duration",
+                "-of",
+                "default=noprint_wrappers=1:nokey=1",
+            ])
+            .arg(path)
+            .output()
+            .ok()?;
+        let s = String::from_utf8_lossy(&out.stdout);
+        return s.trim().parse::<f64>().ok().filter(|d| *d > 0.05);
+    }
+    None
+}
+
+fn build_sentence_fallback_cues(text: &str, total_dur: f64) -> Vec<NleNarrateCue> {
+    let raw_parts: Vec<String> = text
+        .split(['。', '！', '？', '\n', '!', '?'])
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .collect();
+    let parts = if raw_parts.is_empty() {
+        vec![text.trim().to_owned()]
+    } else {
+        raw_parts
+    };
+    let total_chars: usize = parts.iter().map(|p| p.chars().count().max(1)).sum();
+    let mut cursor = 0.0;
+    let mut out = Vec::with_capacity(parts.len());
+    for (idx, p) in parts.iter().enumerate() {
+        let weight = p.chars().count().max(1) as f64 / total_chars.max(1) as f64;
+        let span = if idx + 1 == parts.len() {
+            (total_dur - cursor).max(0.25)
+        } else {
+            (total_dur * weight).max(0.25)
+        };
+        let end = (cursor + span).min(total_dur);
+        out.push(NleNarrateCue {
+            start: (cursor * 1000.0).round() / 1000.0,
+            end: (end * 1000.0).round() / 1000.0,
+            text: p.clone(),
+            words: Vec::new(),
+        });
+        cursor = end;
+    }
+    out
+}
+
+/// 多模态 VLM 看画面挑选高光区间（未配视觉模型时平滑降级为基于镜头切点/均分采样）。
+pub fn vision_highlight_scan(root: &Path, req: &NleVisionScanRequest) -> NleVisionScanResponse {
+    let mut frames: Vec<PathBuf> = Vec::new();
+    let mut manifest_lines: Vec<String> = Vec::new();
+    let mut fallback: Vec<NleHighlightCandidate> = Vec::new();
+
+    for (idx, sp) in req.source_paths.iter().take(6).enumerate() {
+        let p = Path::new(sp.trim());
+        if !p.is_file() {
+            continue;
+        }
+        if is_image_ext(p) {
+            frames.push(p.to_path_buf());
+            manifest_lines.push(format!("素材#{}（图片）：{}", idx + 1, p.display()));
+            fallback.push(NleHighlightCandidate {
+                source_path: p.to_string_lossy().to_string(),
+                in_sec: 0.0,
+                out_sec: 3.0,
+                label: format!("画面 #{}", idx + 1),
+                score: 0.85,
+                summary: "静态图片素材（可自由拖拉时长）".to_owned(),
+            });
+            continue;
+        }
+        let Ok(thumbs) = extract_clip_thumbs(root, sp, Some(4)) else {
+            continue;
+        };
+        let dur = thumbs.duration_sec.max(1.0);
+        let clip_win = dur.min(4.0);
+        fallback.push(NleHighlightCandidate {
+            source_path: thumbs.source_path.clone(),
+            in_sec: 0.0,
+            out_sec: (clip_win * 100.0).round() / 100.0,
+            label: p
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("片段")
+                .to_owned(),
+            score: 0.8,
+            summary: format!("本地采样前 {:.1}s（全长 {:.1}s）", clip_win, dur),
+        });
+        for t in thumbs.thumbs.iter().take(2) {
+            frames.push(PathBuf::from(t));
+        }
+        manifest_lines.push(format!(
+            "素材#{}（视频，全长 {:.1}s）：{}",
+            idx + 1,
+            dur,
+            thumbs.source_path
+        ));
+    }
+
+    if frames.is_empty() {
+        return NleVisionScanResponse {
+            source: "fallback".to_owned(),
+            model: None,
+            highlights: fallback,
+            note: Some("未找到可抽帧的有效本地视频或图片文件".to_owned()),
+        };
+    }
+
+    let prompt = format!(
+        "你是视频剪辑导演。请结合附带的素材关键帧和以下素材信息，按用户要求挑选最值得保留的精彩片段（给出建议入出点 inSec/outSec，不要超过素材总时长）。\n用户目标：{}\n素材清单：\n{}\n\n请只返回 JSON 数组：[ {{\"sourcePath\":\"原路径\",\"inSec\":0.0,\"outSec\":3.5,\"label\":\"短标签\",\"score\":0.92,\"summary\":\"画面内容说明\"}} ]",
+        if req.goal.trim().is_empty() {
+            "挑出画面清晰、主体突出的高光镜头"
+        } else {
+            req.goal.trim()
+        },
+        manifest_lines.join("\n")
+    );
+    let msgs = vec![ChatMessageInput {
+        role: "user".to_owned(),
+        content: prompt,
+    }];
+    match chat_complete_v2_blocking_with_images_and_tier(
+        root,
+        &msgs,
+        None,
+        None,
+        Some("balanced"),
+        Some(1200),
+        Some(0.2),
+        &frames,
+    ) {
+        Ok(resp) => {
+            if let Some(parsed) = parse_vision_highlights(&resp.content) {
+                if !parsed.is_empty() {
+                    return NleVisionScanResponse {
+                        source: "vision".to_owned(),
+                        model: Some(resp.model),
+                        highlights: parsed,
+                        note: None,
+                    };
+                }
+            }
+            NleVisionScanResponse {
+                source: "fallback".to_owned(),
+                model: Some(resp.model),
+                highlights: fallback,
+                note: Some("视觉模型返回格式未解析，已自动采用本地切点候选".to_owned()),
+            }
+        }
+        Err(err) => NleVisionScanResponse {
+            source: "fallback".to_owned(),
+            model: None,
+            highlights: fallback,
+            note: Some(format!("当前未启用多模态视觉模型（{err}），已改用本地画面采样分段")),
+        },
+    }
+}
+
+fn parse_vision_highlights(raw: &str) -> Option<Vec<NleHighlightCandidate>> {
+    let cleaned = raw.trim();
+    let start = cleaned.find('[')?;
+    let end = cleaned.rfind(']')?;
+    if end <= start {
+        return None;
+    }
+    let arr: serde_json::Value = serde_json::from_str(&cleaned[start..=end]).ok()?;
+    let items = arr.as_array()?;
+    let mut out = Vec::new();
+    for item in items {
+        let sp = item.get("sourcePath").and_then(|v| v.as_str())?.trim();
+        let in_sec = item.get("inSec").and_then(|v| v.as_f64()).unwrap_or(0.0).max(0.0);
+        let out_sec = item.get("outSec").and_then(|v| v.as_f64()).unwrap_or(in_sec + 3.0);
+        if sp.is_empty() || out_sec <= in_sec + 0.1 {
+            continue;
+        }
+        out.push(NleHighlightCandidate {
+            source_path: sp.to_owned(),
+            in_sec: (in_sec * 100.0).round() / 100.0,
+            out_sec: (out_sec * 100.0).round() / 100.0,
+            label: item
+                .get("label")
+                .and_then(|v| v.as_str())
+                .unwrap_or("精选镜头")
+                .trim()
+                .to_owned(),
+            score: item
+                .get("score")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.85)
+                .clamp(0.0, 1.0),
+            summary: item
+                .get("summary")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_owned(),
+        });
+    }
+    Some(out)
+}
+
+pub fn nle_target_dimensions(
+    ratio: &str,
+    first_probe_w: Option<u32>,
+    first_probe_h: Option<u32>,
+) -> (u32, u32) {
+    let even = |v: u32| (v.max(320).min(1920)) & !1;
+    match ratio.trim() {
+        "9:16" => (720, 1280),
+        "1:1" => (1080, 1080),
+        "16:9" => (1280, 720),
+        _ => match (first_probe_w, first_probe_h) {
+            (Some(w), Some(h)) if w > 0 && h > 0 => (even(w), even(h)),
+            _ => (1280, 720),
+        },
+    }
+}
+
+fn ass_time(sec: f64) -> String {
+    let clamped = sec.max(0.0);
+    let total_cs = (clamped * 100.0).round() as u64;
+    let h = total_cs / 360_000;
+    let m = (total_cs / 6_000) % 60;
+    let s = (total_cs / 100) % 60;
+    let cs = total_cs % 100;
+    format!("{h}:{m:02}:{s:02}.{cs:02}")
+}
+
+fn escape_ass_text(raw: &str) -> String {
+    raw.replace('\r', "")
+        .replace('\n', "\\N")
+        .replace('{', "｛")
+        .replace('}', "｝")
+}
+
+/// 生成支持样式预设与词级 `\k` 动态卡拉OK高亮的 ASS 字幕。
+pub fn build_nle_ass_subtitles(
+    cues: &[NleSubtitleCueInput],
+    preset: &str,
+    width: u32,
+    height: u32,
+) -> Option<String> {
+    if cues.is_empty() || preset == "none" {
+        return None;
+    }
+    let is_portrait = height > width;
+    let min_edge = width.min(height) as f64;
+    let font_size = match preset {
+        "douyin" => (min_edge * 0.052).round().clamp(24.0, 58.0) as u32,
+        "xhs" => (min_edge * 0.046).round().clamp(22.0, 52.0) as u32,
+        _ => (min_edge * 0.042).round().clamp(20.0, 48.0) as u32,
+    };
+    let margin_v = match (preset, is_portrait) {
+        ("douyin", true) => ((height as f64) * 0.20).round() as u32,
+        ("xhs", true) => ((height as f64) * 0.16).round() as u32,
+        (_, true) => ((height as f64) * 0.14).round() as u32,
+        (_, false) => ((height as f64) * 0.08).round() as u32,
+    };
+    let margin_h = ((width as f64) * 0.08).round() as u32;
+
+    // 词级卡拉OK：PrimaryColour 为已读亮色，SecondaryColour 为待读底色
+    let (primary, secondary, outline, outline_w, shadow, anim_tag) = match preset {
+        "xhs" => (
+            "&H006BB8FF",
+            "&H00FFFFFF",
+            "&H5016181C",
+            2,
+            3,
+            "{\\fad(100,80)}",
+        ),
+        "cinema" => (
+            "&H008CE0FF",
+            "&H00F0F4F7",
+            "&H40101216",
+            2,
+            2,
+            "{\\fad(140,120)}",
+        ),
+        "classic" => (
+            "&H00FFFFFF",
+            "&H00FFFFFF",
+            "&H00111318",
+            2,
+            1,
+            "",
+        ),
+        _ => (
+            "&H004CD4FF",
+            "&H00FFFFFF",
+            "&H20121418",
+            3,
+            3,
+            "{\\fad(60,60)\\fscx96\\fscy96\\t(0,100,\\fscx100\\fscy100)}",
+        ),
+    };
+
+    let mut events = Vec::with_capacity(cues.len());
+    for cue in cues {
+        let text = cue.text.trim();
+        if text.is_empty() || cue.end <= cue.start + 0.02 {
+            continue;
+        }
+        let body = if !cue.words.is_empty() {
+            let mut k_buf = String::new();
+            let mut cursor = cue.start;
+            for w in &cue.words {
+                let ws = w.start.max(cursor);
+                let gap_cs = ((ws - cursor).max(0.0) * 100.0).round() as u32;
+                if gap_cs > 0 {
+                    k_buf.push_str(&format!("{{\\k{gap_cs}}}"));
+                }
+                let dur_cs = ((w.end - ws).max(0.04) * 100.0).round() as u32;
+                k_buf.push_str(&format!("{{\\kf{dur_cs}}}{}", escape_ass_text(&w.word)));
+                cursor = w.end.max(ws);
+            }
+            if !anim_tag.is_empty() {
+                format!("{anim_tag}{k_buf}")
+            } else {
+                k_buf
+            }
+        } else {
+            let escaped = escape_ass_text(text);
+            if !anim_tag.is_empty() {
+                format!("{anim_tag}{{\\c{secondary}}}{escaped}")
+            } else {
+                escaped
+            }
+        };
+        events.push(format!(
+            "Dialogue: 0,{},{},Default,,0,0,0,,{body}",
+            ass_time(cue.start),
+            ass_time(cue.end),
+        ));
+    }
+
+    if events.is_empty() {
+        return None;
+    }
+
+    Some(format!(
+        "[Script Info]\nScriptType: v4.00+\nPlayResX: {width}\nPlayResY: {height}\nWrapStyle: 2\nScaledBorderAndShadow: yes\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\nStyle: Default,Microsoft YaHei,{font_size},{primary},{secondary},{outline},&H60000000,-1,0,0,0,100,100,1,0,1,{outline_w},{shadow},2,{margin_h},{margin_h},{margin_v},1\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n{}\n",
+        events.join("\n")
+    ))
+}
+
+fn atempo_chain(speed: f64) -> String {
+    let s = speed.clamp(0.5, 2.0);
+    if (s - 1.0).abs() < 0.01 {
+        return String::new();
+    }
+    format!(",atempo={s:.3}")
+}
+
+/// 生成多轨 NLE FFmpeg `filter_complex` 与预期成片总时长。
+pub fn build_nle_filter_graph(
+    req: &NleRenderRequest,
+    clip_has_audio: &[bool],
+    width: u32,
+    height: u32,
+    fps: u32,
+    ass_path: Option<&Path>,
+) -> Result<(String, f64, String, String), String> {
+    if req.clips.is_empty() {
+        return Err("主视频轨道 V1 至少需要 1 个片段".to_owned());
+    }
+    let mut parts: Vec<String> = Vec::new();
+    let mut out_durations: Vec<f64> = Vec::with_capacity(req.clips.len());
+    let mut input_idx: usize = 0;
+
+    for (idx, clip) in req.clips.iter().enumerate() {
+        let is_img = clip.media_type == "image";
+        let speed = clip.speed.clamp(0.5, 2.0);
+        let raw_span = (clip.source_end - clip.source_start).max(0.1);
+        let out_dur = if is_img { raw_span } else { raw_span / speed };
+        out_durations.push(out_dur);
+
+        let ratio_mode = if clip.fit == "contain" { "decrease" } else { "increase" };
+        let fit_chain = if clip.fit == "contain" {
+            format!("pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:color=0x111318")
+        } else {
+            format!("crop={width}:{height}")
+        };
+
+        if is_img {
+            parts.push(format!(
+                "[{input_idx}:v]scale={width}:{height}:force_original_aspect_ratio={ratio_mode}:flags=lanczos,{fit_chain},setsar=1,fps={fps},format=yuv420p[v{idx}]"
+            ));
+            parts.push(format!(
+                "anullsrc=channel_layout=stereo:sample_rate=48000,atrim=duration={out_dur:.3}[a{idx}]"
+            ));
+        } else {
+            parts.push(format!(
+                "[{input_idx}:v]trim=start={:.3}:end={:.3},setpts=(PTS-STARTPTS)/{speed:.4},scale={width}:{height}:force_original_aspect_ratio={ratio_mode}:flags=lanczos,{fit_chain},setsar=1,fps={fps},format=yuv420p[v{idx}]",
+                clip.source_start.max(0.0),
+                clip.source_end.max(clip.source_start + 0.1),
+            ));
+            if clip_has_audio.get(idx).copied().unwrap_or(false) && clip.volume > 0.005 {
+                let vol = clip.volume.clamp(0.0, 2.0);
+                let tempo = atempo_chain(speed);
+                parts.push(format!(
+                    "[{input_idx}:a]atrim=start={:.3}:end={:.3},asetpts=PTS-STARTPTS{tempo},aformat=sample_rates=48000:channel_layouts=stereo,volume={vol:.3},apad=whole_dur={out_dur:.3},atrim=duration={out_dur:.3}[a{idx}]",
+                    clip.source_start.max(0.0),
+                    clip.source_end.max(clip.source_start + 0.1),
+                ));
+            } else {
+                parts.push(format!(
+                    "anullsrc=channel_layout=stereo:sample_rate=48000,atrim=duration={out_dur:.3}[a{idx}]"
+                ));
+            }
+        }
+        input_idx += 1;
+    }
+
+    // 串联 V1（含独立跨镜转场 xfade + acrossfade，或硬切 concat）
+    let mut prev_v = "[v0]".to_owned();
+    let mut prev_a = "[a0]".to_owned();
+    let mut total_dur = out_durations[0];
+
+    for idx in 1..req.clips.len() {
+        let prev_clip = &req.clips[idx - 1];
+        let curr_dur = out_durations[idx];
+        let xfade_opt = nle_xfade_name(&prev_clip.transition_after);
+        let req_td = prev_clip.transition_duration.clamp(0.15, 2.0);
+        let max_safe = (total_dur * 0.45).min(curr_dur * 0.45);
+        if let (Some(xf), true) = (xfade_opt, max_safe >= 0.15) {
+            let td = req_td.min(max_safe);
+            let offset = (total_dur - td).max(0.0);
+            let next_v = format!("[vx{idx}]");
+            let next_a = format!("[ax{idx}]");
+            parts.push(format!(
+                "{prev_v}[v{idx}]xfade=transition={xf}:duration={td:.3}:offset={offset:.3}{next_v}"
+            ));
+            parts.push(format!(
+                "{prev_a}[a{idx}]acrossfade=d={td:.3}{next_a}"
+            ));
+            total_dur = total_dur + curr_dur - td;
+            prev_v = next_v;
+            prev_a = next_a;
+        } else {
+            let next_v = format!("[vx{idx}]");
+            let next_a = format!("[ax{idx}]");
+            parts.push(format!(
+                "{prev_v}{prev_a}[v{idx}][a{idx}]concat=n=2:v=1:a=1{next_v}{next_a}"
+            ));
+            total_dur += curr_dur;
+            prev_v = next_v;
+            prev_a = next_a;
+        }
+    }
+
+    if total_dur > MAX_NLE_SECONDS {
+        return Err(format!("成片总时长 {total_dur:.1}s 超过上限 {MAX_NLE_SECONDS:.0}s"));
+    }
+
+    // A1 独立口播轨混入人声层 [speech_mix]
+    let mut speech_inputs: Vec<String> = vec![prev_a];
+    for (j, vo) in req.voiceover_clips.iter().enumerate() {
+        let delay_ms = (vo.timeline_start.max(0.0) * 1000.0).round() as u64;
+        let span = (vo.source_end - vo.source_start).max(0.1);
+        let vol = vo.volume.clamp(0.0, 2.5);
+        let mut chain = format!(
+            "[{input_idx}:a]atrim=start={:.3}:end={:.3},asetpts=PTS-STARTPTS,aformat=sample_rates=48000:channel_layouts=stereo,volume={vol:.3}",
+            vo.source_start.max(0.0),
+            vo.source_end.max(vo.source_start + 0.1),
+        );
+        if vo.fade_in > 0.02 {
+            chain.push_str(&format!(",afade=t=in:st=0:d={:.3}", vo.fade_in.min(span * 0.4)));
+        }
+        if vo.fade_out > 0.02 {
+            let st = (span - vo.fade_out.min(span * 0.4)).max(0.0);
+            chain.push_str(&format!(",afade=t=out:st={st:.3}:d={:.3}", vo.fade_out.min(span * 0.4)));
+        }
+        if delay_ms > 0 {
+            chain.push_str(&format!(",adelay={delay_ms}|{delay_ms}"));
+        }
+        let lbl = format!("[vo{j}]");
+        chain.push_str(&lbl);
+        parts.push(chain);
+        speech_inputs.push(lbl);
+        input_idx += 1;
+    }
+
+    let speech_label = if speech_inputs.len() > 1 {
+        parts.push(format!(
+            "{}amix=inputs={}:duration=first:normalize=0,atrim=duration={total_dur:.3}[speech_mix]",
+            speech_inputs.join(""),
+            speech_inputs.len(),
+        ));
+        "[speech_mix]".to_owned()
+    } else {
+        speech_inputs.into_iter().next().unwrap()
+    };
+
+    // A2 BGM 配乐轨 + 口播自动压低（sidechaincompress Ducking）
+    let final_audio_label = if req.bgm_clips.is_empty() {
+        speech_label
+    } else {
+        let mut bgm_inputs = Vec::with_capacity(req.bgm_clips.len());
+        let mut any_duck = false;
+        for (k, bgm) in req.bgm_clips.iter().enumerate() {
+            if bgm.duck_on_speech {
+                any_duck = true;
+            }
+            let delay_ms = (bgm.timeline_start.max(0.0) * 1000.0).round() as u64;
+            let span = (bgm.source_end - bgm.source_start).max(0.1);
+            let vol = bgm.volume.clamp(0.0, 2.0);
+            let mut chain = format!(
+                "[{input_idx}:a]atrim=start={:.3}:end={:.3},asetpts=PTS-STARTPTS,aformat=sample_rates=48000:channel_layouts=stereo,volume={vol:.3}",
+                bgm.source_start.max(0.0),
+                bgm.source_end.max(bgm.source_start + 0.1),
+            );
+            if bgm.fade_in > 0.02 {
+                chain.push_str(&format!(",afade=t=in:st=0:d={:.3}", bgm.fade_in.min(span * 0.4)));
+            }
+            if bgm.fade_out > 0.02 {
+                let st = (span - bgm.fade_out.min(span * 0.4)).max(0.0);
+                chain.push_str(&format!(",afade=t=out:st={st:.3}:d={:.3}", bgm.fade_out.min(span * 0.4)));
+            }
+            if delay_ms > 0 {
+                chain.push_str(&format!(",adelay={delay_ms}|{delay_ms}"));
+            }
+            let lbl = format!("[bgm{k}]");
+            chain.push_str(&lbl);
+            parts.push(chain);
+            bgm_inputs.push(lbl);
+            input_idx += 1;
+        }
+        let bgm_label = if bgm_inputs.len() > 1 {
+            parts.push(format!(
+                "{}amix=inputs={}:duration=longest:normalize=0,atrim=duration={total_dur:.3}[bgm_mix]",
+                bgm_inputs.join(""),
+                bgm_inputs.len(),
+            ));
+            "[bgm_mix]".to_owned()
+        } else {
+            let lbl = bgm_inputs.into_iter().next().unwrap();
+            parts.push(format!("{lbl}apad=whole_dur={total_dur:.3},atrim=duration={total_dur:.3}[bgm_pad]"));
+            "[bgm_pad]".to_owned()
+        };
+
+        let has_any_speech = !req.voiceover_clips.is_empty()
+            || clip_has_audio.iter().zip(req.clips.iter()).any(|(has, c)| *has && c.volume > 0.05);
+        if any_duck && has_any_speech {
+            parts.push(format!("{speech_label}asplit=2[sp_ctrl][sp_main]"));
+            parts.push(format!(
+                "{bgm_label}[sp_ctrl]sidechaincompress=threshold=0.08:ratio=4.5:attack=25:release=320[bgm_duck]"
+            ));
+            parts.push("[sp_main][bgm_duck]amix=inputs=2:duration=first:normalize=0[aout]".to_owned());
+        } else {
+            parts.push(format!(
+                "{speech_label}{bgm_label}amix=inputs=2:duration=first:normalize=0[aout]"
+            ));
+        }
+        "[aout]".to_owned()
+    };
+
+    // T1 字幕硬烧（ASS）
+    let final_video_label = if let Some(ass) = ass_path {
+        let escaped = ass.to_string_lossy().replace('\\', "/").replace(':', "\\:");
+        parts.push(format!("{prev_v}ass='{escaped}'[outv]"));
+        "[outv]".to_owned()
+    } else {
+        prev_v
+    };
+
+    Ok((parts.join(";"), total_dur, final_video_label, final_audio_label))
+}
+
+fn build_srt_text(cues: &[NleSubtitleCueInput]) -> String {
+    let fmt = |sec: f64| {
+        let ms = (sec.max(0.0) * 1000.0).round() as u64;
+        let h = ms / 3_600_000;
+        let m = (ms / 60_000) % 60;
+        let s = (ms / 1000) % 60;
+        let rem = ms % 1000;
+        format!("{h:02}:{m:02}:{s:02},{rem:03}")
+    };
+    let mut lines = Vec::new();
+    let mut idx = 1usize;
+    for c in cues {
+        let txt = c.text.trim();
+        if txt.is_empty() || c.end <= c.start + 0.02 {
+            continue;
+        }
+        let body = if let Some(sp) = c.speaker.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            format!("[{sp}] {txt}")
+        } else {
+            txt.to_owned()
+        };
+        lines.push(format!("{idx}\n{} --> {}\n{body}\n", fmt(c.start), fmt(c.end)));
+        idx += 1;
+    }
+    lines.join("\n")
+}
+
+/// 执行多轨 NLE 成片渲染（带真实进度文件、取消保护与导出后 `ffprobe` 校验）。
+pub fn nle_render_video(
+    data: &UserData,
+    req: &NleRenderRequest,
+    render_id: Option<&str>,
+) -> Result<NleRenderResult, String> {
+    if req.clips.is_empty() {
+        return Err("主视频轨道 V1 至少需要 1 个片段".to_owned());
+    }
+    if req.clips.len() > MAX_NLE_CLIPS {
+        return Err(format!("片段数量超过上限（最多 {MAX_NLE_CLIPS} 段）"));
+    }
+
+    let mut first_w = None;
+    let mut first_h = None;
+    let mut clip_has_audio = Vec::with_capacity(req.clips.len());
+    for (idx, clip) in req.clips.iter().enumerate() {
+        let p = Path::new(clip.source_path.trim());
+        if !p.is_file() {
+            return Err(format!("第 {} 段找不到素材文件：{}", idx + 1, p.display()));
+        }
+        if clip.media_type == "image" {
+            clip_has_audio.push(false);
+        } else {
+            let probe = probe_media(p)?;
+            if idx == 0 {
+                first_w = probe.width;
+                first_h = probe.height;
+            }
+            clip_has_audio.push(probe.has_audio);
+        }
+    }
+    for vo in &req.voiceover_clips {
+        if !Path::new(vo.source_path.trim()).is_file() {
+            return Err(format!("找不到口播音频文件：{}", vo.source_path));
+        }
+    }
+    for bgm in &req.bgm_clips {
+        if !Path::new(bgm.source_path.trim()).is_file() {
+            return Err(format!("找不到配乐音频文件：{}", bgm.source_path));
+        }
+    }
+
+    let (width, height) = nle_target_dimensions(&req.ratio, first_w, first_h);
+    let fps = req.fps.unwrap_or(30).clamp(15, 60);
+    let ffmpeg = ffmpeg_path()?;
+
+    let videos_dir = data.root().join("videos");
+    std::fs::create_dir_all(&videos_dir).map_err(|e| format!("建输出目录失败：{e}"))?;
+    let stem = req
+        .output_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| {
+            s.chars()
+                .map(|c| {
+                    if c.is_alphanumeric() || ('\u{4e00}'..='\u{9fff}').contains(&c) || c == '-' {
+                        c
+                    } else {
+                        '-'
+                    }
+                })
+                .collect::<String>()
+        })
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "nle-edit".to_owned());
+    let uid = &uuid::Uuid::new_v4().simple().to_string()[..8];
+    let out_mp4 = videos_dir.join(format!("{stem}-{uid}.mp4"));
+
+    let mut subtitle_sidecar: Option<PathBuf> = None;
+    let mut temp_ass: Option<PathBuf> = None;
+
+    if req.subtitle_mode == "burn" {
+        if let Some(ass_content) = build_nle_ass_subtitles(&req.subtitles, &req.subtitle_preset, width, height) {
+            let ass_file = videos_dir.join(format!("{stem}-{uid}.ass"));
+            std::fs::write(&ass_file, ass_content).map_err(|e| format!("写 ASS 字幕失败：{e}"))?;
+            temp_ass = Some(ass_file);
+        }
+    } else if req.subtitle_mode == "sidecar" && !req.subtitles.is_empty() {
+        let srt = build_srt_text(&req.subtitles);
+        if !srt.trim().is_empty() {
+            let srt_file = videos_dir.join(format!("{stem}-{uid}.srt"));
+            std::fs::write(&srt_file, srt).map_err(|e| format!("写 SRT 字幕失败：{e}"))?;
+            subtitle_sidecar = Some(srt_file);
+        }
+    }
+
+    let (filter_graph, expected_dur, v_label, a_label) = build_nle_filter_graph(
+        req,
+        &clip_has_audio,
+        width,
+        height,
+        fps,
+        temp_ass.as_deref(),
+    )?;
+
+    let clean_rid = render_id.map(str::trim).filter(|s| !s.is_empty());
+    let progress_path = clean_rid.map(|id| videos_dir.join(format!("progress-{id}.txt")));
+    let cancel_flag = if let (Some(id), Some(pp)) = (clean_rid, progress_path.as_ref()) {
+        Some(video_tools::register_tracked_render(
+            id,
+            pp.clone(),
+            (expected_dur * 1000.0).round() as u64,
+        )?)
+    } else {
+        None
+    };
+
+    let mut cmd = run_hidden_cmd(&ffmpeg);
+    cmd.args(["-y", "-hide_banner", "-loglevel", "error"]);
+    if let Some(pp) = &progress_path {
+        cmd.arg("-progress").arg(pp);
+    }
+    for clip in &req.clips {
+        if clip.media_type == "image" {
+            let dur = (clip.source_end - clip.source_start).max(0.2);
+            cmd.args(["-loop", "1", "-t", &format!("{dur:.3}"), "-i"])
+                .arg(clip.source_path.trim());
+        } else {
+            cmd.arg("-i").arg(clip.source_path.trim());
+        }
+    }
+    for vo in &req.voiceover_clips {
+        cmd.arg("-i").arg(vo.source_path.trim());
+    }
+    for bgm in &req.bgm_clips {
+        cmd.arg("-i").arg(bgm.source_path.trim());
+    }
+    cmd.args([
+        "-filter_complex",
+        &filter_graph,
+        "-map",
+        &v_label,
+        "-map",
+        &a_label,
+        "-c:v",
+        "libx264",
+        "-preset",
+        "medium",
+        "-crf",
+        "20",
+        "-pix_fmt",
+        "yuv420p",
+        "-vsync",
+        "cfr",
+        "-r",
+        &fps.to_string(),
+        "-c:a",
+        "aac",
+        "-b:a",
+        "192k",
+        "-ar",
+        "48000",
+        "-movflags",
+        "+faststart",
+    ])
+    .arg(&out_mp4)
+    .stdout(Stdio::null())
+    .stderr(Stdio::piped());
+
+    let mut child = cmd.spawn().map_err(|e| {
+        if let Some(id) = clean_rid {
+            video_tools::unregister_tracked_render(id);
+        }
+        format!("启动 FFmpeg 多轨合成失败：{e}")
+    })?;
+
+    let start_wait = Instant::now();
+    let status = loop {
+        if cancel_flag.as_ref().is_some_and(|c| c.load(Ordering::Acquire)) {
+            let _ = child.kill();
+            let _ = child.wait();
+            if let Some(id) = clean_rid {
+                video_tools::unregister_tracked_render(id);
+            }
+            if let Some(pp) = &progress_path {
+                let _ = std::fs::remove_file(pp);
+            }
+            let _ = std::fs::remove_file(&out_mp4);
+            if let Some(ass) = &temp_ass {
+                let _ = std::fs::remove_file(ass);
+            }
+            return Err("已取消多轨导出并清理半成品文件".to_owned());
+        }
+        if start_wait.elapsed() > NLE_RENDER_TIMEOUT {
+            let _ = child.kill();
+            let _ = child.wait();
+            if let Some(id) = clean_rid {
+                video_tools::unregister_tracked_render(id);
+            }
+            let _ = std::fs::remove_file(&out_mp4);
+            return Err("FFmpeg 多轨渲染超时（10 分钟）已终止".to_owned());
+        }
+        match child.try_wait() {
+            Ok(Some(st)) => break st,
+            Ok(None) => std::thread::sleep(Duration::from_millis(120)),
+            Err(e) => {
+                if let Some(id) = clean_rid {
+                    video_tools::unregister_tracked_render(id);
+                }
+                return Err(format!("等待 FFmpeg 进程失败：{e}"));
+            }
+        }
+    };
+
+    if let Some(id) = clean_rid {
+        video_tools::unregister_tracked_render(id);
+    }
+    if let Some(pp) = &progress_path {
+        let _ = std::fs::remove_file(pp);
+    }
+    if let Some(ass) = &temp_ass {
+        let _ = std::fs::remove_file(ass);
+    }
+
+    if !status.success() {
+        let mut stderr_buf = String::new();
+        if let Some(mut se) = child.stderr.take() {
+            use std::io::Read;
+            let _ = se.read_to_string(&mut stderr_buf);
+        }
+        let _ = std::fs::remove_file(&out_mp4);
+        let tail = stderr_buf.lines().rev().take(4).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join(" | ");
+        return Err(format!("FFmpeg 多轨合成失败：{tail}"));
+    }
+
+    let meta = std::fs::metadata(&out_mp4).map_err(|e| format!("读取成品文件信息失败：{e}"))?;
+    let mut verified = false;
+    let mut actual_dur = expected_dur;
+    let mut warnings = Vec::new();
+    if let Ok(probe_out) = probe_media(&out_mp4) {
+        verified = probe_out.has_video && probe_out.duration_sec > 0.05;
+        actual_dur = probe_out.duration_sec;
+        if (actual_dur - expected_dur).abs() > 0.8 {
+            warnings.push(format!(
+                "成片实测时长 {:.2}s 与时间线预期 {:.2}s 有 {:.2}s 偏差",
+                actual_dur,
+                expected_dur,
+                (actual_dur - expected_dur).abs()
+            ));
+        }
+    }
+
+    Ok(NleRenderResult {
+        output_path: out_mp4.to_string_lossy().to_string(),
+        subtitle_path: subtitle_sidecar.map(|p| p.to_string_lossy().to_string()),
+        file_size: meta.len(),
+        expected_duration_sec: (expected_dur * 1000.0).round() / 1000.0,
+        actual_duration_sec: (actual_dur * 1000.0).round() / 1000.0,
+        width,
+        height,
+        verified,
+        warnings,
+    })
+}
+
+#[tauri::command]
+pub async fn nle_extract_clip_thumbs(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, crate::AppState>,
+    source_path: String,
+    count: Option<usize>,
+) -> Result<NleClipThumbsResult, String> {
+    let root = state.data_root().to_path_buf();
+    let res = tauri::async_runtime::spawn_blocking(move || extract_clip_thumbs(&root, &source_path, count))
+        .await
+        .map_err(|e| format!("提取缩略图线程失败：{e}"))??;
+    #[cfg(feature = "protocol-asset")]
+    {
+        use tauri::Manager;
+        let scope = app.asset_protocol_scope();
+        let _ = scope.allow_file(Path::new(&res.source_path));
+        for t in &res.thumbs {
+            let _ = scope.allow_file(Path::new(t));
+        }
+    }
+    Ok(res)
+}
+
+#[tauri::command]
+pub async fn nle_narrate_tts(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, crate::AppState>,
+    text: String,
+    voice: Option<String>,
+) -> Result<NleNarrateResult, String> {
+    let root = state.data_root().to_path_buf();
+    let res = tauri::async_runtime::spawn_blocking(move || narrate_tts(&root, &text, voice.as_deref()))
+        .await
+        .map_err(|e| format!("配音生成线程失败：{e}"))??;
+    #[cfg(feature = "protocol-asset")]
+    {
+        use tauri::Manager;
+        let _ = app.asset_protocol_scope().allow_file(Path::new(&res.audio_path));
+    }
+    Ok(res)
+}
+
+#[tauri::command]
+pub async fn nle_vision_highlight_scan(
+    state: tauri::State<'_, crate::AppState>,
+    request: NleVisionScanRequest,
+) -> Result<NleVisionScanResponse, String> {
+    let root = state.data_root().to_path_buf();
+    tauri::async_runtime::spawn_blocking(move || vision_highlight_scan(&root, &request))
+        .await
+        .map_err(|e| format!("视觉分析线程失败：{e}"))
+}
+
+#[tauri::command]
+pub async fn nle_render(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, crate::AppState>,
+    request: NleRenderRequest,
+    render_id: Option<String>,
+) -> Result<NleRenderResult, String> {
+    let data = state.user_data().clone();
+    let res = tauri::async_runtime::spawn_blocking(move || {
+        nle_render_video(&data, &request, render_id.as_deref())
+    })
+    .await
+    .map_err(|e| format!("多轨合成线程失败：{e}"))??;
+    #[cfg(feature = "protocol-asset")]
+    {
+        use tauri::Manager;
+        let _ = app.asset_protocol_scope().allow_file(Path::new(&res.output_path));
+    }
+    Ok(res)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn builds_word_level_karaoke_ass_subtitles() {
+        let cues = vec![NleSubtitleCueInput {
+            start: 1.0,
+            end: 2.2,
+            text: "你好世界".to_owned(),
+            speaker: None,
+            words: vec![
+                VoiceWord { start: 1.0, end: 1.5, word: "你好".to_owned() },
+                VoiceWord { start: 1.5, end: 2.2, word: "世界".to_owned() },
+            ],
+        }];
+        let ass = build_nle_ass_subtitles(&cues, "douyin", 720, 1280).expect("ass generated");
+        assert!(ass.contains("{\\kf50}你好{\\kf70}世界"), "{ass}");
+        assert!(ass.contains("PlayResX: 720"));
+    }
+
+    #[test]
+    fn builds_multiclip_xfade_and_sidechain_ducking_filter_graph() {
+        let req = NleRenderRequest {
+            clips: vec![
+                NleVideoClipInput {
+                    source_path: "a.mp4".to_owned(),
+                    media_type: "video".to_owned(),
+                    source_start: 0.0,
+                    source_end: 4.0,
+                    speed: 1.0,
+                    volume: 1.0,
+                    fit: "cover".to_owned(),
+                    transition_after: "fade".to_owned(),
+                    transition_duration: 0.5,
+                },
+                NleVideoClipInput {
+                    source_path: "b.png".to_owned(),
+                    media_type: "image".to_owned(),
+                    source_start: 0.0,
+                    source_end: 3.0,
+                    speed: 1.0,
+                    volume: 1.0,
+                    fit: "cover".to_owned(),
+                    transition_after: "none".to_owned(),
+                    transition_duration: 0.0,
+                },
+            ],
+            subtitles: vec![],
+            subtitle_mode: "none".to_owned(),
+            subtitle_preset: "douyin".to_owned(),
+            voiceover_clips: vec![NleAudioClipInput {
+                source_path: "vo.mp3".to_owned(),
+                timeline_start: 0.5,
+                source_start: 0.0,
+                source_end: 5.0,
+                volume: 1.0,
+                fade_in: 0.1,
+                fade_out: 0.1,
+                duck_on_speech: true,
+            }],
+            bgm_clips: vec![NleAudioClipInput {
+                source_path: "bgm.mp3".to_owned(),
+                timeline_start: 0.0,
+                source_start: 0.0,
+                source_end: 6.5,
+                volume: 0.45,
+                fade_in: 0.5,
+                fade_out: 0.8,
+                duck_on_speech: true,
+            }],
+            ratio: "9:16".to_owned(),
+            fps: Some(30),
+            output_name: None,
+        };
+        let (graph, dur, v_lbl, a_lbl) =
+            build_nle_filter_graph(&req, &[true, false], 720, 1280, 30, None).expect("graph ok");
+        assert!((dur - 6.5).abs() < 0.01, "expected 6.5 got {dur}");
+        assert!(graph.contains("xfade=transition=fade:duration=0.500:offset=3.500"));
+        assert!(graph.contains("acrossfade=d=0.500"));
+        assert!(graph.contains("sidechaincompress"));
+        assert_eq!(v_lbl, "[vx1]");
+        assert_eq!(a_lbl, "[aout]");
+    }
+
+    #[test]
+    fn renders_real_multiclip_nle_composition_with_ffmpeg() {
+        let Ok(ffmpeg) = ffmpeg_path() else {
+            return;
+        };
+        let tmp = std::env::temp_dir().join(format!("yc-nle-test-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&tmp).unwrap();
+        let data = UserData::at(tmp.clone());
+
+        let clip1 = tmp.join("c1.mp4");
+        let clip2 = tmp.join("c2.mp4");
+        let bgm = tmp.join("bgm.mp3");
+        for (p, color, freq) in [(&clip1, "blue", 330), (&clip2, "red", 440)] {
+            let st = run_hidden_cmd(&ffmpeg)
+                .args([
+                    "-y", "-hide_banner", "-loglevel", "error",
+                    "-f", "lavfi", "-i", &format!("color=c={color}:s=320x240:r=24:d=2.2"),
+                    "-f", "lavfi", "-i", &format!("sine=frequency={freq}:sample_rate=44100:duration=2.2"),
+                    "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac",
+                ])
+                .arg(p)
+                .status()
+                .unwrap();
+            assert!(st.success());
+        }
+        let st_bgm = run_hidden_cmd(&ffmpeg)
+            .args([
+                "-y", "-hide_banner", "-loglevel", "error",
+                "-f", "lavfi", "-i", "sine=frequency=220:sample_rate=44100:duration=4.5",
+                "-c:a", "libmp3lame",
+            ])
+            .arg(&bgm)
+            .status()
+            .unwrap();
+        assert!(st_bgm.success());
+
+        let req = NleRenderRequest {
+            clips: vec![
+                NleVideoClipInput {
+                    source_path: clip1.to_string_lossy().to_string(),
+                    media_type: "video".to_owned(),
+                    source_start: 0.0,
+                    source_end: 2.0,
+                    speed: 1.0,
+                    volume: 1.0,
+                    fit: "cover".to_owned(),
+                    transition_after: "fade".to_owned(),
+                    transition_duration: 0.4,
+                },
+                NleVideoClipInput {
+                    source_path: clip2.to_string_lossy().to_string(),
+                    media_type: "video".to_owned(),
+                    source_start: 0.0,
+                    source_end: 2.0,
+                    speed: 1.0,
+                    volume: 1.0,
+                    fit: "cover".to_owned(),
+                    transition_after: "none".to_owned(),
+                    transition_duration: 0.0,
+                },
+            ],
+            subtitles: vec![NleSubtitleCueInput {
+                start: 0.2,
+                end: 2.8,
+                text: "多轨合成测试".to_owned(),
+                speaker: None,
+                words: vec![
+                    VoiceWord { start: 0.2, end: 1.2, word: "多轨".to_owned() },
+                    VoiceWord { start: 1.2, end: 2.8, word: "合成测试".to_owned() },
+                ],
+            }],
+            subtitle_mode: "burn".to_owned(),
+            subtitle_preset: "douyin".to_owned(),
+            voiceover_clips: vec![],
+            bgm_clips: vec![NleAudioClipInput {
+                source_path: bgm.to_string_lossy().to_string(),
+                timeline_start: 0.0,
+                source_start: 0.0,
+                source_end: 3.6,
+                volume: 0.35,
+                fade_in: 0.2,
+                fade_out: 0.3,
+                duck_on_speech: true,
+            }],
+            ratio: "16:9".to_owned(),
+            fps: Some(24),
+            output_name: Some("test-mix".to_owned()),
+        };
+
+        let result = nle_render_video(&data, &req, None).expect("nle render ok");
+        assert!(result.verified);
+        assert!(Path::new(&result.output_path).is_file());
+        assert!((result.actual_duration_sec - 3.6).abs() < 0.5, "got {}", result.actual_duration_sec);
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+}
