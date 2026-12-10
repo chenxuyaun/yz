@@ -2949,6 +2949,7 @@ async fn chat_complete_v2(
     messages: Vec<dsh_bridge::ChatMessageInput>,
     provider_id: Option<String>,
     model: Option<String>,
+    tier: Option<String>,
     max_tokens: Option<u32>,
     temperature: Option<f32>,
     image_data_urls: Option<Vec<String>>,
@@ -2980,20 +2981,22 @@ async fn chat_complete_v2(
             }
         }
         if vision_paths.is_empty() {
-            dsh_bridge::chat_complete_v2_blocking(
+            dsh_bridge::chat_complete_v2_blocking_with_tier(
                 &root,
                 &messages,
                 provider_id.as_deref(),
                 model.as_deref(),
+                tier.as_deref(),
                 max_tokens,
                 temperature,
             )
         } else {
-            dsh_bridge::chat_complete_v2_blocking_with_images(
+            dsh_bridge::chat_complete_v2_blocking_with_images_and_tier(
                 &root,
                 &messages,
                 provider_id.as_deref(),
                 model.as_deref(),
+                tier.as_deref(),
                 max_tokens,
                 temperature,
                 &vision_paths,

@@ -9,11 +9,14 @@ import {
 } from "./editorial-types";
 import {
   buildFallbackAngles,
+  buildParallelResearchQueries,
   classifyEditorialTaskRoute,
+  compactResearchItems,
   deslopEditorialDeck,
   detectEditorialContentKind,
   parseStructuredEditorialBlocks,
   proposeTitleVariantsFromOps,
+  rewriteSingleEditorialPage,
   runDeckQualityOptimizerLoop,
   sanitizeEditorialText,
   verifyDeckFactGrounding,
@@ -363,6 +366,40 @@ POST_TAGS: 真实故事 人物纪实 深度观察
     expect(optimized.grounding.ungroundedClaims).toHaveLength(0);
     expect(optimized.deck.postTitle).toContain("30个");
     expect(spy).toHaveBeenCalledTimes(1);
+    expect(spy.mock.calls[0]?.[2]?.tier).toBe("strong");
+    spy.mockRestore();
+  });
+
+  it("isolates & compacts parallel research worker results and routes fast tasks to fast tier", async () => {
+    const queries = buildParallelResearchQueries("Claude 智能体工程模式拆解", "tech-cheatsheet");
+    expect(queries).toHaveLength(2);
+    expect(queries[1]).toContain("架构模式");
+
+    const compacted = compactResearchItems(
+      [
+        { title: "Agent Patterns", snippet: "S".repeat(300), url: "https://example.com/a" },
+        { title: "Agent Patterns 重复", snippet: "duplicate url", url: "https://example.com/a" },
+        { title: "Evaluator Loop", snippet: "Bounded 2 rounds with clear rubric", url: "https://example.com/b" },
+      ],
+      6,
+      500,
+    );
+    expect(compacted.items).toHaveLength(2);
+    expect(compacted.items[0].snippet.length).toBeLessThanOrEqual(180);
+    expect(compacted.factSummary.length).toBeLessThanOrEqual(500);
+
+    const spy = vi.spyOn(apiChat, "chatComplete").mockResolvedValueOnce({
+      text: JSON.stringify({
+        title: "重构标题",
+        subtitle: "短副标",
+      }),
+    } as never);
+    await rewriteSingleEditorialPage({
+      page: createBlankEditorialPage("tech-card", 2),
+      deckTopic: "Agent 模式",
+      instruction: "精简文案",
+    });
+    expect(spy.mock.calls[0]?.[2]?.tier).toBe("fast");
     spy.mockRestore();
   });
 });

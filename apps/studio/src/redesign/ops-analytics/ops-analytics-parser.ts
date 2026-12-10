@@ -633,7 +633,7 @@ export async function extractAnalyticsFromPageOrPaste(params: {
     .join("\n\n");
 
   try {
-    const reply = await chatComplete(user, sys);
+    const reply = await chatComplete(user, sys, { tier: "fast", temperature: 0 });
     const jsonArr = reply?.text ? extractJsonArray(reply.text) : null;
     if (!jsonArr) {
       return { items: [], method: "none", detectedPlatform };

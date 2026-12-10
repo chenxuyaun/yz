@@ -784,6 +784,18 @@ export async function planNextBrowserAction(params: {
           };
         }
       }
+      const stallReason = detectBrowserActionStall(params.history, params.snapshot.url, planned);
+      if (stallReason) {
+        if (attempt < 2) {
+          retryReason = stallReason;
+          continue;
+        }
+        return {
+          action: "ask_human",
+          thought: "连续重复同动作触发 Harness 防护熔断",
+          summary: stallReason,
+        };
+      }
       return resolveDraftPlaceholders(planned, {
         draftTitle: params.draftTitle,
         draftBody: params.draftBody,
@@ -799,6 +811,43 @@ export async function planNextBrowserAction(params: {
     draftBody: params.draftBody,
     attachedFiles: params.attachedFiles,
   });
+}
+
+/**
+ * 图 07 Harness 熔断器：防止模型在同一页面连续 2 次对同一目标执行无效动作后第 3 次空转烧 token。
+ */
+export function detectBrowserActionStall(
+  history: BrowserAgentStepRecord[],
+  currentUrl: string,
+  planned: BrowserAgentAction,
+): string | null {
+  if (
+    planned.action === "scroll" ||
+    planned.action === "wait" ||
+    planned.action === "done" ||
+    planned.action === "ask_human"
+  ) {
+    return null;
+  }
+  const recent = history.slice(-2);
+  if (recent.length < 2) return null;
+  const cleanUrl = currentUrl.split("#")[0];
+  const samePageTwice = recent.every((item) => item.url.split("#")[0] === cleanUrl);
+  if (!samePageTwice) return null;
+
+  const sameActionTwice = recent.every((item) => item.action === planned.action);
+  if (!sameActionTwice) return null;
+
+  const refToken = planned.refId ? `[${planned.refId}]` : "";
+  const matchedSameTarget = recent.every(
+    (item) =>
+      (refToken && item.detail.includes(refToken)) ||
+      (planned.url && item.detail.includes(planned.url)) ||
+      item.summary === planned.summary,
+  );
+  if (!matchedSameTarget) return null;
+
+  return `你已经在当前页面连续 2 次重复执行「${planned.action}${refToken ? ` ${refToken}` : ""}」但状态没有推进。请停止原地重试，改选其他可见元素、向下滚动页面，或直接返回 ask_human/done。`;
 }
 
 export interface BrowserStepOutcome {

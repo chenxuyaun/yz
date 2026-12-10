@@ -544,7 +544,7 @@ export async function draftGroundedArticle(input: {
   ].join("\n\n");
 
   try {
-    const reply = await chatComplete(userPrompt, systemPrompt);
+    const reply = await chatComplete(userPrompt, systemPrompt, { tier: "strong", temperature: 0.4 });
     const clean = reply?.text?.replace(/^```[\s\S]*?\n|```$/g, "").trim();
     return clean && clean.length >= 40 ? clean : null;
   } catch {
@@ -615,7 +615,10 @@ export async function deslopArticleText(
           ]
             .filter(Boolean)
             .join("\n");
-          const reply = await chatComplete(`请对下面这段口播稿做去 AI 味改写：\n\n${text}`, sys);
+          const reply = await chatComplete(`请对下面这段口播稿做去 AI 味改写：\n\n${text}`, sys, {
+            tier: "fast",
+            temperature: 0.3,
+          });
           const out = reply?.text?.replace(/^```[\s\S]*?\n|```$/g, "").trim();
           if (!out || out.length < Math.max(20, Math.floor(text.length * 0.45))) {
             throw new Error("对话模型未返回有效精修稿");
@@ -670,7 +673,10 @@ export async function repairArticleWithCriticFeedback(input: {
     .join("\n");
 
   try {
-    const reply = await chatComplete(`请按质检要求定向精修下面这段口播稿：\n\n${cleanIn}`, sys);
+    const reply = await chatComplete(`请按质检要求定向精修下面这段口播稿：\n\n${cleanIn}`, sys, {
+      tier: "strong",
+      temperature: 0.25,
+    });
     let out = reply?.text?.replace(/^```[\s\S]*?\n|```$/g, "").trim() ?? "";
     if (out.length >= Math.max(20, Math.floor(cleanIn.length * 0.45))) {
       for (const word of input.flaggedWords) {
@@ -741,7 +747,7 @@ export async function splitArticleIntoCreatorPlan(input: {
     .join("\n\n");
 
   try {
-    const reply = await chatComplete(userPrompt, systemPrompt);
+    const reply = await chatComplete(userPrompt, systemPrompt, { tier: "strong", temperature: 0.3 });
     if (reply?.text) {
       const parsed = parseCreatorPlanResponse(reply.text, input.topic, effectiveShotCount, input.subjectLock);
       if (parsed) {

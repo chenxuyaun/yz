@@ -7,6 +7,7 @@ import {
   classifyBrowserActionRiskLocal,
   deleteCustomBookmark,
   describeCurrentPagePlatform,
+  detectBrowserActionStall,
   detectDialogueBrowserIntent,
   executePlannedBrowserAction,
   formatSnapshotForLlm,
@@ -344,5 +345,61 @@ describe("内置浏览器 AI 执行器、安全门禁与对话路由", () => {
     } finally {
       rpcSpy.mockRestore();
     }
+  });
+
+  it("连续两次对同一页面同一目标执行相同动作时触发 Harness 死循环熔断", () => {
+    const pageUrl = "https://creator.xiaohongshu.com/statistics/data-analysis";
+    const history = [
+      {
+        id: "s1",
+        stepNo: 1,
+        action: "click" as const,
+        summary: "点击导出按钮",
+        thought: "",
+        status: "done" as const,
+        detail: "已点击 [e5] 导出数据",
+        url: pageUrl,
+        createdAt: 1,
+      },
+      {
+        id: "s2",
+        stepNo: 2,
+        action: "click" as const,
+        summary: "点击导出按钮",
+        thought: "",
+        status: "done" as const,
+        detail: "已点击 [e5] 导出数据",
+        url: pageUrl,
+        createdAt: 2,
+      },
+    ];
+
+    const blocked = detectBrowserActionStall(history, pageUrl, {
+      action: "click",
+      refId: "e5",
+      thought: "",
+      summary: "点击导出按钮",
+    });
+    expect(blocked).toContain("连续 2 次重复执行");
+
+    const allowedScroll = detectBrowserActionStall(history, pageUrl, {
+      action: "scroll",
+      deltaY: 400,
+      thought: "",
+      summary: "向下滚动",
+    });
+    expect(allowedScroll).toBeNull();
+
+    const allowedDifferentUrl = detectBrowserActionStall(
+      history,
+      "https://creator.xiaohongshu.com/publish/publish",
+      {
+        action: "click",
+        refId: "e5",
+        thought: "",
+        summary: "点击导出按钮",
+      },
+    );
+    expect(allowedDifferentUrl).toBeNull();
   });
 });

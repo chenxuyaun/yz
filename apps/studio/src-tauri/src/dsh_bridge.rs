@@ -1163,13 +1163,35 @@ pub fn chat_complete_v2_blocking(
     max_tokens: Option<u32>,
     temperature: Option<f32>,
 ) -> Result<ChatV2Response, String> {
-    chat_complete_v2_with_timeout(
+    chat_complete_v2_blocking_with_tier(
         root,
         messages,
         provider_id,
         model_override,
+        None,
         max_tokens,
         temperature,
+    )
+}
+
+pub fn chat_complete_v2_blocking_with_tier(
+    root: &Path,
+    messages: &[ChatMessageInput],
+    provider_id: Option<&str>,
+    model_override: Option<&str>,
+    tier: Option<&str>,
+    max_tokens: Option<u32>,
+    temperature: Option<f32>,
+) -> Result<ChatV2Response, String> {
+    chat_complete_v2_with_timeout_and_images_and_tier(
+        root,
+        messages,
+        provider_id,
+        model_override,
+        tier,
+        max_tokens,
+        temperature,
+        &[],
         Duration::from_secs(90),
     )
 }
@@ -1183,11 +1205,35 @@ pub fn chat_complete_v2_blocking_with_images(
     temperature: Option<f32>,
     image_paths: &[PathBuf],
 ) -> Result<ChatV2Response, String> {
-    chat_complete_v2_with_timeout_and_images(
+    chat_complete_v2_blocking_with_images_and_tier(
         root,
         messages,
         provider_id,
         model_override,
+        None,
+        max_tokens,
+        temperature,
+        image_paths,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn chat_complete_v2_blocking_with_images_and_tier(
+    root: &Path,
+    messages: &[ChatMessageInput],
+    provider_id: Option<&str>,
+    model_override: Option<&str>,
+    tier: Option<&str>,
+    max_tokens: Option<u32>,
+    temperature: Option<f32>,
+    image_paths: &[PathBuf],
+) -> Result<ChatV2Response, String> {
+    chat_complete_v2_with_timeout_and_images_and_tier(
+        root,
+        messages,
+        provider_id,
+        model_override,
+        tier,
         max_tokens,
         temperature,
         image_paths,
@@ -1204,11 +1250,12 @@ fn chat_complete_v2_with_timeout(
     temperature: Option<f32>,
     timeout: Duration,
 ) -> Result<ChatV2Response, String> {
-    chat_complete_v2_with_timeout_and_images(
+    chat_complete_v2_with_timeout_and_images_and_tier(
         root,
         messages,
         provider_id,
         model_override,
+        None,
         max_tokens,
         temperature,
         &[],
@@ -1216,11 +1263,115 @@ fn chat_complete_v2_with_timeout(
     )
 }
 
-fn chat_complete_v2_with_timeout_and_images(
+fn is_fast_model_id(model_id: &str) -> bool {
+    let lower = model_id.to_ascii_lowercase();
+    lower.contains("flash-lite")
+        || lower.contains("flash")
+        || lower.contains("lite")
+        || lower.contains("mini")
+        || lower.contains("haiku")
+        || lower.contains("nano")
+        || lower.contains("qfmodel")
+        || lower.ends_with(":4b")
+        || lower.ends_with(":3b")
+        || lower.ends_with(":2b")
+}
+
+fn is_strong_model_id(model_id: &str, supports_reasoning: bool) -> bool {
+    if is_fast_model_id(model_id) {
+        return false;
+    }
+    if supports_reasoning {
+        return true;
+    }
+    let lower = model_id.to_ascii_lowercase();
+    lower.contains("opus")
+        || lower.contains("sonnet")
+        || lower.contains("gpt-5")
+        || lower.contains("gpt-6")
+        || lower.contains("deepseek-r1")
+        || lower.contains("deepseek-v4")
+        || lower.contains("qwen3.5-plus")
+        || lower.contains("-pro")
+        || lower.contains("-max")
+}
+
+fn push_unique_model(list: &mut Vec<String>, candidate: &str) {
+    let clean = candidate.trim();
+    if !clean.is_empty() && !list.iter().any(|existing| existing == clean) {
+        list.push(clean.to_owned());
+    }
+}
+
+/// 图 03 分级路由：按 `fast` / `strong` / `balanced` 重排路由器候选模型。
+/// 返回 `(候选模型列表, 是否把分级候选排在通用默认模型之前)`。
+fn build_tiered_router_candidates(
+    cfg: &ModelRouterConfig,
+    tier: Option<&str>,
+    dsh_models: &[DshYamlModel],
+) -> (Vec<String>, bool) {
+    let norm_tier = tier
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| matches!(s.as_str(), "fast" | "strong" | "balanced"));
+
+    let mut base_chain: Vec<String> = Vec::new();
+    push_unique_model(&mut base_chain, &cfg.primary_model);
+    for m in &cfg.fallback_chain {
+        push_unique_model(&mut base_chain, m);
+    }
+
+    let mut dsh_pool: Vec<String> = base_chain.clone();
+    for dm in dsh_models.iter().filter(|m| m.has_key) {
+        push_unique_model(&mut dsh_pool, &dm.id);
+    }
+    let reasoning_of = |id: &str| {
+        dsh_models
+            .iter()
+            .find(|dm| dm.id == id)
+            .is_some_and(|dm| dm.supports_reasoning)
+    };
+
+    match norm_tier.as_deref() {
+        Some("fast") => {
+            let mut ordered: Vec<String> = Vec::new();
+            for m in &dsh_pool {
+                if is_fast_model_id(m) {
+                    push_unique_model(&mut ordered, m);
+                }
+            }
+            for m in &base_chain {
+                push_unique_model(&mut ordered, m);
+            }
+            ordered.truncate(ROUTER_MAX_FALLBACK_ATTEMPTS);
+            (ordered, true)
+        }
+        Some("strong") => {
+            let mut ordered: Vec<String> = Vec::new();
+            for m in &dsh_pool {
+                if is_strong_model_id(m, reasoning_of(m)) {
+                    push_unique_model(&mut ordered, m);
+                }
+            }
+            for m in &base_chain {
+                push_unique_model(&mut ordered, m);
+            }
+            ordered.truncate(ROUTER_MAX_FALLBACK_ATTEMPTS);
+            (ordered, true)
+        }
+        _ => {
+            base_chain.truncate(ROUTER_MAX_FALLBACK_ATTEMPTS);
+            (base_chain, false)
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn chat_complete_v2_with_timeout_and_images_and_tier(
     root: &Path,
     messages: &[ChatMessageInput],
     provider_id: Option<&str>,
     model_override: Option<&str>,
+    tier: Option<&str>,
     max_tokens: Option<u32>,
     temperature: Option<f32>,
     image_paths: &[PathBuf],
@@ -1232,11 +1383,9 @@ fn chat_complete_v2_with_timeout_and_images(
         return Err("没有可发送的消息内容".to_owned());
     }
 
-    // 问题 3：model-router.json 此前只被保存和展示，从不参与实际请求。
-    // 这里让「未显式指定 provider/model」的调用（saios_store 的 AI 助手、
-    // RAG 问答等）按路由器的主模型 + 回退链选择并重试；对话页等显式传了
-    // 模型的调用保持原优先级不变。
-    let router_candidates = if provider_id
+    // 问题 3 + 图 03：model-router.json 根据未指定 model 的调用自动走主模型 + 回退链；
+    // 若调用方声明了 tier ("fast" | "strong")，则动态重排候选，实现快省模型与强推理模型分流。
+    let (router_candidates, prioritize_tier_chain) = if provider_id
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .is_none()
@@ -1246,28 +1395,24 @@ fn chat_complete_v2_with_timeout_and_images(
             .is_none()
     {
         let cfg = load_router_config(root);
-        let mut chain: Vec<String> = Vec::new();
-        if !cfg.primary_model.trim().is_empty() {
-            chain.push(cfg.primary_model.trim().to_owned());
-        }
-        for m in &cfg.fallback_chain {
-            let t = m.trim();
-            if !t.is_empty() && !chain.iter().any(|c| c == t) {
-                chain.push(t.to_owned());
-            }
-        }
-        if chain.len() > ROUTER_MAX_FALLBACK_ATTEMPTS {
-            chain.truncate(ROUTER_MAX_FALLBACK_ATTEMPTS);
-        }
-        chain
+        let dsh_models = if tier.is_some() {
+            load_dsh_models_from_disk()
+        } else {
+            Vec::new()
+        };
+        build_tiered_router_candidates(&cfg, tier, &dsh_models)
     } else {
-        Vec::new()
+        (Vec::new(), false)
     };
 
     let wire_messages = chat_wire_messages(root, messages, image_paths)?;
 
     let candidates: Vec<Option<&str>> = if router_candidates.is_empty() {
         vec![None]
+    } else if prioritize_tier_chain {
+        let mut all: Vec<Option<&str>> = router_candidates.iter().map(|m| Some(m.as_str())).collect();
+        all.push(None);
+        all
     } else {
         // 优先尊重「模型中心」当前设置的默认对话服务，失败后再按 model-router.json 回退链重试
         let mut all: Vec<Option<&str>> = vec![None];
@@ -3594,5 +3739,44 @@ telemetry:
         assert!(validate_chat_image_paths(&root, &vec![String::new(); 5]).is_err());
         let _ = std::fs::remove_file(outside);
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn tiered_router_prioritizes_fast_or_strong_models_deterministically() {
+        let cfg = ModelRouterConfig {
+            strategy: "balanced".to_owned(),
+            primary_model: "anthropic/claude-sonnet-4".to_owned(),
+            fallback_chain: vec![
+                "auto/glm-5.3-flash".to_owned(),
+                "auto/gemini-3.1-flash-lite".to_owned(),
+            ],
+            stats: BTreeMap::new(),
+        };
+        let dsh = vec![DshYamlModel {
+            id: "anthropic/claude-opus-4".to_owned(),
+            name: "Claude Opus".to_owned(),
+            provider_key: "anth".to_owned(),
+            provider_name: "Anthropic".to_owned(),
+            base_url: "https://example.invalid/v1".to_owned(),
+            api_key_env: "ANTHROPIC_KEY".to_owned(),
+            context_window: Some(200_000),
+            input_modalities: vec!["text".to_owned()],
+            supports_reasoning: true,
+            has_key: true,
+        }];
+
+        let (fast_chain, fast_prio) = build_tiered_router_candidates(&cfg, Some("fast"), &dsh);
+        assert!(fast_prio);
+        assert_eq!(fast_chain[0], "auto/glm-5.3-flash");
+        assert_eq!(fast_chain[1], "auto/gemini-3.1-flash-lite");
+
+        let (strong_chain, strong_prio) = build_tiered_router_candidates(&cfg, Some("strong"), &dsh);
+        assert!(strong_prio);
+        assert_eq!(strong_chain[0], "anthropic/claude-sonnet-4");
+        assert_eq!(strong_chain[1], "anthropic/claude-opus-4");
+
+        let (bal_chain, bal_prio) = build_tiered_router_candidates(&cfg, Some("balanced"), &dsh);
+        assert!(!bal_prio);
+        assert_eq!(bal_chain[0], "anthropic/claude-sonnet-4");
     }
 }

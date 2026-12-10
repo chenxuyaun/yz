@@ -1391,11 +1391,12 @@ pub fn dispatch_rpc(ctx: &ServerContext, method: &str, args: Value) -> Result<Va
             let messages: Vec<dsh_bridge::ChatMessageInput> =
                 serde_json::from_value(args.get("messages").cloned().unwrap_or(json!([])))
                     .map_err(|e| format!("消息格式错误：{e}"))?;
-            let res = dsh_bridge::chat_complete_v2_blocking(
+            let res = dsh_bridge::chat_complete_v2_blocking_with_tier(
                 root,
                 &messages,
                 opt_str_arg(&args, "providerId").as_deref(),
                 opt_str_arg(&args, "model").as_deref(),
+                opt_str_arg(&args, "tier").as_deref(),
                 args.get("maxTokens")
                     .and_then(|v| v.as_u64())
                     .map(|n| n as u32),

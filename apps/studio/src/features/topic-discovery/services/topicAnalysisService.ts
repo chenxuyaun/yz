@@ -78,7 +78,7 @@ export async function analyzeTopicWithAI(topic: Topic): Promise<TopicAnalysis> {
     .filter(Boolean)
     .join("\n");
 
-  const reply = await chatComplete(userPrompt, systemPrompt);
+  const reply = await chatComplete(userPrompt, systemPrompt, { tier: "strong", temperature: 0.3 });
   if (!reply || !reply.text.trim()) {
     throw new Error("未检测到可用的对话模型服务，请前往「系统设置 → 模型中心」配置默认对话模型后重试");
   }

@@ -164,21 +164,99 @@ export interface EditorialFactGroundingReport {
   note: string;
 }
 
+export function buildParallelResearchQueries(
+  topic: string,
+  track: EditorialTrackKind,
+): string[] {
+  const base = topic.split(/\r?\n/)[0]?.trim() || topic.trim();
+  if (!base) return [];
+  if (base.length < 6) return [base];
+  const suffix =
+    track === "tech-cheatsheet"
+      ? "架构模式 最佳实践 案例"
+      : track === "story-news"
+        ? "时间线 最新进展 数据"
+        : "实测对比 常见误区";
+  return [base, `${base} ${suffix}`.slice(0, 72)];
+}
+
+export function compactResearchItems(
+  items: TopicResearchItem[],
+  maxItems = 8,
+  maxTotalChars = 1600,
+): { items: TopicResearchItem[]; factSummary: string } {
+  const seen = new Set<string>();
+  const deduped: TopicResearchItem[] = [];
+  for (const item of items) {
+    const title = item.title.trim();
+    const key = (item.url?.trim() || title.toLowerCase().replace(/\s+/g, "")).slice(0, 80);
+    if (!title || seen.has(key)) continue;
+    seen.add(key);
+    deduped.push({
+      ...item,
+      title: title.slice(0, 100),
+      snippet: item.snippet.trim().slice(0, 180),
+    });
+    if (deduped.length >= maxItems) break;
+  }
+  const lines: string[] = [];
+  let usedChars = 0;
+  for (let i = 0; i < deduped.length; i += 1) {
+    const it = deduped[i];
+    const line = `${i + 1}. ${it.title}${it.snippet ? `：${it.snippet}` : ""}`;
+    if (usedChars + line.length > maxTotalChars && lines.length > 0) break;
+    lines.push(line);
+    usedChars += line.length + 1;
+  }
+  return { items: deduped, factSummary: lines.join("\n") };
+}
+
+/**
+ * 图 05 编排器-Workers 查证汇总：并发运行多视角子查询 Worker，去重并裁剪冗余片段，
+ * 只向主文案规划器交付高信号紧凑摘要，防止检索原文污染主上下文。
+ */
+export async function runParallelResearchWorkers(topic: string): Promise<{
+  items: TopicResearchItem[];
+  factSummary: string;
+  source: string;
+  workerQueries: string[];
+}> {
+  const route = classifyEditorialTaskRoute(topic);
+  const queries = buildParallelResearchQueries(topic, route.track);
+  if (queries.length === 0) {
+    return { items: [], factSummary: "", source: "none", workerQueries: [] };
+  }
+  const packets = await Promise.all(
+    queries.map((q) =>
+      researchTopicFacts(q).catch(() => ({
+        query: q,
+        source: "none",
+        items: [] as TopicResearchItem[],
+        summaryText: "",
+      })),
+    ),
+  );
+  const combined = packets.flatMap((p) => p.items);
+  const { items, factSummary } = compactResearchItems(combined);
+  const sources = [...new Set(packets.map((p) => p.source).filter((s) => s && s !== "none" && s !== "offline"))];
+  return {
+    items,
+    factSummary,
+    source: sources.join(" + ") || packets[0]?.source || "none",
+    workerQueries: queries,
+  };
+}
+
 export async function runEditorialTopicResearch(topic: string): Promise<{
   items: TopicResearchItem[];
   factSummary: string;
   source: string;
 }> {
-  const pkt = await researchTopicFacts(topic).catch(() => ({
-    query: topic,
-    source: "none",
-    items: [],
-    summaryText: "",
-  }));
+  const res = await runParallelResearchWorkers(topic);
   return {
-    items: pkt.items,
-    factSummary: pkt.summaryText,
-    source: pkt.source,
+    items: res.items,
+    factSummary: res.factSummary,
+    source: res.source,
   };
 }
 
@@ -265,7 +343,7 @@ export async function proposeEditorialAngles(
     .join("\n\n");
 
   try {
-    const reply = await chatComplete(user, sys);
+    const reply = await chatComplete(user, sys, { tier: "strong", temperature: 0.4 });
     const jsonStr = reply?.text ? extractJsonBlock(reply.text) : null;
     if (jsonStr) {
       const parsed = JSON.parse(jsonStr);
@@ -680,7 +758,7 @@ export async function generateEditorialDeckFromAngle(input: {
     .join("\n\n");
 
   try {
-    const reply = await chatComplete(user, sys);
+    const reply = await chatComplete(user, sys, { tier: "strong", temperature: 0.4 });
     const raw = reply?.text?.trim() ?? "";
     if (raw) {
       const parsedBlocks = parseStructuredEditorialBlocks(raw, {
@@ -855,7 +933,7 @@ export async function runDeckQualityOptimizerLoop(
       ]
         .filter(Boolean)
         .join("\n\n");
-      const reply = await chatComplete(user, sys);
+      const reply = await chatComplete(user, sys, { tier: "strong", temperature: 0.25 });
       const jsonStr = reply?.text ? extractJsonBlock(reply.text) : null;
       if (jsonStr) {
         const parsed = JSON.parse(jsonStr) as Record<string, unknown>;
@@ -980,7 +1058,7 @@ export async function proposeTitleVariantsFromOps(
     .filter(Boolean)
     .join("\n\n");
   try {
-    const reply = await chatComplete(user, sys);
+    const reply = await chatComplete(user, sys, { tier: "fast", temperature: 0.5 });
     const jsonStr = reply?.text ? extractJsonBlock(reply.text) : null;
     if (jsonStr) {
       const parsed = JSON.parse(jsonStr);
@@ -1042,7 +1120,7 @@ export async function rewriteSingleEditorialPage(input: {
   ].join("\n\n");
 
   try {
-    const reply = await chatComplete(user, sys);
+    const reply = await chatComplete(user, sys, { tier: "fast", temperature: 0.35 });
     const jsonStr = reply?.text ? extractJsonBlock(reply.text) : null;
     if (jsonStr) {
       const p = JSON.parse(jsonStr);
