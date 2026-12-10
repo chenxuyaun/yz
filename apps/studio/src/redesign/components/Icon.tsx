@@ -29,6 +29,7 @@ const PATHS: Record<string, string> = {
   palette: "M12 3a9 9 0 1 0 0 18h1.5a2.5 2.5 0 0 0 0-5H13a1.5 1.5 0 0 1 0-3h3.5A4.5 4.5 0 0 0 21 8.5 5.5 5.5 0 0 0 12 3Z M7.5 10.5h.01 M10.5 7.5h.01 M14.5 7.5h.01",
   zap: "M13 2 4 14h7l-1 8 9-12h-7l1-8Z",
   globe: "M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Z M2 12h20 M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10Z",
+  scissors: "M6 3a3 3 0 1 0 0 6 3 3 0 0 0 0-6Z M6 15a3 3 0 1 0 0 6 3 3 0 0 0 0-6Z M20 4 8.12 15.88 M14.47 14.48 20 20 M8.12 8.12 12 12",
 };
 
 export function Icon({ name, className = "h-[18px] w-[18px]", stroke = 1.6 }: { name: keyof typeof PATHS | string; className?: string; stroke?: number }) {

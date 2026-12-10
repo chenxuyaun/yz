@@ -10,6 +10,7 @@ import { Sidebar } from "./components/Sidebar";
 import { LiveWorksPage } from "./LiveWorksPage";
 import { LiveCreatorFlowPage } from "./LiveCreatorFlowPage";
 import { LiveEditorialStudioPage } from "./LiveEditorialStudioPage";
+import { LiveAutoCutPage } from "./LiveAutoCutPage";
 import { TopicDiscoveryPage } from "../features/topic-discovery";
 import type { TopicHandoffContext } from "../features/topic-discovery/types/topic";
 import { LiveImageInspirationPage } from "./LiveImageInspirationPage";
@@ -308,6 +309,9 @@ export default function LiveDialoguePage({ initialBotId }: { initialBotId?: stri
   const [worksMounted, setWorksMounted] = useState(false);
   const [storyVideoMounted, setStoryVideoMounted] = useState(false);
   const [creatorFlowMounted, setCreatorFlowMounted] = useState(true);
+  const [autoCutMounted, setAutoCutMounted] = useState(false);
+  const [autoCutIncomingProject, setAutoCutIncomingProject] = useState<{ id: string; nonce: string } | null>(null);
+  const [autoCutIncomingVideo] = useState<{ path: string; title?: string; nonce: string } | null>(null);
   const [studioMode, setStudioMode] = useState<"editorial" | "legacy-video">("editorial");
   const [editorialIncomingDeck, setEditorialIncomingDeck] = useState<{ id: string; nonce: string } | null>(null);
   const [creatorIncomingTopic, setCreatorIncomingTopic] = useState<TopicHandoffContext | null>(null);
@@ -425,6 +429,7 @@ export default function LiveDialoguePage({ initialBotId }: { initialBotId?: stri
     if (activeView === "workspace" && !(await canLeaveCurrentPage())) return false;
     if (view === "works") setWorksMounted(true);
     if (view === "creator-flow") setCreatorFlowMounted(true);
+    if (view === "autocut") setAutoCutMounted(true);
     if (view === "story-video") setStoryVideoMounted(true);
     if (view === "handraw") setHandrawMounted(true);
     if (view === "browser") setBrowserMounted(true);
@@ -1399,6 +1404,7 @@ export default function LiveDialoguePage({ initialBotId }: { initialBotId?: stri
         },
       },
       { id: "nav-chat", label: "切换到「对话」", hint: "主入口", icon: "chat", run: () => { void changeView("chat"); } },
+      { id: "nav-autocut", label: "打开「视频剪辑」", hint: "去静音/时间线/AI受控剪辑", icon: "scissors", run: () => { void changeView("autocut"); } },
       { id: "nav-story", label: "切换到「剧集」", hint: "故事转视频", icon: "film", run: () => { void changeView("story-video"); } },
       { id: "nav-checkup", label: "给剧集做体检", hint: "黑帧/冻帧/响度/内容质检", icon: "check", run: () => { setCheckupRequestNonce((value) => value + 1); void changeView("story-video"); } },
       { id: "nav-handraw-atlas", label: "画册 · 风格画册（221 画风 / 骰子 / 对比台）", hint: "画册", icon: "palette", run: () => jumpToHandraw({ tab: "atlas" }) },
@@ -1509,9 +1515,9 @@ export default function LiveDialoguePage({ initialBotId }: { initialBotId?: stri
   return (
     <div className="paper-bg yuncai-live-dialogue flex h-screen w-full overflow-hidden text-ink">
       <div className="hidden md:flex md:h-full md:shrink-0">
-        <Sidebar view={activeView} setView={selectView} projects={[]} currentId={selectedThreadId} onOpen={(id) => { void changeView("chat").then((allowed) => { if (allowed) openThread(id); }); }} onNew={() => { void changeView("creator-flow"); }} onOpenSettings={openSystemSettings} busy={sending} worksCount={worksCount} availableViews={["inspire", "creator-flow", "works", "browser"]} runtimeLabel={runtimeLabel} runtimeStatus={runtimeStatus} runtimeOnline={runtimeOnline} />
+        <Sidebar view={activeView} setView={selectView} projects={[]} currentId={selectedThreadId} onOpen={(id) => { void changeView("chat").then((allowed) => { if (allowed) openThread(id); }); }} onNew={() => { void changeView("creator-flow"); }} onOpenSettings={openSystemSettings} busy={sending} worksCount={worksCount} availableViews={["inspire", "creator-flow", "autocut", "works", "browser"]} runtimeLabel={runtimeLabel} runtimeStatus={runtimeStatus} runtimeOnline={runtimeOnline} />
       </div>
-      {drawerOpen && <div className="fixed inset-0 z-40 md:hidden"><div className="absolute inset-0 bg-ink/30 backdrop-blur-sm" onClick={() => setDrawerOpen(false)} /><div className="rise relative h-full w-[256px]"><Sidebar view={activeView} setView={selectView} projects={[]} currentId={selectedThreadId} onOpen={(id) => { void changeView("chat").then((allowed) => { if (allowed) openThread(id); }); }} onNew={() => { void changeView("creator-flow"); }} onOpenSettings={openSystemSettings} busy={sending} worksCount={worksCount} availableViews={["inspire", "creator-flow", "works", "browser"]} runtimeLabel={runtimeLabel} runtimeStatus={runtimeStatus} runtimeOnline={runtimeOnline} /></div></div>}
+      {drawerOpen && <div className="fixed inset-0 z-40 md:hidden"><div className="absolute inset-0 bg-ink/30 backdrop-blur-sm" onClick={() => setDrawerOpen(false)} /><div className="rise relative h-full w-[256px]"><Sidebar view={activeView} setView={selectView} projects={[]} currentId={selectedThreadId} onOpen={(id) => { void changeView("chat").then((allowed) => { if (allowed) openThread(id); }); }} onNew={() => { void changeView("creator-flow"); }} onOpenSettings={openSystemSettings} busy={sending} worksCount={worksCount} availableViews={["inspire", "creator-flow", "autocut", "works", "browser"]} runtimeLabel={runtimeLabel} runtimeStatus={runtimeStatus} runtimeOnline={runtimeOnline} /></div></div>}
       <main className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
         {worksMounted && <div className={`h-full min-h-0 min-w-0 flex-1 ${activeView === "works" ? "flex" : "hidden"}`}><LiveWorksPage active={activeView === "works"} onReturnToChat={() => { void changeView("creator-flow"); }} onCountChange={setWorksCount} creatorDraftsNonce={creatorDraftsNonce} onOpenEditorialDeck={(id) => {
           setCreatorFlowMounted(true);
@@ -1579,6 +1585,19 @@ export default function LiveDialoguePage({ initialBotId }: { initialBotId?: stri
             void changeView("chat");
             return;
           }
+          if (
+            work.medium === "video-project" &&
+            work.resumeContext?.videoMode === "autocut" &&
+            typeof work.resumeContext?.videoProjectId === "string"
+          ) {
+            setAutoCutMounted(true);
+            setAutoCutIncomingProject({
+              id: work.resumeContext.videoProjectId,
+              nonce: crypto.randomUUID(),
+            });
+            void changeView("autocut");
+            return;
+          }
           if (isEmbeddedShellPage(work.targetPage)) {
             void openWorkspace(work.targetPage, work.resumeContext, "works");
             return;
@@ -1623,6 +1642,17 @@ export default function LiveDialoguePage({ initialBotId }: { initialBotId?: stri
                 </div>
               </div>
             )}
+          </div>
+        )}
+        {autoCutMounted && (
+          <div className={`h-full min-h-0 min-w-0 flex-1 ${activeView === "autocut" ? "flex" : "hidden"}`}>
+            <LiveAutoCutPage
+              active={activeView === "autocut"}
+              incomingProjectId={autoCutIncomingProject}
+              incomingVideoPath={autoCutIncomingVideo}
+              onProjectsChanged={() => setCreatorDraftsNonce((n) => n + 1)}
+              onSendToBrowser={openInBrowser}
+            />
           </div>
         )}
         {storyVideoMounted && <div className={`h-full min-h-0 min-w-0 flex-1 ${activeView === "story-video" ? "flex" : "hidden"}`}><LiveStoryVideoPage active={activeView === "story-video"} onOpenSettings={openSystemSettings} incomingStylePreset={storyStylePreset} openCheckupNonce={checkupRequestNonce} onSendToBrowser={openInBrowser} /></div>}

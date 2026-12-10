@@ -102,9 +102,16 @@ export function Sidebar({
   runtimeStatus,
   runtimeOnline,
 }: Props) {
-  const navItems = availableViews.includes("story-video")
-    ? [...BASE_NAV, { key: "story-video" as ViewKey, step: "··", label: "剧集", icon: "film" }]
-    : BASE_NAV;
+  const navItems: { key: ViewKey; step: string; label: string; icon: string }[] = [];
+  for (const item of BASE_NAV) {
+    navItems.push(item);
+    if (item.key === "creator-flow" && availableViews.includes("autocut")) {
+      navItems.push({ key: "autocut", step: "··", label: "视频剪辑", icon: "scissors" });
+    }
+  }
+  if (availableViews.includes("story-video")) {
+    navItems.push({ key: "story-video", step: "··", label: "剧集", icon: "film" });
+  }
   return (
     <aside
       className="relative flex h-full w-[256px] shrink-0 flex-col overflow-hidden border-r border-slate-200/85 bg-[#F8F9FB] text-[#111318]"

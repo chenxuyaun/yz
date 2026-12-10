@@ -4368,6 +4368,7 @@ pub fn run() {
                     "thumbs",
                     "music-exports",
                     "comic-exports",
+                    "exports",
                 ] {
                     let path = data_root.join(dir);
                     if let Err(err) = std::fs::create_dir_all(&path) {

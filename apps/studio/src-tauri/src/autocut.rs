@@ -2278,21 +2278,40 @@ pub fn autocut_capabilities(state: tauri::State<'_, crate::AppState>) -> AutoCut
 }
 
 #[tauri::command]
-pub async fn autocut_probe_media(path: String) -> Result<MediaProbeResult, String> {
-    tauri::async_runtime::spawn_blocking(move || probe_media(Path::new(&path)))
+pub async fn autocut_probe_media(
+    app: tauri::AppHandle,
+    path: String,
+) -> Result<MediaProbeResult, String> {
+    let probe_path = path.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || probe_media(Path::new(&probe_path)))
         .await
-        .map_err(|e| format!("预检线程失败：{e}"))?
+        .map_err(|e| format!("预检线程失败：{e}"))??;
+    #[cfg(feature = "protocol-asset")]
+    if result.has_video || result.has_audio {
+        use tauri::Manager;
+        let _ = app.asset_protocol_scope().allow_file(Path::new(&result.path));
+    }
+    Ok(result)
 }
 
 #[tauri::command]
 pub async fn autocut_analyze(
+    app: tauri::AppHandle,
     state: tauri::State<'_, crate::AppState>,
     request: AnalyzeRequest,
 ) -> Result<AnalyzeResponse, String> {
     let root = state.data_root().to_path_buf();
-    tauri::async_runtime::spawn_blocking(move || analyze_media(&root, &request))
+    let result = tauri::async_runtime::spawn_blocking(move || analyze_media(&root, &request))
         .await
-        .map_err(|e| format!("分析线程失败：{e}"))?
+        .map_err(|e| format!("分析线程失败：{e}"))??;
+    #[cfg(feature = "protocol-asset")]
+    if result.probe.has_video || result.probe.has_audio {
+        use tauri::Manager;
+        let _ = app
+            .asset_protocol_scope()
+            .allow_file(Path::new(&result.probe.path));
+    }
+    Ok(result)
 }
 
 #[tauri::command]

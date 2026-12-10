@@ -1,4 +1,4 @@
-export type ViewKey = "chat" | "creator-flow" | "story-video" | "handraw" | "browser" | "works" | "inspire" | "image-inspiration" | "settings" | "workspace";
+export type ViewKey = "chat" | "creator-flow" | "autocut" | "story-video" | "handraw" | "browser" | "works" | "inspire" | "image-inspiration" | "settings" | "workspace";
 
 export interface Params {
   variation: number;
