@@ -15,7 +15,9 @@
     "preview": "vite preview",
     "test:regression": "node scripts/regression.mjs",
     "verify": "node scripts/verify.mjs",
-    "test:prompt-api": "node scripts/prompt-library-api-acceptance.mjs"
+    "test:prompt-api": "node scripts/prompt-library-api-acceptance.mjs",
+    "eval:editorial": "node scripts/eval-editorial.ts",
+    "eval:editorial:gate": "node scripts/eval-editorial.ts --compare"
   },
   "dependencies": {
     "@dnd-kit/helpers": "^0.5.3",

@@ -901,6 +901,7 @@ export async function runDeckQualityOptimizerLoop(
     researchItems?: TopicResearchItem[];
     minScore?: number;
     maxRounds?: number;
+    reviseFn?: (draft: EditorialDeck, feedbackIssues: string[]) => Promise<string | null>;
   },
 ): Promise<DeckQualityOptimizationResult> {
   const minScore = options?.minScore ?? 78;
@@ -953,8 +954,10 @@ export async function runDeckQualityOptimizerLoop(
       ]
         .filter(Boolean)
         .join("\n\n");
-      const reply = await chatComplete(user, sys, { tier: "strong", temperature: 0.25 });
-      const jsonStr = reply?.text ? extractJsonBlock(reply.text) : null;
+      const rawReplyText = options?.reviseFn
+        ? await options.reviseFn(curDeck, curAudit.issues)
+        : (await chatComplete(user, sys, { tier: "strong", temperature: 0.25 }))?.text ?? null;
+      const jsonStr = rawReplyText ? extractJsonBlock(rawReplyText) : null;
       if (jsonStr) {
         const parsed = JSON.parse(jsonStr) as Record<string, unknown>;
         const nextPostBody = sanitizeEditorialText(String(parsed.postBody || curDeck.postBody));

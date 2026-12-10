@@ -43,6 +43,7 @@ rea-video/
 apps/dread-archive/
 _video_review/
 deliverables/
+apps/studio/evals/history/
 
 # 本地编译临时目录（cargo test 的 TMP 指向）
 .build-tmp/
