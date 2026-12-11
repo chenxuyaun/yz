@@ -32,7 +32,21 @@ import {
   fixEditorialPostCompliance,
   scanEditorialPostCompliance,
 } from "./wechat-cover-composer";
-import { buildWechatRichTextFromDeck } from "./wechat-richtext-builder";
+import {
+  buildWechatRichTextFromDeck,
+  collectWechatFootnotes,
+  formatCjkSpacing,
+  postProcessWechatHtml,
+} from "./wechat-richtext-builder";
+import {
+  evaluateEditorialTitle,
+  evaluateScriptQuality,
+} from "../creator-ade/script-critic";
+import {
+  computeRewriteSimilarity,
+  rewriteXhsPostForOriginality,
+} from "./editorial-rewrite-guard";
+import { extractThemeFromWechatHtml } from "./wechat-theme-learner";
 
 describe("Editorial Studio — Magazine & Swiss Social Card Engine", () => {
   it("ships 9 curated Editorial + Swiss + Tech themes and 8 complete layout recipes", () => {
@@ -401,5 +415,127 @@ POST_TAGS: 真实故事 人物纪实 深度观察
     });
     expect(spy.mock.calls[0]?.[2]?.tier).toBe("fast");
     spy.mockRestore();
+  });
+
+  it("deep-cleans WeChat rich text: CJK spacing, bold punctuation, footnote extraction, darkmode attrs", () => {
+    expect(formatCjkSpacing("使用Claude3.5实现99%准确率，参考 https://example.com/a1 和 `v2_api`")).toBe(
+      "使用 Claude3.5 实现 99% 准确率，参考 https://example.com/a1 和 `v2_api`",
+    );
+
+    const fnList: Array<{ label: string; url: string }> = [];
+    const footnotedText = collectWechatFootnotes(
+      "详见[官方指南](https://docs.example.com/guide)与裸链 https://github.com/org/repo 。",
+      fnList,
+    );
+    expect(fnList).toHaveLength(2);
+    expect(footnotedText).toContain("官方指南[1]");
+    expect(footnotedText).toContain("[2]");
+
+    const cleaned = postProcessWechatHtml(
+      '<section style="background:#F8F5EE;"><p style="color:#22252A;background-color:#fff;">测试<strong>重点句。</strong>正文</p></section>',
+      { darkInk: "#D8D6D0", darkSurface: "#222428" },
+    );
+    expect(cleaned).not.toContain("#ffffff");
+    expect(cleaned).not.toContain("#fff");
+    expect(cleaned).toContain("background:transparent");
+    expect(cleaned).toContain("</strong>。");
+    expect(cleaned).toContain("data-darkmode-color=");
+    expect(cleaned).toContain("data-darkmode-bgcolor=");
+  });
+
+  it("audits editorial titles for 15-char anchor, length, rhetorical traps, and opening cold tech jargon", () => {
+    const emptyClickbait = evaluateEditorialTitle("震惊！为什么AI正在悄悄改变一切？你怎么看？");
+    expect(emptyClickbait.passed).toBe(false);
+    expect(emptyClickbait.issues.some((i) => i.includes("标题党") || i.includes("字数") || i.includes("偏长"))).toBe(true);
+
+    const lateAnchor = evaluateEditorialTitle("在经过半年漫长复盘思考后的终于搞定Agent");
+    expect(lateAnchor.head15AnchorScore).toBeLessThan(20);
+
+    const crispTitle = evaluateEditorialTitle("实测Claude4：把Agent报错压到6%");
+    expect(crispTitle.passed).toBe(true);
+    expect(crispTitle.head15AnchorScore).toBeGreaterThanOrEqual(20);
+
+    const coldOpenReport = evaluateScriptQuality({
+      article:
+        "先看 RAG、MCP、AST、JSON、YAML 和 CLI 在 SDK 中的 RPC 路由表现，这里还没解释清楚为什么我们要改这套底层协议。" +
+        "\n\n" +
+        "这是一段超过一百零五个字的超长自然段用来触发微信公众号手机端首屏长段落提示阈值，帮助创作者在手机小屏阅读体验下主动把长块拆分成三到四行以内更清爽的自然段落结构让读者眼睛不累。" +
+        "额外补充更多文字确保字符总数明显超过一百零五个汉字阈值并且保持自然通顺。",
+    });
+    expect(coldOpenReport.suggestions.some((w) => w.includes("前 250 字"))).toBe(true);
+    expect(coldOpenReport.suggestions.some((w) => w.includes("长段落"))).toBe(true);
+  });
+
+  it("detects high 4-gram cross-platform duplication and runs differentiated LLM rewrite", async () => {
+    const wechatText =
+      "在黑龙江漠河零下四十度的极寒天气里，热水的蒸汽瞬间凝结成冰晶，很多人误以为是冒烟，其实这是水汽凝华的物理现象，户外拍摄一定要提前给电池做好保温贴。";
+    const identicalXhs = wechatText;
+    const highReport = computeRewriteSimilarity(wechatText, identicalXhs);
+    expect(highReport.needsRewrite).toBe(true);
+    expect(highReport.maxSimilarity).toBeGreaterThan(0.6);
+
+    const diffReport = computeRewriteSimilarity(
+      wechatText,
+      "实话讲，去北方拍大片千万别只带相机！电池冻关机太尴尬，这三招保暖技巧能救命，评论区说说你见过最冷的天气是多少度？",
+    );
+    expect(diffReport.needsRewrite).toBe(false);
+    expect(diffReport.maxSimilarity).toBeLessThanOrEqual(0.6);
+
+    const spy = vi.spyOn(apiChat, "chatComplete").mockResolvedValueOnce({
+      text: JSON.stringify({
+        title: "零下40度拍照别只顾着看冰晶",
+        body: "去东北玩千万把手机电池贴满暖宝宝！\n\n很多人被泼水成冰帅到，结果拍两分钟直接冻关机。记住：开机先预热、备电放内兜、进屋先密封袋防起雾。\n\n你冬天拍照掉过多少电？",
+      }),
+    } as never);
+    const rewritten = await rewriteXhsPostForOriginality({
+      wechatReferenceText: wechatText,
+      currentXhsTitle: "漠河物理现象",
+      currentXhsBody: identicalXhs,
+      topic: "漠河极寒拍摄",
+    });
+    expect(rewritten.engine).toBe("llm");
+    expect(rewritten.afterReport.needsRewrite).toBe(false);
+    expect(rewritten.afterReport.maxSimilarity).toBeLessThan(rewritten.beforeReport.maxSimilarity);
+    spy.mockRestore();
+  });
+
+  it("learns WeChat palette & typography from #js_content HTML and applies to rich-text builder", () => {
+    const sampleHtml = `
+      <html><head><title>极简研究手记</title></head><body>
+      <div id="js_content">
+        <h2 style="color: #8b3a2b; font-size: 18px;">一、为什么少做反而稳</h2>
+        <p style="color: #2c2825; font-size: 16px; line-height: 1.9; margin-bottom: 20px; font-family: Georgia, serif;">核心段落。</p>
+        <p style="color: #2c2825; font-size: 16px; line-height: 1.9;">第二段。</p>
+        <blockquote style="background-color: #f4efe6; border-left: 3px solid #8b3a2b;">关键引语</blockquote>
+      </div>
+      </body></html>
+    `;
+    const learned = extractThemeFromWechatHtml(sampleHtml, { sourceUrl: "https://mp.weixin.qq.com/s/demo" });
+    expect(learned.theme.accentColor).toBe("#8b3a2b");
+    expect(learned.theme.textColor).toBe("#2c2825");
+    expect(learned.theme.fontSizePx).toBe(16);
+    expect(learned.theme.lineHeight).toBe(1.9);
+    expect(learned.theme.surfaceBg).toBe("#f4efe6");
+
+    const deck = {
+      ...createStarterEditorialDeck("主题学习测试"),
+      wechatCustomTheme: learned.theme,
+      pages: [
+        createBlankEditorialPage("cover", 1),
+        {
+          ...createBlankEditorialPage("quote", 2),
+          title: "方法论",
+          body: "参考[来源](https://example.com/src)整理。",
+        },
+      ],
+    };
+    const rich = buildWechatRichTextFromDeck(deck, {
+      includeImagePlaceholders: false,
+      customTheme: deck.wechatCustomTheme,
+    });
+    expect(rich.html).toContain("#8b3a2b");
+    expect(rich.html).toContain("16px");
+    expect(rich.footnoteCount).toBe(1);
+    expect(rich.html).toContain("参考来源与引用脚注");
   });
 });

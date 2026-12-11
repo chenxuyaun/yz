@@ -264,11 +264,28 @@ export interface EditorialAngleProposal {
   pageOutline: string[];
 }
 
+export interface WechatLearnedTheme {
+  id: string;
+  name: string;
+  sourceUrl?: string;
+  textColor: string;
+  mutedColor: string;
+  accentColor: string;
+  surfaceBg: string;
+  borderColor: string;
+  fontSizePx: number;
+  lineHeight: number;
+  letterSpacingPx: number;
+  learnedAt: number;
+}
+
 export interface EditorialDeck {
   id: string;
   topic: string;
   angleTitle: string;
   themeId: EditorialThemeId;
+  /** 可选：从对标公众号文章中学习到的排版皮肤，覆盖公众号富文本输出的字体/配色/行距 */
+  wechatCustomTheme?: WechatLearnedTheme | null;
   /** 选中的 Handraw 参考画风编号（如 FE-006 / FA-002），生图时直接把其样图作为视觉参考 */
   handrawStyleId?: string;
   /** 可选：选中的 Handraw 图型编号（170 套 SC/IG/SB/EC/IP 版式） */

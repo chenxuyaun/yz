@@ -1536,6 +1536,123 @@ fn fetch_article_excerpt(url: &str) -> String {
     paras.join(" ")
 }
 
+fn is_forbidden_ip(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(v4) => {
+            v4.is_loopback()
+                || v4.is_private()
+                || v4.is_link_local()
+                || v4.is_unspecified()
+                || v4.is_broadcast()
+                || v4.is_multicast()
+                // CGNAT 100.64.0.0/10
+                || (v4.octets()[0] == 100 && (v4.octets()[1] & 0b1100_0000) == 64)
+        }
+        std::net::IpAddr::V6(v6) => {
+            if let Some(mapped) = v6.to_ipv4_mapped() {
+                return is_forbidden_ip(std::net::IpAddr::V4(mapped));
+            }
+            let seg0 = v6.segments()[0];
+            v6.is_loopback()
+                || v6.is_unspecified()
+                || v6.is_multicast()
+                // ULA fc00::/7
+                || (seg0 & 0xfe00) == 0xfc00
+                // Link-local fe80::/10
+                || (seg0 & 0xffc0) == 0xfe80
+        }
+    }
+}
+
+pub fn validate_public_article_url(raw_url: &str) -> Result<(String, u16), String> {
+    let clean = raw_url.trim();
+    if clean.is_empty() {
+        return Err("请输入以 https:// 或 http:// 开头的公众号或文章链接。".to_string());
+    }
+    let (scheme, rest) = if let Some(r) = clean.strip_prefix("https://") {
+        ("https", r)
+    } else if let Some(r) = clean.strip_prefix("http://") {
+        ("http", r)
+    } else {
+        return Err("仅支持 https:// 或 http:// 公开网页链接（禁止 file:// 或本地协议）。".to_string());
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    if authority.is_empty() || authority.contains('@') {
+        return Err("链接格式无效：缺少域名或包含不允许的认证信息。".to_string());
+    }
+    let (host, port) = if authority.starts_with('[') {
+        let Some(close_idx) = authority.find(']') else {
+            return Err("IPv6 地址格式无效。".to_string());
+        };
+        let h = &authority[1..close_idx];
+        let port = authority[close_idx + 1..]
+            .strip_prefix(':')
+            .and_then(|p| p.parse::<u16>().ok())
+            .unwrap_or(if scheme == "https" { 443 } else { 80 });
+        (h.to_ascii_lowercase(), port)
+    } else if let Some((h, p)) = authority.rsplit_once(':') {
+        let port = p
+            .parse::<u16>()
+            .map_err(|_| "链接端口号无效。".to_string())?;
+        (h.to_ascii_lowercase(), port)
+    } else {
+        (
+            authority.to_ascii_lowercase(),
+            if scheme == "https" { 443 } else { 80 },
+        )
+    };
+    if host.is_empty()
+        || host == "localhost"
+        || host.ends_with(".localhost")
+        || host.ends_with(".local")
+        || host.ends_with(".internal")
+        || host == "metadata.google.internal"
+    {
+        return Err("禁止访问本机或内网地址，请使用公开文章 URL 或直接粘贴 HTML 源码。".to_string());
+    }
+    if let Ok(ip) = host.parse::<std::net::IpAddr>() {
+        if is_forbidden_ip(ip) {
+            return Err("禁止访问私网、回环或云元数据 IP 地址。".to_string());
+        }
+    }
+    Ok((host, port))
+}
+
+pub fn fetch_article_html(url: &str) -> Result<String, String> {
+    let clean = url.trim();
+    let (host, port) = validate_public_article_url(clean)?;
+    use std::net::ToSocketAddrs;
+    let resolved: Vec<std::net::SocketAddr> = (host.as_str(), port)
+        .to_socket_addrs()
+        .map_err(|e| format!("无法解析文章域名（{}），请检查网络或直接粘贴文章 HTML 源码。", e))?
+        .collect();
+    if resolved.is_empty() || resolved.iter().any(|addr| is_forbidden_ip(addr.ip())) {
+        return Err("目标域名解析到了本地或内网地址，已拦截该请求。".to_string());
+    }
+    let resp = ureq::get(clean)
+        .set("User-Agent", BROWSER_UA)
+        .set("Accept", "text/html,application/xhtml+xml,*/*;q=0.8")
+        .set("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.7")
+        .timeout(std::time::Duration::from_secs(8))
+        .call()
+        .map_err(|e| format!("抓取文章页面失败（{}），如遇公众号反爬校验，请在浏览器打开文章并复制页面 HTML 源码直接导入。", e))?;
+    use std::io::Read;
+    const MAX_BYTES: u64 = 2 * 1024 * 1024;
+    let mut buf = Vec::new();
+    resp.into_reader()
+        .take(MAX_BYTES + 1)
+        .read_to_end(&mut buf)
+        .map_err(|e| format!("读取文章页面内容失败：{}", e))?;
+    if buf.len() as u64 > MAX_BYTES {
+        buf.truncate(MAX_BYTES as usize);
+    }
+    let html = String::from_utf8_lossy(&buf).to_string();
+    if html.trim().is_empty() {
+        return Err("页面返回内容为空，请直接粘贴文章 HTML 源码进行皮肤学习。".to_string());
+    }
+    Ok(html)
+}
+
 fn is_entertainment_noise(query: &str, item: &WebSearchItem) -> bool {
     let q = query.trim();
     if ["剧情", "大结局", "剧透", "主演", "热播", "短剧", "小说"]
@@ -2833,5 +2950,18 @@ mod tests {
     fn mask_app_id_hides_middle_characters() {
         assert_eq!(mask_app_id("wx1234567890abcdef"), "wx12****cdef");
         assert_eq!(mask_app_id("short"), "wx****");
+    }
+
+    #[test]
+    fn validate_public_article_url_blocks_ssrf_schemes_and_private_ips() {
+        assert!(validate_public_article_url("https://mp.weixin.qq.com/s/demo123").is_ok());
+        assert!(validate_public_article_url("http://example.com/article").is_ok());
+        assert!(validate_public_article_url("file:///etc/passwd").is_err());
+        assert!(validate_public_article_url("http://localhost:8080/a").is_err());
+        assert!(validate_public_article_url("http://127.0.0.1/admin").is_err());
+        assert!(validate_public_article_url("http://169.254.169.254/latest/meta-data").is_err());
+        assert!(validate_public_article_url("http://192.168.1.1/").is_err());
+        assert!(validate_public_article_url("http://[::1]:3000/").is_err());
+        assert!(validate_public_article_url("https://user:pass@example.com/").is_err());
     }
 }

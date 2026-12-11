@@ -2456,6 +2456,14 @@ async fn push_wechat_draft(
     .map_err(|e| e.to_string())?
 }
 
+/// SSRF-safe public article HTML fetcher for WeChat reference theme learning (`learn_theme`).
+#[tauri::command]
+async fn editorial_fetch_article_html(url: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || creator_assets::fetch_article_html(&url))
+        .await
+        .map_err(|e| format!("抓取线程异常：{}", e))?
+}
+
 /// 拉取某组服务的模型目录（表单未保存也能试）。
 #[tauri::command]
 fn fetch_model_catalog(base_url: String, key: String) -> Result<serde_json::Value, String> {
@@ -4454,6 +4462,7 @@ pub fn run() {
             nle::nle_narrate_tts,
             nle::nle_vision_highlight_scan,
             nle::nle_render,
+            editorial_fetch_article_html,
             browser_engine::browser_state,
             browser_engine::browser_open_tab,
             browser_engine::browser_open_external,

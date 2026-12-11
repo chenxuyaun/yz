@@ -11,6 +11,7 @@ import {
   type EditorialCardPage,
   type EditorialDeck,
   type EditorialTheme,
+  type WechatLearnedTheme,
 } from "./editorial-types";
 
 export interface WechatRichTextOptions {
@@ -18,6 +19,8 @@ export interface WechatRichTextOptions {
   includeImagePlaceholders?: boolean;
   /** 是否在文末附上互动提问与关注引导尾注 */
   includeClosingPrompt?: boolean;
+  /** 从对标公众号文章学到的自定义皮肤（优先于当前卡面配色） */
+  customTheme?: WechatLearnedTheme | null;
 }
 
 export interface WechatRichTextResult {
@@ -25,6 +28,12 @@ export interface WechatRichTextResult {
   html: string;
   plainText: string;
   charCount: number;
+  footnoteCount: number;
+}
+
+export interface WechatFootnoteItem {
+  label: string;
+  url: string;
 }
 
 function escapeHtml(raw: string): string {
@@ -35,11 +44,109 @@ function escapeHtml(raw: string): string {
     .replace(/"/g, "&quot;");
 }
 
-function nl2brHtml(raw: string): string {
-  return escapeHtml(raw).replace(/\r?\n/g, "<br/>");
+/**
+ * 中英文与数字之间自动补齐半角呼吸空格（跳过 URL 与反引号内片段），对齐现代中文排版规范。
+ */
+export function formatCjkSpacing(raw: string): string {
+  const input = String(raw ?? "");
+  if (!input) return "";
+  // 切分出 URL 与反引号代码块以免误插空格
+  const tokens = input.split(/(https?:\/\/[^\s)）\]>]+|`[^`]+`)/g);
+  return tokens
+    .map((tok, idx) => {
+      if (idx % 2 === 1) return tok;
+      return tok
+        .replace(/([\u4e00-\u9fff])([A-Za-z0-9])/g, "$1 $2")
+        .replace(/([A-Za-z0-9%℃])([\u4e00-\u9fff])/g, "$1 $2");
+    })
+    .join("");
 }
 
-function resolvePalette(theme: EditorialTheme): {
+/**
+ * 将正文中误写的 Markdown 链接 `[标题](https://...)` 或裸外链抽成文末参考脚注（避免公众号编辑器吞链或破坏版式）。
+ */
+export function collectWechatFootnotes(
+  raw: string,
+  footnotes: WechatFootnoteItem[] = [],
+): string {
+  const pushUrl = (url: string, label: string): number => {
+    const cleanUrl = url.trim();
+    const existing = footnotes.findIndex((f) => f.url === cleanUrl);
+    if (existing >= 0) return existing + 1;
+    footnotes.push({ label: label.trim() || "参考资料", url: cleanUrl });
+    return footnotes.length;
+  };
+
+  let out = String(raw ?? "").replace(
+    /\[([^\]]{1,40})\]\((https?:\/\/[^\s)]+)\)/g,
+    (_, lbl: string, url: string) => {
+      const idx = pushUrl(url, lbl);
+      return `${lbl}[${idx}]`;
+    },
+  );
+  out = out.replace(/(^|\s)(https?:\/\/[^\s<>"')）\]]+)/g, (_, lead: string, url: string) => {
+    const idx = pushUrl(url, "原文链接");
+    return `${lead}[${idx}]`;
+  });
+  return out;
+}
+
+function formatRichInlineText(
+  raw: string,
+  footnotes: WechatFootnoteItem[],
+  preserveNewlines = true,
+): string {
+  const withNotes = collectWechatFootnotes(raw, footnotes);
+  const spaced = formatCjkSpacing(withNotes);
+  const escaped = escapeHtml(spaced);
+  return preserveNewlines ? escaped.replace(/\r?\n/g, "<br/>") : escaped;
+}
+
+function nl2brHtml(raw: string): string {
+  return escapeHtml(formatCjkSpacing(raw)).replace(/\r?\n/g, "<br/>");
+}
+
+/**
+ * 对最终生成的微信 HTML 做深度兼容清洗：
+ * 1) 将误包在 <strong> 尾端的标点符号（。，！？；：、）移到标签外；
+ * 2) 注入微信夜间模式兼容属性 data-darkmode-color / data-darkmode-bgcolor；
+ * 3) 移除写死的纯白 #FFFFFF 背景，避免夜间模式刺眼白块。
+ */
+export function postProcessWechatHtml(
+  html: string,
+  opts?: { darkInk?: string; darkSurface?: string },
+): string {
+  const darkInk = opts?.darkInk ?? "#D8D6D0";
+  const darkSurface = opts?.darkSurface ?? "#222428";
+
+  // 1) 标点外移：<strong>重要结论。</strong> -> <strong>重要结论</strong>。
+  let cleaned = html.replace(
+    /(<strong\b[^>]*>)([\s\S]*?)([。，！？；：、,.!?;:]+)(<\/strong>)/g,
+    "$1$2$4$3",
+  );
+
+  // 2) 移除硬编码纯白背景避免夜间模式白块
+  cleaned = cleaned.replace(/background(?:-color)?\s*:\s*#(?:fff|ffffff)\b\s*;?/gi, "background:transparent;");
+
+  // 3) 注入微信深色模式适配 data-darkmode-* 属性
+  cleaned = cleaned.replace(/style="([^"]*)"/g, (full, styleStr: string) => {
+    const attrs: string[] = [full];
+    if (!/data-darkmode-color/i.test(styleStr) && /(?:^|;)\s*color\s*:/i.test(styleStr)) {
+      attrs.push(`data-darkmode-color="${darkInk}"`);
+    }
+    if (
+      !(/background\s*:\s*transparent/i.test(styleStr)) &&
+      /(?:^|;)\s*background(?:-color)?\s*:/i.test(styleStr)
+    ) {
+      attrs.push(`data-darkmode-bgcolor="${darkSurface}"`);
+    }
+    return attrs.join(" ");
+  });
+
+  return cleaned;
+}
+
+interface ResolvedWechatPalette {
   accent: string;
   surface: string;
   border: string;
@@ -47,7 +154,29 @@ function resolvePalette(theme: EditorialTheme): {
   muted: string;
   badgeBg: string;
   badgeText: string;
-} {
+  fontSizePx: number;
+  lineHeight: number;
+  letterSpacingPx: number;
+}
+
+function resolvePalette(
+  theme: EditorialTheme,
+  custom?: WechatLearnedTheme | null,
+): ResolvedWechatPalette {
+  if (custom) {
+    return {
+      accent: custom.accentColor || theme.accent,
+      surface: custom.surfaceBg || "#F7F8F4",
+      border: custom.borderColor || theme.accentSoft,
+      ink: custom.textColor || "#22252A",
+      muted: custom.mutedColor || "#666B75",
+      badgeBg: custom.accentColor || theme.accent,
+      badgeText: "#FFFFFF",
+      fontSizePx: custom.fontSizePx || 15.5,
+      lineHeight: custom.lineHeight || 1.85,
+      letterSpacingPx: custom.letterSpacingPx ?? 0.4,
+    };
+  }
   // 微信公众号阅读底色以白色/夜间自适应为主，暗色卡片主题转为稳重深墨高亮配色，确保白底/暗黑模式均清晰可读
   if (theme.dark) {
     return {
@@ -58,31 +187,38 @@ function resolvePalette(theme: EditorialTheme): {
       muted: "#6B655B",
       badgeBg: "#1E1D1B",
       badgeText: "#F3E6CC",
+      fontSizePx: 15.5,
+      lineHeight: 1.85,
+      letterSpacingPx: 0.3,
     };
   }
   return {
     accent: theme.accent,
     surface: theme.paper,
     border: theme.accentSoft,
-    ink: "#1F2227",
+    ink: "#22252A",
     muted: "#666B75",
     badgeBg: theme.accent,
     badgeText: theme.accentOn,
+    fontSizePx: 15.5,
+    lineHeight: 1.85,
+    letterSpacingPx: 0.3,
   };
 }
 
 function renderImagePlaceholder(pageIdx: number, page: EditorialCardPage, border: string, muted: string): string {
   const hint = page.imagePrompt?.trim()
-    ? `配图位 P${pageIdx + 1}：建议上传已导出的第 ${pageIdx + 1} 张图（${page.imagePrompt.trim().slice(0, 34)}）`
+    ? `配图位 P${pageIdx + 1}：建议上传已导出的第 ${pageIdx + 1} 张图（${formatCjkSpacing(page.imagePrompt.trim().slice(0, 34))}）`
     : `配图位 P${pageIdx + 1}：建议上传已导出的第 ${pageIdx + 1} 张杂志配图`;
-  return `<section style="margin:14px 0;padding:12px 14px;border:1px dashed ${border};border-radius:8px;background:#FAFAFA;text-align:center;font-size:12px;line-height:1.6;color:${muted};">${escapeHtml(hint)}</section>`;
+  return `<section style="margin:14px 0;padding:12px 14px;border:1px dashed ${border};border-radius:8px;background:rgba(128,128,128,0.06);text-align:center;font-size:12px;line-height:1.6;color:${muted};">${escapeHtml(hint)}</section>`;
 }
 
 function renderPageSection(
   page: EditorialCardPage,
   index: number,
-  palette: ReturnType<typeof resolvePalette>,
+  palette: ResolvedWechatPalette,
   includeImagePlaceholders: boolean,
+  footnotes: WechatFootnoteItem[],
 ): string {
   const num = String(index + 1).padStart(2, "0");
   const titleText = page.title.replace(/\r?\n/g, " ").trim();
@@ -114,7 +250,7 @@ function renderPageSection(
 
   if (page.subtitle?.trim()) {
     blocks.push(
-      `<p style="margin:0 0 14px 0;font-size:15px;line-height:1.8;color:${palette.ink};">${nl2brHtml(page.subtitle.trim())}</p>`,
+      `<p style="margin:0 0 14px 0;font-size:${palette.fontSizePx}px;line-height:${palette.lineHeight};color:${palette.ink};letter-spacing:${palette.letterSpacingPx}px;">${formatRichInlineText(page.subtitle.trim(), footnotes)}</p>`,
     );
   }
 
@@ -144,8 +280,8 @@ function renderPageSection(
       .map(
         (pair) =>
           `<tr>` +
-          `<td style="width:50%;padding:10px 12px;vertical-align:top;border-top:1px solid ${palette.border};font-size:14px;line-height:1.7;color:${palette.muted};background:#FFFFFF;">${nl2brHtml(pair.left)}</td>` +
-          `<td style="width:50%;padding:10px 12px;vertical-align:top;border-top:1px solid ${palette.border};border-left:1px solid ${palette.border};font-size:14px;line-height:1.7;color:${palette.ink};font-weight:500;background:${palette.surface};">${nl2brHtml(pair.right)}</td>` +
+          `<td style="width:50%;padding:10px 12px;vertical-align:top;border-top:1px solid ${palette.border};font-size:14px;line-height:1.7;color:${palette.muted};background:transparent;">${formatRichInlineText(pair.left, footnotes)}</td>` +
+          `<td style="width:50%;padding:10px 12px;vertical-align:top;border-top:1px solid ${palette.border};border-left:1px solid ${palette.border};font-size:14px;line-height:1.7;color:${palette.ink};font-weight:500;background:${palette.surface};">${formatRichInlineText(pair.right, footnotes)}</td>` +
           `</tr>`,
       )
       .join("");
@@ -223,7 +359,7 @@ function renderPageSection(
       `<section style="margin:14px 0;padding:16px 18px;background:${palette.surface};border-left:4px solid ${palette.accent};border-radius:6px;">` +
         `<p style="margin:0;font-size:16px;line-height:1.8;font-weight:bold;color:${palette.ink};">“${nl2brHtml(page.subtitle || titleText)}”</p>` +
         (page.body
-          ? `<p style="margin:10px 0 0 0;font-size:14.5px;line-height:1.85;color:${palette.muted};">${nl2brHtml(page.body)}</p>`
+          ? `<p style="margin:10px 0 0 0;font-size:14.5px;line-height:1.85;color:${palette.muted};">${formatRichInlineText(page.body, footnotes)}</p>`
           : "") +
         `</section>`,
     );
@@ -231,14 +367,14 @@ function renderPageSection(
     // evidence / handraw-full / 通用补充段落与要点
     if (page.body?.trim()) {
       blocks.push(
-        `<p style="margin:0 0 12px 0;font-size:15px;line-height:1.85;color:${palette.ink};">${nl2brHtml(page.body.trim())}</p>`,
+        `<p style="margin:0 0 12px 0;font-size:${palette.fontSizePx}px;line-height:${palette.lineHeight};color:${palette.ink};letter-spacing:${palette.letterSpacingPx}px;">${formatRichInlineText(page.body.trim(), footnotes)}</p>`,
       );
     }
     if (page.items && page.items.length > 0) {
       const notes = page.items
         .map(
           (item) =>
-            `<p style="margin:0 0 8px 0;padding-left:10px;border-left:3px solid ${palette.border};font-size:14.5px;line-height:1.75;color:${palette.ink};"><strong>${escapeHtml(item.title)}</strong>${item.detail ? `：${nl2brHtml(item.detail)}` : ""}</p>`,
+            `<p style="margin:0 0 8px 0;padding-left:10px;border-left:3px solid ${palette.border};font-size:${Math.max(14, palette.fontSizePx - 0.5)}px;line-height:1.75;color:${palette.ink};"><strong>${formatRichInlineText(item.title, footnotes, false)}</strong>${item.detail ? `：${formatRichInlineText(item.detail, footnotes)}` : ""}</p>`,
         )
         .join("\n");
       blocks.push(`<section style="margin:10px 0;">${notes}</section>`);
@@ -288,28 +424,29 @@ export function buildWechatRichTextFromDeck(
   options?: WechatRichTextOptions,
 ): WechatRichTextResult {
   const theme = EDITORIAL_THEMES.find((t) => t.id === deck.themeId) ?? EDITORIAL_THEMES[0];
-  const palette = resolvePalette(theme);
+  const palette = resolvePalette(theme, options?.customTheme ?? deck.wechatCustomTheme ?? null);
   const includeImagePlaceholders = options?.includeImagePlaceholders ?? true;
   const includeClosingPrompt = options?.includeClosingPrompt ?? true;
+  const footnotes: WechatFootnoteItem[] = [];
 
   const sections: string[] = [];
 
   // 如果用户编辑了导语正文，放到封面后作为开篇引子（避免与页面重复空段落）
   deck.pages.forEach((page, idx) => {
-    sections.push(renderPageSection(page, idx, palette, includeImagePlaceholders));
+    sections.push(renderPageSection(page, idx, palette, includeImagePlaceholders, footnotes));
     if (idx === 0 && deck.postBody?.trim()) {
       const leadParagraphs = deck.postBody
         .split(/\n{2,}/)
         .map((p) => p.trim())
         .filter(Boolean)
-        .slice(0, 3);
+        .slice(0, 4);
       if (leadParagraphs.length > 0) {
         sections.push(
           `<section style="margin:18px 0 22px 0;">` +
             leadParagraphs
               .map(
                 (para) =>
-                  `<p style="margin:0 0 12px 0;font-size:15.5px;line-height:1.85;color:${palette.ink};letter-spacing:0.3px;">${nl2brHtml(para)}</p>`,
+                  `<p style="margin:0 0 14px 0;font-size:${palette.fontSizePx}px;line-height:${palette.lineHeight};color:${palette.ink};letter-spacing:${palette.letterSpacingPx}px;">${formatRichInlineText(para, footnotes)}</p>`,
               )
               .join("") +
             `</section>`,
@@ -318,19 +455,35 @@ export function buildWechatRichTextFromDeck(
     }
   });
 
-  if (includeClosingPrompt) {
-    const authorLine = deck.authorMark?.trim() || "云章";
+  if (footnotes.length > 0) {
+    const noteItems = footnotes
+      .map(
+        (fn, i) =>
+          `<p style="margin:0 0 4px 0;font-size:12px;line-height:1.65;color:${palette.muted};word-break:break-all;">[${i + 1}] ${escapeHtml(fn.label)}：${escapeHtml(fn.url)}</p>`,
+      )
+      .join("\n");
     sections.push(
-      `<section style="margin:30px 0 6px 0;padding-top:14px;border-top:1px solid ${palette.border};text-align:center;">` +
-        `<p style="margin:0;font-size:13px;line-height:1.7;color:${palette.muted};">如果你对这篇内容有不同观察，欢迎在评论区聊聊 · ${escapeHtml(authorLine)}</p>` +
+      `<section style="margin:24px 0 10px 0;padding:12px 14px;background:${palette.surface};border-radius:6px;border-left:3px solid ${palette.border};">` +
+        `<p style="margin:0 0 6px 0;font-size:12px;font-weight:bold;color:${palette.ink};">参考来源与引用脚注</p>` +
+        noteItems +
         `</section>`,
     );
   }
 
-  const html =
-    `<section style="font-family:-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif;font-size:15.5px;line-height:1.85;color:${palette.ink};padding:4px 2px;word-break:break-word;">` +
+  if (includeClosingPrompt) {
+    const authorLine = deck.authorMark?.trim() || "云章";
+    sections.push(
+      `<section style="margin:30px 0 6px 0;padding-top:14px;border-top:1px solid ${palette.border};text-align:center;">` +
+        `<p style="margin:0;font-size:13px;line-height:1.7;color:${palette.muted};">${escapeHtml(formatCjkSpacing(authorLine))} · 实测观察与创作手记</p>` +
+        `</section>`,
+    );
+  }
+
+  const rawHtml =
+    `<section style="font-family:-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif;font-size:${palette.fontSizePx}px;line-height:${palette.lineHeight};color:${palette.ink};background:transparent;padding:4px 2px;word-break:break-word;">` +
     sections.join("\n") +
     `</section>`;
+  const html = postProcessWechatHtml(rawHtml);
 
   const plainText = buildPlainTextFromDeck(deck);
   return {
@@ -338,6 +491,7 @@ export function buildWechatRichTextFromDeck(
     html,
     plainText,
     charCount: plainText.replace(/\s+/g, "").length,
+    footnoteCount: footnotes.length,
   };
 }
 

@@ -8,7 +8,11 @@
  */
 import { chatComplete } from "../../lib/api-chat";
 import { formatChannelRulesForPrompt, loadChannelRules } from "../creator-ade/channel-rules";
-import { evaluateScriptQuality, type ScriptCriticReport } from "../creator-ade/script-critic";
+import {
+  evaluateEditorialTitle,
+  evaluateScriptQuality,
+  type ScriptCriticReport,
+} from "../creator-ade/script-critic";
 import { BUILTIN_COMPLIANCE_RULES } from "../creator-flow/compliance-checker";
 import {
   cleanLocalAiCliches,
@@ -883,8 +887,11 @@ function auditEditorialDeckDraft(
   if (report.flaggedWords.length > 0) {
     issues.push(`残余敏感词/AI套话：${report.flaggedWords.slice(0, 5).join("、")}，请彻底移除。`);
   }
-  if ((deck.postTitle || "").trim().length > 22) {
-    issues.push("标题超过 22 字，请压精炼至 12–20 字强钩子标题。");
+  const titleAudit = evaluateEditorialTitle(deck.postTitle || "");
+  if (!titleAudit.passed) {
+    for (const ti of titleAudit.issues.slice(0, 2)) {
+      issues.push(ti);
+    }
   }
   return { report, grounding, issues };
 }

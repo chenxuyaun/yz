@@ -16,14 +16,17 @@ import {
   FolderOpen,
   ImagePlus,
   Loader2,
+  Moon,
   Palette,
   Plus,
   RefreshCw,
+  RotateCcw,
   Search,
   Send,
   ShieldCheck,
   Sparkles,
   Star,
+  Sun,
   Trash2,
   Video,
   Wand2,
@@ -76,8 +79,16 @@ import {
   verifyDeckFactGrounding,
 } from "./editorial-studio/editorial-planner";
 import type { TopicResearchItem } from "./creator-flow/script-planner";
-import { evaluateScriptQuality } from "./creator-ade/script-critic";
+import {
+  evaluateEditorialTitle,
+  evaluateScriptQuality,
+} from "./creator-ade/script-critic";
 import { computeChineseTextDiff } from "./creator-ade/text-diff";
+import {
+  computeRewriteSimilarity,
+  rewriteXhsPostForOriginality,
+} from "./editorial-studio/editorial-rewrite-guard";
+import { fetchAndLearnWechatTheme } from "./editorial-studio/wechat-theme-learner";
 import {
   deleteEditorialDeck,
   listEditorialDecks,
@@ -147,6 +158,11 @@ export function LiveEditorialStudioPage({
   const [exportingWechat, setExportingWechat] = useState(false);
   const [wechatIncludeImageHints, setWechatIncludeImageHints] = useState(true);
   const [wechatShowPreview, setWechatShowPreview] = useState(false);
+  const [wechatDarkPreview, setWechatDarkPreview] = useState(false);
+  const [showThemeLearner, setShowThemeLearner] = useState(false);
+  const [themeLearnerInput, setThemeLearnerInput] = useState("");
+  const [learningWechatTheme, setLearningWechatTheme] = useState(false);
+  const [rewritingOriginality, setRewritingOriginality] = useState(false);
   const [copiedWechatRich, setCopiedWechatRich] = useState(false);
   const [convertingVideo, setConvertingVideo] = useState(false);
   const [batchImgProgress, setBatchImgProgress] = useState<{ done: number; total: number } | null>(null);
@@ -426,10 +442,76 @@ export function LiveEditorialStudioPage({
     () => verifyDeckFactGrounding(deck, factSummary, extraMaterial),
     [deck, factSummary, extraMaterial],
   );
+  const titleAudit = useMemo(
+    () => evaluateEditorialTitle(deck.postTitle || deck.angleTitle || deck.topic),
+    [deck.postTitle, deck.angleTitle, deck.topic],
+  );
   const wechatRichText = useMemo(
-    () => buildWechatRichTextFromDeck(deck, { includeImagePlaceholders: wechatIncludeImageHints }),
+    () =>
+      buildWechatRichTextFromDeck(deck, {
+        includeImagePlaceholders: wechatIncludeImageHints,
+        customTheme: deck.wechatCustomTheme,
+      }),
     [deck, wechatIncludeImageHints],
   );
+  const crossPlatformSimilarity = useMemo(
+    () =>
+      computeRewriteSimilarity(
+        wechatRichText.plainText,
+        [deck.postTitle, deck.postBody].filter(Boolean).join("\n"),
+      ),
+    [wechatRichText.plainText, deck.postTitle, deck.postBody],
+  );
+
+  const handleRewriteOriginality = async () => {
+    if (rewritingOriginality) return;
+    setRewritingOriginality(true);
+    showToast("正在对照公众号长文重构小红书叙事结构，降低双平台重合度…");
+    try {
+      const res = await rewriteXhsPostForOriginality({
+        wechatReferenceText: wechatRichText.plainText,
+        currentXhsTitle: deck.postTitle,
+        currentXhsBody: deck.postBody,
+        topic: deck.topic || deck.angleTitle,
+      });
+      updateDeck((p) => ({
+        ...p,
+        postTitle: res.title,
+        postBody: res.body,
+      }));
+      const beforePct = Math.round(res.beforeReport.maxSimilarity * 100);
+      const afterPct = Math.round(res.afterReport.maxSimilarity * 100);
+      showToast(`小红书差异化改写完成：4-gram 重合度 ${beforePct}% -> ${afterPct}%`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "差异化改写失败");
+    } finally {
+      setRewritingOriginality(false);
+    }
+  };
+
+  const handleLearnWechatTheme = async () => {
+    if (learningWechatTheme) return;
+    if (!themeLearnerInput.trim()) {
+      showToast("请先粘贴公众号文章链接（https://...）或 HTML 源码");
+      return;
+    }
+    setLearningWechatTheme(true);
+    try {
+      const res = await fetchAndLearnWechatTheme({ urlOrHtml: themeLearnerInput });
+      updateDeck((p) => ({
+        ...p,
+        wechatCustomTheme: res.theme,
+      }));
+      setThemeLearnerInput("");
+      setShowThemeLearner(false);
+      setWechatShowPreview(true);
+      showToast(res.summary);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "皮肤学习失败");
+    } finally {
+      setLearningWechatTheme(false);
+    }
+  };
 
   const handleDeslopDeck = async () => {
     if (desloppingDeck) return;
@@ -1526,31 +1608,73 @@ export function LiveEditorialStudioPage({
                   </div>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2 rounded-xl border border-[#ECE8E0] bg-[#FAF8F4] px-3 py-2 text-[11px]">
-                  <span className="rounded-md bg-[#17191D] px-2 py-0.5 font-mono font-bold text-white">
-                    文案体检 {editorialQuality.grade} · {editorialQuality.overallScore}分
-                  </span>
-                  {editorialQuality.dimensions.map((d) => (
+                <div className="space-y-1.5">
+                  <div className="flex flex-wrap items-center gap-2 rounded-xl border border-[#ECE8E0] bg-[#FAF8F4] px-3 py-2 text-[11px]">
+                    <span className="tabular-nums-strict rounded-md bg-[#17191D] px-2 py-0.5 font-mono font-bold text-white">
+                      文案体检 {editorialQuality.grade} · {editorialQuality.overallScore}分
+                    </span>
+                    {editorialQuality.dimensions.map((d) => (
+                      <span
+                        key={d.id}
+                        className={`tabular-nums-strict rounded-full px-2 py-0.5 font-medium ${
+                          d.status === "good"
+                            ? "bg-emerald-50 text-emerald-700"
+                            : d.status === "warn"
+                              ? "bg-amber-50 text-amber-800"
+                              : "bg-rose-50 text-rose-700"
+                        }`}
+                      >
+                        {d.label} {d.score}/{d.maxScore}
+                      </span>
+                    ))}
                     <span
-                      key={d.id}
+                      title={titleAudit.issues.join("；") || "标题长度、前 15 字核心词锚点、句式健康"}
                       className={`rounded-full px-2 py-0.5 font-medium ${
-                        d.status === "good"
+                        titleAudit.passed
                           ? "bg-emerald-50 text-emerald-700"
-                          : d.status === "warn"
-                            ? "bg-amber-50 text-amber-800"
-                            : "bg-rose-50 text-rose-700"
+                          : "bg-amber-50 text-amber-800"
                       }`}
                     >
-                      {d.label} {d.score}/{d.maxScore}
+                      {titleAudit.passed
+                        ? "标题前15字锚点✓"
+                        : `标题提示：${titleAudit.issues[0] ?? "建议优化"}`}
                     </span>
-                  ))}
-                  <span
-                    className={`ml-auto text-[10.5px] ${
-                      factGrounding.ungroundedClaims.length > 0 ? "text-amber-700 font-medium" : "text-[#616672]"
-                    }`}
-                  >
-                    {factGrounding.note}
-                  </span>
+                    <span
+                      className={`ml-auto text-[10.5px] ${
+                        factGrounding.ungroundedClaims.length > 0 ? "text-amber-700 font-medium" : "text-[#616672]"
+                      }`}
+                    >
+                      {factGrounding.note}
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#ECE8E0] bg-white px-3 py-1.5 text-[11px]">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span
+                        className={`tabular-nums-strict rounded-full px-2 py-0.5 font-semibold ${
+                          crossPlatformSimilarity.needsRewrite
+                            ? "bg-amber-50 text-amber-800"
+                            : "bg-emerald-50 text-emerald-700"
+                        }`}
+                      >
+                        公众号↔小红书重合度 {Math.round(crossPlatformSimilarity.maxSimilarity * 100)}%
+                      </span>
+                      <span className="text-[#616672]">{crossPlatformSimilarity.summary}</span>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={rewritingOriginality}
+                      onClick={() => { void handleRewriteOriginality(); }}
+                      className="tactile-press inline-flex h-6 items-center gap-1 rounded-lg border border-[#FF7545]/40 bg-[#FFF8F4] px-2.5 text-[11px] font-semibold text-[#C84A20] hover:bg-[#FFEFE6] disabled:opacity-50"
+                    >
+                      {rewritingOriginality ? (
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                      ) : (
+                        <Sparkles className="h-3 w-3" />
+                      )}
+                      <span>{rewritingOriginality ? "重构中…" : "防重差异化改写"}</span>
+                    </button>
+                  </div>
                 </div>
 
                 {titleVariants.length > 0 && (
@@ -1648,8 +1772,10 @@ export function LiveEditorialStudioPage({
                 <div className="rounded-2xl border border-[#ECE8E0] bg-[#FAF8F4] p-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-2.5">
-                      <span className="text-[12.5px] font-bold text-[#17191D]">
-                        公众号杂志富文本（{wechatRichText.charCount} 字 · 100% 内联样式）
+                      <span className="tabular-nums-strict text-[12.5px] font-bold text-[#17191D]">
+                        公众号杂志富文本（{wechatRichText.charCount} 字
+                        {wechatRichText.footnoteCount > 0 ? ` · ${wechatRichText.footnoteCount} 条脚注` : ""}
+                        · 100% 内联样式）
                       </span>
                       <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11.5px] text-[#525866]">
                         <input
@@ -1663,10 +1789,40 @@ export function LiveEditorialStudioPage({
                       <button
                         type="button"
                         onClick={() => setWechatShowPreview((v) => !v)}
-                        className="rounded-lg border border-[#E5E2DB] bg-white px-2.5 py-0.5 text-[11.5px] font-medium text-[#525866] hover:border-[#17191D] hover:text-[#17191D]"
+                        className="tactile-press rounded-lg border border-[#E5E2DB] bg-white px-2.5 py-0.5 text-[11.5px] font-medium text-[#525866] hover:border-[#17191D] hover:text-[#17191D]"
                       >
                         {wechatShowPreview ? "收起排版预览" : "预览公众号排版"}
                       </button>
+                      <button
+                        type="button"
+                        onClick={() => setShowThemeLearner((v) => !v)}
+                        className={`tactile-press inline-flex items-center gap-1 rounded-lg border px-2.5 py-0.5 text-[11.5px] font-medium ${
+                          deck.wechatCustomTheme
+                            ? "border-[#FF7545]/50 bg-[#FFF6F2] text-[#C84A20]"
+                            : "border-[#E5E2DB] bg-white text-[#525866] hover:border-[#17191D] hover:text-[#17191D]"
+                        }`}
+                      >
+                        <Palette className="h-3 w-3" />
+                        <span>
+                          {deck.wechatCustomTheme
+                            ? `对标皮肤：${deck.wechatCustomTheme.name.slice(0, 10)}`
+                            : "学习对标皮肤"}
+                        </span>
+                      </button>
+                      {deck.wechatCustomTheme && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            updateDeck((p) => ({ ...p, wechatCustomTheme: null }));
+                            showToast("已恢复内置杂志主题皮肤");
+                          }}
+                          title="恢复默认皮肤"
+                          className="inline-flex items-center gap-0.5 text-[11px] text-[#777B83] hover:text-[#17191D]"
+                        >
+                          <RotateCcw className="h-3 w-3" />
+                          <span>恢复默认</span>
+                        </button>
+                      )}
                     </div>
 
                     <div className="flex flex-wrap items-center gap-1.5">
@@ -1723,12 +1879,71 @@ export function LiveEditorialStudioPage({
                     </div>
                   </div>
 
-                  {wechatShowPreview && (
-                    <div className="mt-3 max-h-[280px] overflow-y-auto rounded-xl border border-[#E5E2DB] bg-white px-5 py-4 shadow-inner">
-                      <div
-                        className="mx-auto max-w-[540px]"
-                        dangerouslySetInnerHTML={{ __html: wechatRichText.html }}
+                  {showThemeLearner && (
+                    <div className="mt-2.5 flex flex-wrap items-center gap-2 rounded-xl border border-[#DFDBD2] bg-white p-2.5">
+                      <input
+                        value={themeLearnerInput}
+                        onChange={(e) => setThemeLearnerInput(e.target.value)}
+                        placeholder="粘贴对标公众号文章链接（https://mp.weixin.qq.com/...）或整段文章 HTML 源码"
+                        className="tactile-input h-8 min-w-[240px] flex-1 rounded-lg border border-[#E5E2DB] bg-[#FAF8F4] px-2.5 text-[12px] outline-none focus:border-[#17191D] focus:bg-white"
                       />
+                      <button
+                        type="button"
+                        disabled={learningWechatTheme}
+                        onClick={() => { void handleLearnWechatTheme(); }}
+                        className="tactile-press inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#17191D] px-3 text-[12px] font-semibold text-white hover:opacity-90 disabled:opacity-50"
+                      >
+                        {learningWechatTheme ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Palette className="h-3.5 w-3.5" />
+                        )}
+                        <span>{learningWechatTheme ? "学习中…" : "提取并应用皮肤"}</span>
+                      </button>
+                    </div>
+                  )}
+
+                  {wechatShowPreview && (
+                    <div
+                      className={`mt-3 rounded-xl border px-5 py-3 shadow-inner transition-colors duration-200 ${
+                        wechatDarkPreview
+                          ? "border-[#2D3036] bg-[#191919] text-[#E5E5E5]"
+                          : "border-[#E5E2DB] bg-white text-[#17191D]"
+                      }`}
+                    >
+                      <div className="mb-2 flex items-center justify-between border-b border-current/10 pb-2">
+                        <span className="text-[11px] opacity-70">
+                          {wechatDarkPreview
+                            ? "模拟微信夜间模式预览（已清除硬编码 #fff 并注入 data-darkmode 属性）"
+                            : "微信浅色阅读视图"}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setWechatDarkPreview((v) => !v)}
+                          className={`tactile-press inline-flex items-center gap-1 rounded-lg border px-2.5 py-0.5 text-[11px] font-medium ${
+                            wechatDarkPreview
+                              ? "border-white/20 bg-[#26282E] text-white"
+                              : "border-[#E5E2DB] bg-[#FAF8F4] text-[#525866] hover:text-[#17191D]"
+                          }`}
+                        >
+                          {wechatDarkPreview ? (
+                            <Sun className="h-3 w-3 text-amber-400" />
+                          ) : (
+                            <Moon className="h-3 w-3" />
+                          )}
+                          <span>{wechatDarkPreview ? "切回浅色模式" : "模拟微信夜间模式"}</span>
+                        </button>
+                      </div>
+                      <div className="max-h-[260px] overflow-y-auto">
+                        <div
+                          className={`mx-auto max-w-[540px] ${
+                            wechatDarkPreview
+                              ? "[&_*]:!text-[#E2E2E2] [&_blockquote]:!bg-[#23262B] [&_h1]:!text-[#F5F5F5] [&_h2]:!text-[#F5F5F5] [&_section]:!bg-transparent"
+                              : ""
+                          }`}
+                          dangerouslySetInnerHTML={{ __html: wechatRichText.html }}
+                        />
+                      </div>
                     </div>
                   )}
                 </div>

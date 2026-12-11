@@ -46,6 +46,83 @@ function statusFromScore(score: number): "good" | "warn" | "bad" {
   return "bad";
 }
 
+export interface TitleAuditReport {
+  score: number;
+  head15AnchorScore: number;
+  passed: boolean;
+  issues: string[];
+}
+
+const EMPTY_CLICKBAIT_WORDS = [
+  "震惊",
+  "揭秘",
+  "不看后悔",
+  "封神了",
+  "逆天了",
+  "天塌了",
+  "颠覆认知",
+  "细思极恐",
+  "惊呆了",
+  "吓尿了",
+];
+
+const RHETORICAL_TEMPLATE_PATTERN = /.{4,18}[？?].{1,14}(?:换|装|用|试试|直接)/;
+
+/**
+ * 标题前 15 字独立锚点与反套路门禁（借鉴 gzh-article-pipeline validate_article.py）。
+ */
+export function evaluateEditorialTitle(rawTitle: string): TitleAuditReport {
+  const title = (rawTitle || "").trim();
+  if (!title) {
+    return { score: 0, head15AnchorScore: 0, passed: false, issues: ["标题为空"] };
+  }
+
+  const issues: string[] = [];
+  let score = 60;
+  const charLen = Array.from(title).length;
+  const head15 = Array.from(title).slice(0, 15).join("");
+
+  if (charLen > 26) {
+    score -= 18;
+    issues.push(`标题偏长（${charLen} 字，建议 ≤26 字以便移动端完整折行）`);
+  } else if (charLen < 6) {
+    score -= 15;
+    issues.push("标题过短，缺乏信息锚点");
+  } else {
+    score += 15;
+  }
+
+  // 前 15 字独立信息锚点检查（包含数字/对比词/具象日常或专业实体，不靠后半句兜底）
+  let head15Score = 10;
+  if (/\d+/.test(head15)) head15Score += 10;
+  if (/[：:—–|｜]|vs|VS|不是|而是|却|别再|实测|对比|拆解|为什么/.test(head15)) {
+    head15Score += 10;
+  }
+  if (/[\u4e00-\u9fff]{3,}/.test(head15)) head15Score += 5;
+  score += Math.min(25, head15Score - 10);
+  if (head15Score < 20) {
+    issues.push("标题前 15 字缺少具体数字或冲突锚点，信息流截断后易平淡");
+  }
+
+  const hitBait = EMPTY_CLICKBAIT_WORDS.filter((w) => title.includes(w));
+  if (hitBait.length > 0) {
+    score -= hitBait.length * 15;
+    issues.push(`含空洞标题党词（${hitBait.join("、")}），建议改为具体事实或实测判断`);
+  }
+  if (RHETORICAL_TEMPLATE_PATTERN.test(title)) {
+    score -= 14;
+    issues.push("命中高疲劳反问模板（如「…？换/用这款…」），建议改为直接结论或第一人称实测");
+  }
+
+  const clamped = Math.max(0, Math.min(100, score));
+  return {
+    score: clamped,
+    head15AnchorScore: head15Score,
+    passed: clamped >= 75 && issues.length === 0,
+    issues,
+  };
+}
+
 export function evaluateScriptQuality(input: {
   article: string;
   researchFacts?: TopicResearchItem[];
@@ -90,13 +167,27 @@ export function evaluateScriptQuality(input: {
   // 2. 去 AI 味纯净度
   const hitCliches = RESIDUAL_AI_CLICHES.filter((w) => text.includes(w));
   hitCliches.forEach((w) => flaggedWords.add(w));
-  // 额外检测高频重复句头（如连续 3 句以“当/如果/这”开头）
   const sentences = text.split(/[。！？!?\n]+/).map((s) => s.trim()).filter(Boolean);
   const repetitiveTransitions = (text.match(/不仅如此|与此同时|换句话说|更重要的是/g) ?? []).length;
-  let deslopScore = 25 - hitCliches.length * 5 - repetitiveTransitions * 3;
+
+  // 移动端短段与前 250 字防技术黑话堆砌/早泄检查
+  const paragraphs = text.split(/\n+/).map((p) => p.trim()).filter(Boolean);
+  const longParas = paragraphs.filter((p) => p.length > 105);
+  const opening250 = text.slice(0, 250);
+  const coldJargonMatches = opening250.match(/\b(?:API|SDK|Docker|JSON|CLI|Kubernetes|YAML|Webhook)\b/gi) ?? [];
+  const spoilerDumpPenalty = coldJargonMatches.length >= 4 ? 3 : 0;
+
+  let deslopScore =
+    25 - hitCliches.length * 5 - repetitiveTransitions * 3 - (longParas.length > 0 ? 1 : 0) - spoilerDumpPenalty;
   deslopScore = Math.max(0, Math.min(25, deslopScore));
   if (hitCliches.length > 0) {
     suggestions.push(`检测到残余 AI 套话（${hitCliches.slice(0, 3).join("、")}），建议点「160 去 AI 味精修」或手工删改。`);
+  }
+  if (longParas.length > 0) {
+    suggestions.push(`存在 ${longParas.length} 段超过 105 字的长段落，建议拆为 2–3 行手机短段保完读率。`);
+  }
+  if (spoilerDumpPenalty > 0) {
+    suggestions.push("前 250 字出现密集纯技术名词，建议先交代读者切身痛点再展开技术实现。");
   }
 
   // 3. 信息密度与事实锚点
