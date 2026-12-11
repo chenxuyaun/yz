@@ -917,6 +917,41 @@ pub fn build_nle_ass_subtitles(
         (_, false) => ((height as f64) * 0.08).round() as u32,
     };
     let margin_h = ((width as f64) * 0.08).round() as u32;
+    let usable_w = ((width as f64) - (margin_h as f64) * 2.0).max(200.0);
+    let max_line_units = (usable_w / ((font_size as f64) * 1.12)).floor().clamp(11.0, 26.0);
+
+    let char_units = |ch: char| -> f64 {
+        if ch.is_ascii() { 0.55 } else { 1.0 }
+    };
+    let str_units = |s: &str| -> f64 { s.chars().map(char_units).sum() };
+    let wrap_plain_cjk = |raw: &str| -> String {
+        let chars: Vec<char> = raw.chars().collect();
+        let mut out = String::with_capacity(raw.len() + 16);
+        let mut line_u = 0.0_f64;
+        for (i, &ch) in chars.iter().enumerate() {
+            if ch == '\n' {
+                out.push_str("\\N");
+                line_u = 0.0;
+                continue;
+            }
+            if ch == '\r' {
+                continue;
+            }
+            let u = char_units(ch);
+            if line_u > 0.0 && line_u + u > max_line_units {
+                out.push_str("\\N");
+                line_u = 0.0;
+            }
+            out.push_str(&escape_ass_text(&ch.to_string()));
+            line_u += u;
+            let is_pause_punct = matches!(ch, '，' | '、' | '。' | '！' | '？' | '；' | '：');
+            if is_pause_punct && line_u >= max_line_units * 0.65 && i + 1 < chars.len() {
+                out.push_str("\\N");
+                line_u = 0.0;
+            }
+        }
+        out
+    };
 
     // 词级卡拉OK：PrimaryColour 为已读亮色，SecondaryColour 为待读底色
     let (primary, secondary, outline, outline_w, shadow, anim_tag) = match preset {
@@ -963,14 +998,33 @@ pub fn build_nle_ass_subtitles(
         let body = if !cue.words.is_empty() {
             let mut k_buf = String::new();
             let mut cursor = cue.start;
-            for w in &cue.words {
+            let mut line_u = 0.0_f64;
+            for (wi, w) in cue.words.iter().enumerate() {
                 let ws = w.start.max(cursor);
                 let gap_cs = ((ws - cursor).max(0.0) * 100.0).round() as u32;
                 if gap_cs > 0 {
                     k_buf.push_str(&format!("{{\\k{gap_cs}}}"));
                 }
                 let dur_cs = ((w.end - ws).max(0.04) * 100.0).round() as u32;
-                k_buf.push_str(&format!("{{\\kf{dur_cs}}}{}", escape_ass_text(&w.word)));
+                let w_units = str_units(&w.word);
+                if line_u > 0.0 && line_u + w_units > max_line_units {
+                    k_buf.push_str("\\N");
+                    line_u = 0.0;
+                }
+                if w_units > max_line_units {
+                    k_buf.push_str(&format!("{{\\kf{dur_cs}}}{}", wrap_plain_cjk(&w.word)));
+                    line_u = str_units(&w.word) % max_line_units;
+                } else {
+                    k_buf.push_str(&format!("{{\\kf{dur_cs}}}{}", escape_ass_text(&w.word)));
+                    line_u += w_units;
+                    if let Some(last_ch) = w.word.chars().last() {
+                        let is_pause = matches!(last_ch, '，' | '、' | '。' | '！' | '？' | '；' | '：');
+                        if is_pause && line_u >= max_line_units * 0.65 && wi + 1 < cue.words.len() {
+                            k_buf.push_str("\\N");
+                            line_u = 0.0;
+                        }
+                    }
+                }
                 cursor = w.end.max(ws);
             }
             if !anim_tag.is_empty() {
@@ -979,7 +1033,7 @@ pub fn build_nle_ass_subtitles(
                 k_buf
             }
         } else {
-            let escaped = escape_ass_text(text);
+            let escaped = wrap_plain_cjk(text);
             if !anim_tag.is_empty() {
                 format!("{anim_tag}{{\\c{secondary}}}{escaped}")
             } else {
@@ -998,7 +1052,7 @@ pub fn build_nle_ass_subtitles(
     }
 
     Some(format!(
-        "[Script Info]\nScriptType: v4.00+\nPlayResX: {width}\nPlayResY: {height}\nWrapStyle: 1\nScaledBorderAndShadow: yes\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\nStyle: Default,Microsoft YaHei,{font_size},{primary},{secondary},{outline},&H60000000,-1,0,0,0,100,100,1,0,1,{outline_w},{shadow},2,{margin_h},{margin_h},{margin_v},1\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n{}\n",
+        "[Script Info]\nScriptType: v4.00+\nPlayResX: {width}\nPlayResY: {height}\nWrapStyle: 0\nScaledBorderAndShadow: yes\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\nStyle: Default,Microsoft YaHei,{font_size},{primary},{secondary},{outline},&H60000000,-1,0,0,0,100,100,1,0,1,{outline_w},{shadow},2,{margin_h},{margin_h},{margin_v},1\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n{}\n",
         events.join("\n")
     ))
 }
@@ -1753,6 +1807,29 @@ mod tests {
         let ass = build_nle_ass_subtitles(&cues, "douyin", 720, 1280).expect("ass generated");
         assert!(ass.contains("{\\kf50}你好{\\kf70}世界"), "{ass}");
         assert!(ass.contains("PlayResX: 720"));
+
+        let long_cues = vec![
+            NleSubtitleCueInput {
+                start: 0.0,
+                end: 4.0,
+                text: "可正是这些提前造好的假街和样板段让出发更从容".to_owned(),
+                speaker: None,
+                words: vec![
+                    VoiceWord { start: 0.0, end: 1.5, word: "可正是这些提前造好的".to_owned() },
+                    VoiceWord { start: 1.5, end: 2.8, word: "「假街」、提前试过的".to_owned() },
+                    VoiceWord { start: 2.8, end: 4.0, word: "样板段，让出发变得从容。".to_owned() },
+                ],
+            },
+            NleSubtitleCueInput {
+                start: 4.2,
+                end: 7.0,
+                text: "这是一句超过二十二个汉字的长纯文本字幕确保在竖屏安全框内自动换行".to_owned(),
+                speaker: None,
+                words: vec![],
+            },
+        ];
+        let wrapped_ass = build_nle_ass_subtitles(&long_cues, "douyin", 720, 1280).expect("wrapped ass");
+        assert!(wrapped_ass.contains("\\N"), "expected explicit \\N wrap in:\n{wrapped_ass}");
     }
 
     #[test]
