@@ -68,6 +68,13 @@ export interface NleVideoClip {
   /** 归一化画布偏移 -0.5..+0.5（默认 0） */
   offsetX?: number;
   offsetY?: number;
+  /** AI Video OS v2.2 场次与摄影元数据 */
+  sceneIndex?: number;
+  framing?: string;
+  lens?: string;
+  depth?: string;
+  styleNote?: string;
+  locked?: boolean;
   motionPreset?: NleMotionPreset;
   colorPreset?: NleColorPreset;
   /** 亮度微调 -0.3 .. +0.3（默认 0） */
@@ -164,6 +171,66 @@ export interface NleProjectState {
   bgmTrack: NleAudioClip[];
   subtitleTrack: NleSubtitleCue[];
   lastRender: NleRenderResult | null;
+  videoOsMeta?: VideoOsProjectMeta;
+}
+
+export interface VideoOsScene {
+  id: string;
+  title: string;
+  goal: string;
+  location: string;
+  timeOfDay: string;
+  mood: string;
+  scriptText: string;
+}
+
+export interface VideoOsComment {
+  id: string;
+  author: string;
+  text: string;
+  time: string;
+}
+
+export interface VideoOsVersionEntry {
+  id: string;
+  name: string;
+  text: string;
+  time: string;
+}
+
+export interface VideoOsRenderJob {
+  id: string;
+  name: string;
+  ratio: NleRatio;
+  status: "排队中" | "渲染中" | "已完成" | "失败" | "已取消";
+  outputPath?: string;
+  createdAt: string;
+}
+
+export interface VideoOsGenVariant {
+  id: string;
+  name: string;
+  sourcePath: string;
+  kind: "图像" | "视频";
+  mode: string;
+  prompt: string;
+  duration: number;
+}
+
+export interface VideoOsProjectMeta {
+  projectType?: string;
+  visualStyle?: string;
+  mood?: string;
+  creationIntent?: string;
+  scenes: VideoOsScene[];
+  versions: VideoOsVersionEntry[];
+  comments: VideoOsComment[];
+  jobs: VideoOsRenderJob[];
+  generated: VideoOsGenVariant[];
+  approved: boolean;
+  resolvedFindingIds: string[];
+  lockedTracks: Record<string, boolean>;
+  hiddenTracks: Record<string, boolean>;
 }
 
 export type NleSelection =

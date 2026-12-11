@@ -10,7 +10,7 @@ import { Sidebar } from "./components/Sidebar";
 import { LiveWorksPage } from "./LiveWorksPage";
 import { LiveCreatorFlowPage } from "./LiveCreatorFlowPage";
 import { LiveEditorialStudioPage } from "./LiveEditorialStudioPage";
-import { LiveAutoCutPage } from "./LiveAutoCutPage";
+import { VideoOsWorkspace } from "./video-os/VideoOsWorkspace";
 import { TopicDiscoveryPage } from "../features/topic-discovery";
 import type { TopicHandoffContext } from "../features/topic-discovery/types/topic";
 import { LiveImageInspirationPage } from "./LiveImageInspirationPage";
@@ -1655,12 +1655,13 @@ export default function LiveDialoguePage({ initialBotId }: { initialBotId?: stri
         )}
         {autoCutMounted && (
           <div className={`h-full min-h-0 min-w-0 flex-1 ${activeView === "autocut" ? "flex" : "hidden"}`}>
-            <LiveAutoCutPage
+            <VideoOsWorkspace
               active={activeView === "autocut"}
               incomingProjectId={autoCutIncomingProject}
               incomingVideoPath={autoCutIncomingVideo}
               incomingNleProject={autoCutIncomingNle}
               onProjectsChanged={() => setCreatorDraftsNonce((n) => n + 1)}
+              onOpenSettings={openSystemSettings}
               onSendToBrowser={openInBrowser}
             />
           </div>

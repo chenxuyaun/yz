@@ -1,5 +1,23 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { Eye, EyeOff, KeyRound, Lock, Mail, Moon, Sun } from "lucide-react";
+import { AnimatePresence, motion } from "motion/react";
+import {
+  Clapperboard,
+  Eye,
+  EyeOff,
+  Film,
+  KeyRound,
+  Layers,
+  LayoutGrid,
+  Lock,
+  Mail,
+  Moon,
+  Play,
+  Scissors,
+  Sparkles,
+  Sun,
+  Volume2,
+  Zap,
+} from "lucide-react";
 import loginHero from "../assets/login-hero.jpg";
 import yuncaiLogo from "../assets/yuncai-logo.jpg";
 import { authAuthenticate, authForgot, authReset, inTauri } from "../lib/api";
@@ -12,14 +30,18 @@ import {
   type YuncaiAccentId,
   type YuncaiThemeMode,
 } from "../lib/theme-presets";
+import { TACTILE_SPRING, TOP_DRAWER_TRANSITION } from "../redesign/utils/tactile-motion";
 
 type AuthMode = "login" | "register" | "forgot";
 
+const SHOWCASE_CARDS = [
+  { icon: Sparkles, title: "AI 导演工作台", desc: "自然语言改片与时间线涟漪顺延" },
+  { icon: LayoutGrid, title: "剧本与故事板", desc: "三幕结构规划 · 分场节拍设计" },
+  { icon: Layers, title: "作品状态引擎", desc: "角色 / 场景 / 声音全局一致性" },
+] as const;
+
 /**
- * 1:1 还原用户定稿设计图：
- * - 外层柔和冷灰白底 + 居中大圆角悬浮双栏卡
- * - 左侧全出血阳光工作室摄影图（右侧平滑圆角）+ 左上角独立新 Logo + 左下角极简标语
- * - 右侧左对齐标题 + 全圆角胶囊切换 + 浅灰无边框感图标输入框 + 实色主按钮 + 底部找回密码
+ * 结合 AI-Video-OS-v2.2 双栏展示结构与云章暖纸浅色视觉规范的登录页（100% 接入真实桌面认证）。
  */
 export function LoginPage({ onDone }: { onDone: (email: string) => void }) {
   const [themeMode, setThemeMode] = useState<YuncaiThemeMode>(() => loadSavedThemeMode());
@@ -134,63 +156,290 @@ export function LoginPage({ onDone }: { onDone: (email: string) => void }) {
   const primaryBg = isDark
     ? accent.solidDark
     : accentId === "mono"
-      ? "#1F2124"
+      ? "#17191D"
       : accent.solidLight;
   const primaryFg = isDark ? accent.fgOnDark : accent.fgOnLight;
 
-  const outerBg = isDark ? "bg-[#0C0E13] text-[#F3F4F6]" : "bg-[#F2F4F8] text-[#111318]";
-  const shellBg = isDark
-    ? "bg-[#141720] shadow-[0_28px_80px_rgba(0,0,0,0.55)] ring-1 ring-white/8"
-    : "bg-[#FFFFFF] shadow-[0_24px_68px_rgba(15,23,42,0.10)] ring-1 ring-black/[0.04]";
-  const mutedText = isDark ? "text-[#8C93A4]" : "text-[#7A8291]";
-  const segTrack = isDark ? "bg-[#1D212D]" : "bg-[#F1F2F6]";
-  const segActive = isDark
-    ? "bg-[#2A3040] text-white shadow-sm"
-    : "bg-white text-[#111318] shadow-[0_2px_8px_rgba(15,23,42,0.08)]";
+  const outerBg = isDark ? "bg-[#0E1119] text-[#F3F4F6]" : "bg-[#F4F3F0] text-[#17191D]";
+  const leftBg = isDark ? "bg-[#151923]" : "bg-[#FBF9F5]";
+  const cardBg = isDark
+    ? "bg-[#1B202D] ring-1 ring-white/10 shadow-[0_20px_50px_rgba(0,0,0,0.45)]"
+    : "bg-white ring-1 ring-black/[0.06] shadow-[0_18px_48px_rgba(23,25,29,0.06)]";
+  const rightStageBg = isDark
+    ? "bg-gradient-to-br from-[#121622] via-[#171B2A] to-[#0E1119]"
+    : "bg-gradient-to-br from-[#EFECE5] via-[#F7F5F1] to-[#ECE8DF]";
+  const mutedText = isDark ? "text-[#929AAD]" : "text-[#6D7380]";
   const inputBg = isDark
-    ? "bg-[#1C202B] text-[#F3F4F6] placeholder:text-[#656C7E] focus:bg-[#181C26] focus:ring-1 focus:ring-white/20"
-    : "bg-[#F1F2F6] text-[#111318] placeholder:text-[#8E95A5] focus:bg-white focus:ring-1 focus:ring-[#111318]/20";
+    ? "bg-[#131722] text-[#F3F4F6] placeholder:text-[#666E80] ring-1 ring-white/10 focus:ring-white/30"
+    : "bg-[#F4F3F0] text-[#17191D] placeholder:text-[#8E95A5] focus:bg-white focus:ring-2 focus:ring-[#17191D]/20";
 
   return (
     <div
-      className={`flex min-h-screen w-full items-center justify-center p-3 transition-colors duration-200 sm:p-6 md:p-8 ${outerBg}`}
+      className={`min-h-screen w-full transition-colors duration-200 ${outerBg}`}
       style={{ fontFamily: '"Inter", "Noto Sans SC", "PingFang SC", "Segoe UI", sans-serif' }}
     >
-      <div className={`grid w-full max-w-[960px] overflow-hidden rounded-[24px] min-[520px]:min-h-[480px] min-[520px]:grid-cols-[48%_52%] md:min-h-[550px] ${shellBg}`}>
-        {/* 左侧：全出血阳光彩窗工作室大图（右侧带圆角收边，还原设计图） */}
-        <div className="relative hidden overflow-hidden rounded-r-[22px] bg-[#16181E] min-[520px]:block">
-          <img
-            src={loginHero}
-            alt="云章创作空间"
-            className="h-full w-full object-cover object-[35%_center]"
-          />
-          <div className="pointer-events-none absolute inset-x-0 bottom-0 h-28 bg-gradient-to-t from-black/55 via-black/20 to-transparent" />
-
-          {/* 左上角独立悬浮新 Logo */}
-          <img
-            src={yuncaiLogo}
-            alt="云章 Logo"
-            className="absolute left-5 top-5 h-11 w-11 rounded-[13px] object-cover shadow-[0_10px_24px_rgba(0,0,0,0.3)] ring-1 ring-white/15 md:left-6 md:top-6 md:h-12 md:w-12 md:rounded-[14px]"
-          />
-
-          {/* 左下角极简标语 */}
-          <div className="absolute bottom-5 left-5 flex items-center gap-2 text-[12px] font-medium tracking-[0.06em] text-white/95 drop-shadow-sm md:left-6 md:text-[13px]">
-            <span>创作</span>
-            <span className="opacity-70">·</span>
-            <span>探索</span>
-            <span className="opacity-70">·</span>
-            <span>灵感</span>
-          </div>
-        </div>
-
-        {/* 右侧：干净通透登录注册区 */}
-        <div className="relative flex flex-col justify-between px-6 py-6 sm:px-8 sm:py-7 md:px-12 md:py-8">
-          {/* 右上角低调主题色圆点 + 明暗切换 */}
+      <div className="mx-auto grid min-h-screen max-w-[1380px] grid-cols-1 lg:grid-cols-[440px_1fr]">
+        {/* 左栏：品牌 + 真实账号表单 */}
+        <section
+          className={`flex flex-col justify-between border-b px-6 py-7 sm:px-9 lg:border-r lg:border-b-0 ${
+            isDark ? "border-white/8" : "border-black/[0.06]"
+          } ${leftBg}`}
+        >
           <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2.5 min-[520px]:invisible">
-              <img src={yuncaiLogo} alt="云章" className="h-8 w-8 rounded-xl object-cover" />
-              <span className="text-[15px] font-semibold">云章</span>
+            <div className="flex items-center gap-3">
+              <img
+                src={yuncaiLogo}
+                alt="云章 Logo"
+                className="h-10 w-10 rounded-xl object-cover shadow-sm ring-1 ring-black/10"
+              />
+              <div>
+                <div className="text-[15px] font-bold tracking-tight">云章 · AI Video OS</div>
+                <div className={`text-[11px] ${mutedText}`}>AI 原生图文与影视制作操作系统</div>
+              </div>
             </div>
+          </div>
+
+          <div className="my-auto py-6">
+            <h1 className="text-[28px] font-bold leading-tight tracking-tight">
+              {mode === "login"
+                ? "欢迎回来"
+                : mode === "register"
+                  ? "创建账号"
+                  : "重设密码"}
+            </h1>
+            <p className={`mt-1.5 text-[13px] ${mutedText}`}>
+              {mode === "login"
+                ? "登录云章工作室，开启新一代 AI 视频创作之旅"
+                : mode === "register"
+                  ? "使用邮箱注册，开启你的创作工作台"
+                  : "输入注册邮箱，通过验证码重设登录密码"}
+            </p>
+
+            {/* 源码特性胶囊 */}
+            <div className="mt-4 grid grid-cols-3 gap-2">
+              {[
+                { icon: Clapperboard, label: "AI 导演" },
+                { icon: Zap, label: "高效制作" },
+                { icon: Scissors, label: "多轨成片" },
+              ].map((item) => {
+                const Icon = item.icon;
+                return (
+                  <div
+                    key={item.label}
+                    className={`flex items-center gap-1.5 rounded-xl px-2.5 py-2 text-[11.5px] font-medium ${
+                      isDark ? "bg-white/5 text-white/85" : "bg-white text-[#17191D] ring-1 ring-black/6"
+                    }`}
+                  >
+                    <Icon className="h-3.5 w-3.5 shrink-0 text-[#FF7545]" aria-hidden />
+                    <span className="truncate">{item.label}</span>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* 表单卡片 */}
+            <div className={`mt-5 rounded-[20px] p-5 ${cardBg}`}>
+              {mode !== "forgot" && (
+                <div
+                  className={`relative mb-4 grid grid-cols-2 rounded-xl p-1 text-[12.5px] font-medium ${
+                    isDark ? "bg-[#121622]" : "bg-[#F4F3F0]"
+                  }`}
+                >
+                  {(
+                    [
+                      { id: "login", label: "账号登录" },
+                      { id: "register", label: "注册账号" },
+                    ] as const
+                  ).map((t) => {
+                    const active = mode === t.id;
+                    return (
+                      <button
+                        key={t.id}
+                        type="button"
+                        onClick={() => switchMode(t.id)}
+                        className={`relative z-10 rounded-lg py-1.5 transition-colors ${
+                          active
+                            ? isDark
+                              ? "text-white"
+                              : "text-[#17191D]"
+                            : mutedText
+                        }`}
+                      >
+                        {active && (
+                          <motion.span
+                            layoutId="login-auth-mode"
+                            transition={TACTILE_SPRING}
+                            aria-hidden="true"
+                            className={`pointer-events-none absolute inset-0 -z-10 rounded-lg shadow-sm ${
+                              isDark ? "bg-[#262C3D]" : "bg-white"
+                            }`}
+                          />
+                        )}
+                        {t.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              <form onSubmit={handleSubmit} className="space-y-3">
+                <div className="relative">
+                  <Mail className={`pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 ${mutedText}`} />
+                  <input
+                    type="email"
+                    autoComplete="email"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="邮箱地址"
+                    className={`h-10 w-full rounded-xl pr-4 pl-10 text-[13px] outline-none transition-all ${inputBg}`}
+                  />
+                </div>
+
+                <AnimatePresence initial={false}>
+                  {mode === "forgot" && (
+                    <motion.div
+                      initial={{ opacity: 0, y: -4 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, y: -4 }}
+                      transition={TOP_DRAWER_TRANSITION}
+                      className="flex gap-2"
+                    >
+                      <div className="relative flex-1">
+                        <KeyRound className={`pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 ${mutedText}`} />
+                        <input
+                          value={code}
+                          onChange={(e) => setCode(e.target.value)}
+                          placeholder="6 位数字验证码"
+                          className={`h-10 w-full rounded-xl pr-3 pl-10 text-[13px] outline-none transition-all ${inputBg}`}
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        disabled={busy || !email.trim() || cooldown > 0}
+                        onClick={() => {
+                          void handleSendCode();
+                        }}
+                        className={`h-10 shrink-0 rounded-xl px-3 text-[12px] font-medium tabular-nums transition-colors disabled:opacity-45 ${
+                          isDark
+                            ? "bg-[#242A3B] text-slate-200 hover:bg-[#2F364B]"
+                            : "bg-[#EAE8E2] text-[#17191D] hover:bg-[#DFDCD4]"
+                        }`}
+                      >
+                        {cooldown > 0 ? `${cooldown}s` : "发送验证码"}
+                      </button>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+
+                <div className="relative">
+                  <Lock className={`pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 ${mutedText}`} />
+                  <input
+                    type={showPassword ? "text" : "password"}
+                    autoComplete={mode === "login" ? "current-password" : "new-password"}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder={mode === "forgot" ? "设置新密码（至少 8 位）" : "密码"}
+                    className={`h-10 w-full rounded-xl pr-10 pl-10 text-[13px] outline-none transition-all ${inputBg}`}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((prev) => !prev)}
+                    aria-label={showPassword ? "隐藏密码" : "显示密码"}
+                    className={`absolute top-1/2 right-3 -translate-y-1/2 p-1 ${mutedText}`}
+                  >
+                    {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  </button>
+                </div>
+
+                {mode === "register" && (
+                  <div className="relative">
+                    <Lock className={`pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 ${mutedText}`} />
+                    <input
+                      type={showPassword ? "text" : "password"}
+                      autoComplete="new-password"
+                      value={confirmPassword}
+                      onChange={(e) => setConfirmPassword(e.target.value)}
+                      placeholder="确认密码"
+                      className={`h-10 w-full rounded-xl pr-4 pl-10 text-[13px] outline-none transition-all ${inputBg}`}
+                    />
+                  </div>
+                )}
+
+                {message && (
+                  <p
+                    className={`rounded-xl px-3 py-2 text-[12px] leading-relaxed ${
+                      message.ok
+                        ? isDark
+                          ? "bg-emerald-500/10 text-emerald-300"
+                          : "bg-emerald-50 text-emerald-700"
+                        : isDark
+                          ? "bg-rose-500/10 text-rose-300"
+                          : "bg-rose-50 text-rose-600"
+                    }`}
+                  >
+                    {message.text}
+                  </p>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={busy}
+                  className="tactile-press h-10 w-full rounded-xl text-[13.5px] font-semibold shadow-sm transition-opacity hover:opacity-92 disabled:opacity-50"
+                  style={{ backgroundColor: primaryBg, color: primaryFg }}
+                >
+                  {busy
+                    ? "处理中…"
+                    : mode === "login"
+                      ? "登录进入工作台 →"
+                      : mode === "register"
+                        ? "注册并进入 →"
+                        : "重设密码并进入 →"}
+                </button>
+              </form>
+
+              <div className="mt-4 flex items-center justify-between text-[11.5px]">
+                {mode === "login" ? (
+                  <button
+                    type="button"
+                    onClick={() => switchMode("forgot")}
+                    className={`hover:underline ${mutedText}`}
+                  >
+                    忘记密码？
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => switchMode("login")}
+                    className={`hover:underline ${mutedText}`}
+                  >
+                    返回登录
+                  </button>
+                )}
+                <span className={mutedText}>
+                  {inTauri ? "本地加密凭据保护" : "Web 预览模式"}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <div className={`text-[11px] ${mutedText}`}>
+            创作 · 探索 · 灵感 — 真实模型、FFmpeg 多轨合成与本地持久化就绪
+          </div>
+        </section>
+
+        {/* 右栏：AI Video OS 「从创意到成片」展示舞台 */}
+        <section
+          className={`relative hidden flex-col justify-between overflow-hidden px-10 py-7 lg:flex ${rightStageBg}`}
+        >
+          {/* 右上角主题色点与明暗模式开关 */}
+          <div className="flex items-center justify-between">
+            <span
+              className={`rounded-full px-3 py-1 text-[11px] font-medium ${
+                isDark ? "bg-white/8 text-white/80" : "bg-white/80 text-[#17191D] ring-1 ring-black/6"
+              }`}
+            >
+              AI Video OS · 暖纸创作台
+            </span>
 
             <div className="flex items-center gap-2">
               <div className="flex items-center gap-1.5" title="切换主题色">
@@ -209,200 +458,144 @@ export function LoginPage({ onDone }: { onDone: (email: string) => void }) {
                       style={{
                         backgroundColor: preset.swatch,
                         boxShadow: active
-                          ? `0 0 0 2px ${isDark ? "#141720" : "#FFFFFF"}, 0 0 0 3.5px ${preset.swatch}`
+                          ? `0 0 0 2px ${isDark ? "#121622" : "#F4F3F0"}, 0 0 0 3.5px ${preset.swatch}`
                           : undefined,
                       }}
                     />
                   );
                 })}
               </div>
-
               <button
                 type="button"
                 onClick={() => setThemeMode((prev) => (prev === "dark" ? "light" : "dark"))}
                 aria-label={isDark ? "切换浅色模式" : "切换深色模式"}
-                title={isDark ? "切换浅色模式" : "切换深色模式"}
-                className={`ml-1 grid h-7 w-7 place-items-center rounded-full transition-colors ${
+                className={`ml-1 grid h-8 w-8 place-items-center rounded-full transition-colors ${
                   isDark
-                    ? "bg-white/5 text-slate-300 hover:bg-white/10"
-                    : "bg-[#F1F2F6] text-slate-600 hover:bg-[#E5E7EB]"
+                    ? "bg-white/8 text-slate-200 hover:bg-white/15"
+                    : "bg-white text-[#17191D] shadow-sm ring-1 ring-black/6 hover:bg-white/80"
                 }`}
               >
-                {isDark ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
+                {isDark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
               </button>
             </div>
           </div>
 
-          {/* 表单主体 */}
-          <div className="mx-auto my-auto w-full max-w-[360px] py-6">
-            <h1 className="text-[30px] font-bold leading-tight tracking-tight">
-              {mode === "login"
-                ? "欢迎回来"
-                : mode === "register"
-                  ? "创建账号"
-                  : "重设密码"}
-            </h1>
-            <p className={`mt-2 text-[13px] ${mutedText}`}>
-              {mode === "login"
-                ? "登录云章，继续你的创作旅程"
-                : mode === "register"
-                  ? "使用邮箱注册，开启你的创作旅程"
-                  : "输入注册邮箱，通过验证码重设登录密码"}
-            </p>
+          {/* 核心展示标题 + 模拟工作台预览舞台 */}
+          <div className="mx-auto my-auto w-full max-w-[760px]">
+            <div className="text-center">
+              <h2 className="text-[36px] font-bold tracking-tight">
+                从创意到<span className="text-[#FF7545]">成片</span>
+              </h2>
+              <p className={`mx-auto mt-2 max-w-[520px] text-[13.5px] leading-relaxed ${mutedText}`}>
+                集 AI 导演、三幕剧本、故事板分镜、作品世界状态引擎与 FFmpeg 真多轨剪辑于一体。
+              </p>
+            </div>
 
-            {/* 全圆角胶囊切换 */}
-            {mode !== "forgot" && (
-              <div className={`mt-6 grid grid-cols-2 rounded-full p-1 text-[13px] font-medium ${segTrack}`}>
-                <button
-                  type="button"
-                  onClick={() => switchMode("login")}
-                  className={`rounded-full py-2 transition-all ${mode === "login" ? segActive : mutedText}`}
-                >
-                  登录
-                </button>
-                <button
-                  type="button"
-                  onClick={() => switchMode("register")}
-                  className={`rounded-full py-2 transition-all ${mode === "register" ? segActive : mutedText}`}
-                >
-                  注册
-                </button>
-              </div>
-            )}
-
-            <form onSubmit={handleSubmit} className="mt-5 space-y-3.5">
-              {/* 邮箱 */}
-              <div className="relative">
-                <Mail className={`pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 ${mutedText}`} />
-                <input
-                  type="email"
-                  autoComplete="email"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="邮箱地址"
-                  className={`h-11 w-full rounded-[12px] pl-10 pr-4 text-[13px] outline-none transition-all ${inputBg}`}
-                />
-              </div>
-
-              {/* 找回密码验证码行 */}
-              {mode === "forgot" && (
-                <div className="flex gap-2">
-                  <div className="relative flex-1">
-                    <KeyRound className={`pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 ${mutedText}`} />
-                    <input
-                      value={code}
-                      onChange={(e) => setCode(e.target.value)}
-                      placeholder="6 位数字验证码"
-                      className={`h-11 w-full rounded-[12px] pl-10 pr-3 text-[13px] outline-none transition-all ${inputBg}`}
-                    />
-                  </div>
-                  <button
-                    type="button"
-                    disabled={busy || !email.trim() || cooldown > 0}
-                    onClick={() => { void handleSendCode(); }}
-                    className={`h-11 shrink-0 rounded-[12px] px-3.5 text-[12px] font-medium transition-colors disabled:opacity-45 ${
-                      isDark
-                        ? "bg-[#222736] text-slate-200 hover:bg-[#2B3144]"
-                        : "bg-[#EAECEF] text-[#374151] hover:bg-[#DFE3E8]"
-                    }`}
-                  >
-                    {cooldown > 0 ? `${cooldown}s` : "发送验证码"}
-                  </button>
+            {/* 居中拟物工作台展示卡 */}
+            <div className="relative mt-7">
+              <div className={`mx-auto max-w-[580px] rounded-[22px] p-3.5 ${cardBg}`}>
+                <div className="mb-2 flex items-center justify-between text-[11px]">
+                  <span className="inline-flex items-center gap-1.5 font-semibold">
+                    <Film className="h-3.5 w-3.5 text-[#FF7545]" aria-hidden />
+                    AI Video OS · 导演监视台
+                  </span>
+                  <span className={`font-mono tabular-nums ${mutedText}`}>16:9 · 4K · 24fps</span>
                 </div>
-              )}
-
-              {/* 密码 */}
-              <div className="relative">
-                <Lock className={`pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 ${mutedText}`} />
-                <input
-                  type={showPassword ? "text" : "password"}
-                  autoComplete={mode === "login" ? "current-password" : "new-password"}
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder={mode === "forgot" ? "设置新密码（至少 8 位）" : "密码"}
-                  className={`h-11 w-full rounded-[12px] pl-10 pr-10 text-[13px] outline-none transition-all ${inputBg}`}
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowPassword((prev) => !prev)}
-                  aria-label={showPassword ? "隐藏密码" : "显示密码"}
-                  className={`absolute right-3 top-1/2 -translate-y-1/2 p-1 ${mutedText}`}
-                >
-                  {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                </button>
-              </div>
-
-              {/* 注册模式：确认密码 */}
-              {mode === "register" && (
-                <div className="relative">
-                  <Lock className={`pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 ${mutedText}`} />
-                  <input
-                    type={showPassword ? "text" : "password"}
-                    autoComplete="new-password"
-                    value={confirmPassword}
-                    onChange={(e) => setConfirmPassword(e.target.value)}
-                    placeholder="确认密码"
-                    className={`h-11 w-full rounded-[12px] pl-10 pr-4 text-[13px] outline-none transition-all ${inputBg}`}
+                <div className="relative aspect-video overflow-hidden rounded-2xl bg-[#17191D]">
+                  <img
+                    src={loginHero}
+                    alt="AI Video OS 预览"
+                    className="h-full w-full object-cover opacity-90"
                   />
+                  <div className="absolute inset-x-3 bottom-3 flex items-center gap-2 rounded-xl bg-black/65 px-3 py-1.5 text-[11px] text-white backdrop-blur-md">
+                    <Play className="h-3.5 w-3.5 fill-current text-[#FF7545]" aria-hidden />
+                    <span className="font-mono tabular-nums">01:24 / 03:30</span>
+                    <div className="h-1 flex-1 overflow-hidden rounded-full bg-white/25">
+                      <div className="h-full w-[42%] rounded-full bg-[#FF7545]" />
+                    </div>
+                    <Volume2 className="h-3.5 w-3.5 text-white/80" aria-hidden />
+                  </div>
                 </div>
-              )}
 
-              {message && (
-                <p
-                  className={`rounded-[10px] px-3 py-2 text-[12px] leading-relaxed ${
-                    message.ok
-                      ? isDark ? "bg-emerald-500/10 text-emerald-300" : "bg-emerald-50 text-emerald-700"
-                      : isDark ? "bg-rose-500/10 text-rose-300" : "bg-rose-50 text-rose-600"
-                  }`}
+                {/* 简化时间线与双音轨波形 */}
+                <div className="mt-2.5 grid grid-cols-4 gap-1.5">
+                  {["#1 建立环境", "#2 主角登场", "#3 高潮推进", "#4 结尾落点"].map((s, idx) => (
+                    <div
+                      key={s}
+                      className={`rounded-xl px-2 py-1.5 text-[10.5px] font-medium ${
+                        idx === 1
+                          ? "bg-[#17191D] text-white"
+                          : isDark
+                            ? "bg-white/6 text-white/75"
+                            : "bg-[#F4F3F0] text-[#4B505B]"
+                      }`}
+                    >
+                      {s}
+                    </div>
+                  ))}
+                </div>
+                <svg
+                  viewBox="0 0 360 22"
+                  preserveAspectRatio="none"
+                  aria-hidden="true"
+                  className="mt-2 h-5 w-full opacity-65"
                 >
-                  {message.text}
-                </p>
-              )}
+                  <path d="M0 11 H360" stroke="#7959F5" strokeOpacity="0.35" />
+                  {Array.from({ length: 72 }, (_, i) => {
+                    const h = 2 + ((Math.sin(i * 0.45) + 1) * 4 + (i % 3) * 1.4);
+                    return (
+                      <rect
+                        key={i}
+                        x={i * 5 + 1}
+                        y={11 - h / 2}
+                        width={2.5}
+                        height={h}
+                        rx={1}
+                        fill={i < 34 ? "#FF7545" : "#7959F5"}
+                      />
+                    );
+                  })}
+                </svg>
+              </div>
 
-              <button
-                type="submit"
-                disabled={busy}
-                className="mt-2 h-11 w-full rounded-[12px] text-[14px] font-medium transition-opacity hover:opacity-90 active:scale-[0.99] disabled:opacity-50"
-                style={{ backgroundColor: primaryBg, color: primaryFg }}
+              {/* 浮动轻量标签 */}
+              <div
+                className={`absolute top-5 -left-2 hidden rounded-2xl px-3 py-2 text-[11px] xl:block ${cardBg}`}
               >
-                {busy
-                  ? "处理中…"
-                  : mode === "login"
-                    ? "登录"
-                    : mode === "register"
-                      ? "注册"
-                      : "重设密码并进入"}
-              </button>
-            </form>
-
-            {/* 底部居中链接（还原设计图底部 Forgot your password? 位置） */}
-            <div className="mt-5 text-center">
-              {mode === "login" ? (
-                <button
-                  type="button"
-                  onClick={() => switchMode("forgot")}
-                  className={`text-[12px] transition-colors hover:underline ${mutedText}`}
-                >
-                  忘记密码？
-                </button>
-              ) : mode === "forgot" ? (
-                <button
-                  type="button"
-                  onClick={() => switchMode("login")}
-                  className={`text-[12px] transition-colors hover:underline ${mutedText}`}
-                >
-                  返回登录
-                </button>
-              ) : (
-                <span className={`text-[11px] ${mutedText}`}>
-                  {inTauri ? "注册后自动登录，凭据加密存于本机" : "浏览器预览模式"}
-                </span>
-              )}
+                <div className="flex items-center gap-1.5 font-semibold">
+                  <Sparkles className="h-3.5 w-3.5 text-[#7959F5]" aria-hidden />
+                  AI 导演
+                </div>
+                <div className={`mt-0.5 text-[10px] ${mutedText}`}>延长镜头自动顺延全轨</div>
+              </div>
+              <div
+                className={`absolute right-0 bottom-12 hidden rounded-2xl px-3 py-2 text-[11px] xl:block ${cardBg}`}
+              >
+                <div className="flex items-center gap-1.5 font-semibold">
+                  <Layers className="h-3.5 w-3.5 text-[#FF7545]" aria-hidden />
+                  世界状态引擎
+                </div>
+                <div className={`mt-0.5 text-[10px] ${mutedText}`}>连续性与音画实时体检</div>
+              </div>
             </div>
           </div>
 
-          <div className="h-2" />
-        </div>
+          {/* 底部 3 张能力概览卡 */}
+          <div className="grid grid-cols-3 gap-3">
+            {SHOWCASE_CARDS.map((c) => {
+              const Icon = c.icon;
+              return (
+                <div key={c.title} className={`rounded-2xl p-3.5 ${cardBg}`}>
+                  <div className="flex items-center gap-1.5 text-[12px] font-semibold">
+                    <Icon className="h-4 w-4 text-[#FF7545]" aria-hidden />
+                    {c.title}
+                  </div>
+                  <p className={`mt-1 text-[11px] leading-relaxed ${mutedText}`}>{c.desc}</p>
+                </div>
+              );
+            })}
+          </div>
+        </section>
       </div>
     </div>
   );

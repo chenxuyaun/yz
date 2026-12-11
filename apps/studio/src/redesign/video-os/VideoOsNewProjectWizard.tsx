@@ -1,0 +1,395 @@
+/**
+ * AI Video OS 五步新建项目向导（#new）—— 暖纸浅色版：
+ * 步骤 1~5 完成后真实调用 `planFullAutoVideoScript` 初始化剧本场次与分镜规划，落盘云章本地工程。
+ */
+import { useState } from "react";
+import {
+  ArrowLeft,
+  ArrowRight,
+  Check,
+  Clapperboard,
+  LoaderCircle,
+  Sparkles,
+} from "lucide-react";
+import { planFullAutoVideoScript } from "../nle/nle-auto-producer";
+import { createEmptyNleProject, makeNleId } from "../nle/nle-engine";
+import type { NleProjectState, NleRatio } from "../nle/nle-types";
+import { DEFAULT_VIDEO_OS_DRAFT, type VideoOsCreationDraft } from "./video-os-types";
+
+interface Props {
+  onCancel: () => void;
+  onCreateProject: (project: NleProjectState) => Promise<void>;
+  onError: (err: string) => void;
+}
+
+const STEP_LABELS = ["创作意图", "生成规划", "资源与风格", "工程参数", "确认创建"] as const;
+
+export function VideoOsNewProjectWizard({ onCancel, onCreateProject, onError }: Props) {
+  const [step, setStep] = useState(0);
+  const [draft, setDraft] = useState<VideoOsCreationDraft>(DEFAULT_VIDEO_OS_DRAFT);
+  const [creating, setCreating] = useState(false);
+
+  const handleConfirm = async () => {
+    const cleanName = draft.name.trim() || "未命名 AI 视频工程";
+    const cleanIntent = draft.intent.trim() || cleanName;
+    setCreating(true);
+    try {
+      let scenes = [
+        {
+          id: makeNleId("scene"),
+          title: "序章 · 开场建立",
+          goal: `围绕「${cleanIntent.slice(0, 28)}」建立主题钩子`,
+          location: "开场空间",
+          timeOfDay: "开篇",
+          mood: draft.mood,
+          scriptText: `【开场】\n${cleanIntent}`,
+        },
+      ];
+
+      if (draft.plan[0]) {
+        const plan = await planFullAutoVideoScript(`${cleanName}：${cleanIntent}`, {
+          ratio: draft.ratio,
+          targetShots: 4,
+        });
+        scenes = plan.shots.map((s, idx) => ({
+          id: makeNleId("scene"),
+          title: s.label || `场次 ${idx + 1}`,
+          goal: s.imagePrompt.slice(0, 60),
+          location: "预设场景",
+          timeOfDay: idx === 0 ? "开篇" : idx === plan.shots.length - 1 ? "尾声" : "推进",
+          mood: draft.mood,
+          scriptText: s.narrationText,
+        }));
+      }
+
+      const project = createEmptyNleProject(cleanName);
+      project.ratio = draft.ratio;
+      project.videoOsMeta = {
+        projectType: draft.projectType,
+        visualStyle: draft.visualStyle,
+        mood: draft.mood,
+        creationIntent: cleanIntent,
+        scenes,
+        versions: [
+          {
+            id: makeNleId("ver"),
+            name: "v1.0",
+            text: draft.plan[0] ? "AI 策划初始化多场次剧本" : "初始化空白视频工程",
+            time: "刚刚",
+          },
+        ],
+        comments: [],
+        jobs: [],
+        generated: [],
+        approved: false,
+        resolvedFindingIds: [],
+        lockedTracks: {},
+        hiddenTracks: {},
+      };
+      await onCreateProject(project);
+    } catch (err) {
+      onError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setCreating(false);
+    }
+  };
+
+  return (
+    <div className="space-y-4">
+      <div className="flex items-center justify-between">
+        <button
+          type="button"
+          onClick={onCancel}
+          className="tactile-press inline-flex items-center gap-1 rounded-xl bg-white px-3 py-1.5 text-[12px] font-medium text-ink-2 ring-1 ring-black/6 hover:text-ink"
+        >
+          <ArrowLeft className="h-3.5 w-3.5" aria-hidden />
+          返回总览
+        </button>
+        <div className="flex items-center gap-1.5">
+          {STEP_LABELS.map((label, idx) => (
+            <button
+              key={label}
+              type="button"
+              onClick={() => idx <= step && setStep(idx)}
+              className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium ${
+                idx === step
+                  ? "bg-[#17191D] text-white"
+                  : idx < step
+                    ? "bg-jade/15 text-jade"
+                    : "bg-white text-ink-3 ring-1 ring-black/6"
+              }`}
+            >
+              <span className="font-mono tabular-nums-strict">{idx + 1}</span>
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[1fr_320px]">
+        <section className="tactile-card space-y-4 rounded-[22px] bg-white p-5 ring-1 ring-black/6">
+          <div className="flex items-center gap-2.5 border-b border-black/6 pb-3">
+            <span className="grid h-9 w-9 place-items-center rounded-xl bg-[#FFF4EE] text-[#FF7545]">
+              <Clapperboard className="h-4.5 w-4.5" aria-hidden />
+            </span>
+            <div>
+              <h2 className="text-[15px] font-bold text-ink">
+                第 {step + 1} 步 · {STEP_LABELS[step]}
+              </h2>
+              <p className="text-[11.5px] text-ink-3">
+                告诉 AI 导演你的创作意图，系统将直接生成可剪辑、可导出真 MP4 的云章工程。
+              </p>
+            </div>
+          </div>
+
+          {step === 0 && (
+            <div className="space-y-3.5 text-[12px]">
+              <label className="block space-y-1">
+                <span className="font-medium text-ink">项目名称 *</span>
+                <input
+                  value={draft.name}
+                  onChange={(e) => setDraft({ ...draft, name: e.target.value })}
+                  placeholder="例如：黑夜微光 · 城市人物短片"
+                  className="tactile-input w-full rounded-xl bg-paper-2 px-3 py-2 text-ink"
+                />
+              </label>
+
+              <div className="space-y-1">
+                <span className="font-medium text-ink">项目类型</span>
+                <div className="flex flex-wrap gap-1.5">
+                  {["剧情短片", "广告片", "品牌宣传片", "产品视频", "纪录片"].map((t) => (
+                    <button
+                      key={t}
+                      type="button"
+                      onClick={() => setDraft({ ...draft, projectType: t })}
+                      className={`tactile-press rounded-xl px-3 py-1.5 text-[11.5px] font-medium ${
+                        draft.projectType === t
+                          ? "bg-[#17191D] text-white"
+                          : "bg-paper-2 text-ink-2 hover:text-ink"
+                      }`}
+                    >
+                      {t}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <label className="block space-y-1">
+                <div className="flex items-center justify-between">
+                  <span className="font-medium text-ink">创作概念 / 核心创意 *</span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setDraft((d) => ({
+                        ...d,
+                        intent:
+                          (d.intent ? `${d.intent}\n` : "") +
+                          "视觉情绪对比强烈，先抑后扬，结尾留白。",
+                      }))
+                    }
+                    className="inline-flex items-center gap-1 text-[11px] text-[#FF7545] hover:underline"
+                  >
+                    <Sparkles className="h-3 w-3" /> 补充导演约束
+                  </button>
+                </div>
+                <textarea
+                  rows={4}
+                  value={draft.intent}
+                  onChange={(e) => setDraft({ ...draft, intent: e.target.value })}
+                  placeholder="描述你的故事主线、镜头节奏、视觉风格与核心情绪…"
+                  className="tactile-input w-full resize-none rounded-xl bg-paper-2 p-3 text-ink"
+                />
+              </label>
+            </div>
+          )}
+
+          {step === 1 && (
+            <div className="space-y-2.5 text-[12px]">
+              {["自动规划分场剧本（真实调用 LLM）", "初始化故事板节奏结构", "自动接入项目资产目录", "准备多轨时间线草稿"].map(
+                (label, idx) => (
+                  <label
+                    key={label}
+                    className="flex cursor-pointer items-center justify-between rounded-xl bg-paper-2 px-3.5 py-2.5"
+                  >
+                    <span className="font-medium text-ink">{label}</span>
+                    <input
+                      type="checkbox"
+                      checked={draft.plan[idx]}
+                      onChange={() =>
+                        setDraft((d) => {
+                          const next = [...d.plan] as [boolean, boolean, boolean, boolean];
+                          next[idx] = !next[idx];
+                          return { ...d, plan: next };
+                        })
+                      }
+                      className="accent-[#17191D]"
+                    />
+                  </label>
+                ),
+              )}
+            </div>
+          )}
+
+          {step === 2 && (
+            <div className="space-y-3 text-[12px]">
+              <div className="space-y-1">
+                <span className="font-medium text-ink">视觉风格</span>
+                <div className="grid grid-cols-3 gap-2">
+                  {["电影质感", "科幻未来", "暖调纪实", "唯美国风", "赛博光影", "极简商业"].map((s) => (
+                    <button
+                      key={s}
+                      type="button"
+                      onClick={() => setDraft({ ...draft, visualStyle: s })}
+                      className={`tactile-press rounded-xl py-2 text-[11.5px] font-medium ${
+                        draft.visualStyle === s
+                          ? "bg-[#17191D] text-white"
+                          : "bg-paper-2 text-ink-2 hover:text-ink"
+                      }`}
+                    >
+                      {s}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                <span className="font-medium text-ink">创作氛围</span>
+                <div className="flex flex-wrap gap-1.5">
+                  {["史诗", "温暖", "悬疑", "励志", "冷峻"].map((m) => (
+                    <button
+                      key={m}
+                      type="button"
+                      onClick={() => setDraft({ ...draft, mood: m })}
+                      className={`tactile-press rounded-xl px-3 py-1.5 text-[11.5px] ${
+                        draft.mood === m
+                          ? "bg-[#FF7545] font-medium text-white"
+                          : "bg-paper-2 text-ink-2 hover:text-ink"
+                      }`}
+                    >
+                      {m}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {step === 3 && (
+            <div className="space-y-3 text-[12px]">
+              <div className="space-y-1">
+                <span className="font-medium text-ink">默认成片画幅</span>
+                <div className="grid grid-cols-3 gap-2">
+                  {(["16:9", "9:16", "1:1"] as NleRatio[]).map((r) => (
+                    <button
+                      key={r}
+                      type="button"
+                      onClick={() => setDraft({ ...draft, ratio: r })}
+                      className={`tactile-press rounded-xl py-2 font-mono text-[12px] font-semibold ${
+                        draft.ratio === r
+                          ? "bg-[#17191D] text-white"
+                          : "bg-paper-2 text-ink-2"
+                      }`}
+                    >
+                      {r}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="space-y-1">
+                <span className="font-medium text-ink">目标时长参考</span>
+                <div className="flex flex-wrap gap-1.5">
+                  {["00:30", "01:00", "03:00", "05:00"].map((dur) => (
+                    <button
+                      key={dur}
+                      type="button"
+                      onClick={() => setDraft({ ...draft, duration: dur })}
+                      className={`tactile-press rounded-xl px-3 py-1.5 font-mono text-[11.5px] ${
+                        draft.duration === dur
+                          ? "bg-[#17191D] text-white"
+                          : "bg-paper-2 text-ink-2"
+                      }`}
+                    >
+                      {dur}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {step === 4 && (
+            <div className="space-y-2 rounded-2xl bg-paper-2 p-3.5 text-[12px]">
+              {[
+                ["项目名称", draft.name.trim() || "未命名 AI 视频工程"],
+                ["项目类型", draft.projectType],
+                ["视觉风格", `${draft.visualStyle} · ${draft.mood}`],
+                ["画幅比例", draft.ratio],
+                ["AI 自动拆场", draft.plan[0] ? "开启（创建时生成初始剧本）" : "关闭"],
+              ].map(([k, v]) => (
+                <div key={k} className="flex justify-between border-b border-black/5 pb-1.5 last:border-0 last:pb-0">
+                  <span className="text-ink-3">{k}</span>
+                  <span className="font-medium text-ink">{v}</span>
+                </div>
+              ))}
+            </div>
+          )}
+
+          <div className="flex items-center justify-between pt-2">
+            <button
+              type="button"
+              onClick={() => (step > 0 ? setStep(step - 1) : onCancel())}
+              className="tactile-press rounded-xl bg-paper-2 px-4 py-2 text-[12px] font-medium text-ink-2 hover:text-ink"
+            >
+              {step > 0 ? "上一步" : "取消"}
+            </button>
+            {step < 4 ? (
+              <button
+                type="button"
+                onClick={() => {
+                  if (step === 0 && !draft.name.trim()) {
+                    onError("请先填写项目名称");
+                    return;
+                  }
+                  setStep(step + 1);
+                }}
+                className="tactile-press inline-flex items-center gap-1 rounded-xl bg-[#17191D] px-4 py-2 text-[12px] font-semibold text-white"
+              >
+                下一步 <ArrowRight className="h-3.5 w-3.5" aria-hidden />
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={creating}
+                onClick={() => void handleConfirm()}
+                className="tactile-press inline-flex items-center gap-1.5 rounded-xl bg-[#FF7545] px-5 py-2 text-[12px] font-semibold text-white shadow-sm disabled:opacity-50"
+              >
+                {creating ? (
+                  <LoaderCircle className="h-3.5 w-3.5 animate-spin" aria-hidden />
+                ) : (
+                  <Check className="h-3.5 w-3.5" aria-hidden />
+                )}
+                {creating ? "正在创建并策划..." : "确认创建工程"}
+              </button>
+            )}
+          </div>
+        </section>
+
+        <aside className="tactile-card space-y-3 rounded-[22px] bg-white p-4 ring-1 ring-black/6">
+          <h3 className="text-[12.5px] font-semibold text-ink">工程预览摘要</h3>
+          <div className="rounded-xl bg-paper-2 p-3 text-[11.5px]">
+            <div className="font-semibold text-ink">{draft.name.trim() || "未命名作品"}</div>
+            <div className="mt-1 text-ink-3">
+              {draft.projectType} · {draft.ratio} · {draft.visualStyle}
+            </div>
+            {draft.intent && (
+              <p className="mt-2 line-clamp-4 text-[11px] leading-relaxed text-ink-2">{draft.intent}</p>
+            )}
+          </div>
+          <div className="text-[11px] leading-relaxed text-ink-3">
+            创建后将自动保存到云章本地工程数据库，可在「AI 导演工作台」「创意剧本」「镜头生成」「时间线」「质量审查」间实时联动。
+          </div>
+        </aside>
+      </div>
+    </div>
+  );
+}

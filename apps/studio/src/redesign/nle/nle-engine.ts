@@ -22,6 +22,8 @@ import {
   type NleTransitionKind,
   type NleVideoClip,
   type NleVoiceWord,
+  type VideoOsProjectMeta,
+  type VideoOsScene,
 } from "./nle-types";
 
 const MIN_CLIP_SEC = 0.2;
@@ -1221,4 +1223,147 @@ export function auditNleTimelineHealth(state: NleProjectState): NleHealthFinding
   });
 
   return findings;
+}
+
+/**
+ * 为任意 NleProjectState（含图文工坊转换工程或新建空白工程）补全 AI Video OS v2.2 结构化世界观与分场元数据。
+ */
+export function ensureVideoOsMeta(state: NleProjectState): VideoOsProjectMeta {
+  const existing = state.videoOsMeta;
+  if (existing && Array.isArray(existing.scenes) && existing.scenes.length > 0) {
+    return {
+      ...existing,
+      versions: Array.isArray(existing.versions) ? existing.versions : [],
+      comments: Array.isArray(existing.comments) ? existing.comments : [],
+      jobs: Array.isArray(existing.jobs) ? existing.jobs : [],
+      generated: Array.isArray(existing.generated) ? existing.generated : [],
+      resolvedFindingIds: Array.isArray(existing.resolvedFindingIds) ? existing.resolvedFindingIds : [],
+      lockedTracks: existing.lockedTracks ?? {},
+      hiddenTracks: existing.hiddenTracks ?? {},
+    };
+  }
+
+  const scenes: VideoOsScene[] = [];
+  if (state.videoTrack.length > 0) {
+    const groupSize = Math.max(1, Math.ceil(state.videoTrack.length / 3));
+    for (let i = 0; i < state.videoTrack.length; i += groupSize) {
+      const idx = scenes.length;
+      const slice = state.videoTrack.slice(i, i + groupSize);
+      const { slots } = computeV1TimelineLayout(state.videoTrack);
+      const sStart = slots[i]?.timelineStart ?? 0;
+      const sEnd = slots[Math.min(slots.length - 1, i + slice.length - 1)]?.timelineEnd ?? sStart + 4;
+      const matchingSubs = state.subtitleTrack
+        .filter((c) => c.end >= sStart && c.start <= sEnd)
+        .map((c) => c.text)
+        .join("\n");
+      scenes.push({
+        id: makeNleId("scene"),
+        title: slice[0]?.label || `场次 ${idx + 1}`,
+        goal: idx === 0 ? "建立开场基调与核心问题" : idx === 1 ? "展开核心过程与视觉证据" : "收束结论与行动落点",
+        location: "主视觉场景",
+        timeOfDay: "日间 / 室景",
+        mood: idx === 0 ? "吸引" : idx === 1 ? "推进" : "共鸣",
+        scriptText: matchingSubs || `【第 ${idx + 1} 场】\n围绕「${slice.map((c) => c.label).join(" / ")}」展开画面叙事。`,
+      });
+    }
+  } else {
+    scenes.push(
+      {
+        id: makeNleId("scene"),
+        title: "开场 · 建立意图",
+        goal: "抛出核心主题与视觉钩子",
+        location: "主视觉空间",
+        timeOfDay: "开篇",
+        mood: "专注",
+        scriptText: "【开场】\n明确第一句钩子与主体画面调度。",
+      },
+      {
+        id: makeNleId("scene"),
+        title: "中段 · 展开推进",
+        goal: "通过镜头序列推高节奏与信息密度",
+        location: "核心场域",
+        timeOfDay: "中段",
+        mood: "推进",
+        scriptText: "【中段】\n承接主体动作与旁白阐释。",
+      },
+      {
+        id: makeNleId("scene"),
+        title: "收束 · 情感落点",
+        goal: "留白并给出记忆点与结尾收束",
+        location: "收束场景",
+        timeOfDay: "尾声",
+        mood: "余韵",
+        scriptText: "【结尾】\n点明核心观点，配合配乐收尾。",
+      },
+    );
+  }
+
+  return {
+    projectType: existing?.projectType || "视频短片",
+    visualStyle: existing?.visualStyle || "现代纪实",
+    mood: existing?.mood || "专注",
+    creationIntent: existing?.creationIntent || state.title,
+    scenes,
+    versions: existing?.versions?.length
+      ? existing.versions
+      : [{ id: makeNleId("ver"), name: "v1.0", text: "初始化多轨制作工程", time: "刚刚" }],
+    comments: existing?.comments ?? [],
+    jobs: existing?.jobs ?? [],
+    generated: existing?.generated ?? [],
+    approved: existing?.approved ?? false,
+    resolvedFindingIds: existing?.resolvedFindingIds ?? [],
+    lockedTracks: existing?.lockedTracks ?? {},
+    hiddenTracks: existing?.hiddenTracks ?? {},
+  };
+}
+
+export function withVideoOsVersion(state: NleProjectState, actionNote: string): NleProjectState {
+  const meta = ensureVideoOsMeta(state);
+  const nextIdx = meta.versions.length;
+  const entry = {
+    id: makeNleId("ver"),
+    name: `v1.${nextIdx}`,
+    text: actionNote,
+    time: new Date().toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" }),
+  };
+  return {
+    ...state,
+    videoOsMeta: {
+      ...meta,
+      versions: [entry, ...meta.versions].slice(0, 24),
+    },
+  };
+}
+
+export function computeVideoOsWorldStatus(state: NleProjectState) {
+  const meta = ensureVideoOsMeta(state);
+  const { totalDurationSec } = computeV1TimelineLayout(state.videoTrack);
+  const allFindings = auditNleTimelineHealth(state);
+  const resolvedSet = new Set(meta.resolvedFindingIds);
+  const unresolvedFindings = allFindings.filter((f) => !resolvedSet.has(f.id));
+  const blockers = unresolvedFindings.filter((f) => f.severity === "blocker").length;
+  const warns = unresolvedFindings.filter((f) => f.severity === "warn").length;
+
+  const filledScenes = meta.scenes.filter((s) => s.scriptText.trim().length > 0).length;
+  const storyScore = Math.round((filledScenes / Math.max(1, meta.scenes.length)) * 100);
+  const visualScore =
+    state.videoTrack.length > 0
+      ? Math.max(60, 100 - state.videoTrack.filter((c) => c.fit === "contain").length * 8)
+      : 45;
+  const audioScore =
+    state.voiceoverTrack.length > 0 || state.bgmTrack.length > 0
+      ? Math.max(65, 98 - (unresolvedFindings.some((f) => f.code === "av_duration_mismatch") ? 14 : 0))
+      : 60;
+  const continuityScore = Math.max(25, 100 - blockers * 28 - warns * 9);
+
+  return {
+    meta,
+    totalDurationSec,
+    storyScore,
+    visualScore,
+    audioScore,
+    continuityScore,
+    allFindings,
+    unresolvedFindings,
+  };
 }

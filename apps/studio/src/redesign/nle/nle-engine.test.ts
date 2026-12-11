@@ -7,9 +7,11 @@ import {
   computeAudioEnvelopeGain,
   computeTotalProjectDuration,
   computeV1TimelineLayout,
+  computeVideoOsWorldStatus,
   createEmptyNleProject,
   createTextOverlayClip,
   duplicateSelectionInProject,
+  ensureVideoOsMeta,
   extendOrTrimV1ClipWithRipple,
   extractAudioFromVideoClip,
   auditNleTimelineHealth,
@@ -26,6 +28,7 @@ import {
   splitOverlayClipAtTimelineTime,
   splitSubtitleCueAtTimelineTime,
   splitV1ClipAtTimelineTime,
+  withVideoOsVersion,
 } from "./nle-engine";
 import type { NleMediaAsset, NleVideoClip } from "./nle-types";
 
@@ -399,5 +402,25 @@ describe("nle-engine multi-track & transcript-coupled editing", () => {
     const findings = auditNleTimelineHealth(st);
     expect(findings.some((f) => f.code === "contain_black_bars")).toBe(true);
     expect(findings.some((f) => f.code === "av_duration_mismatch")).toBe(true);
+  });
+
+  it("synthesizes AI Video OS scenes, versions, and real WorldState status metrics", () => {
+    let st = createEmptyNleProject("星河短片");
+    st.ratio = "16:9";
+    st.videoTrack = [
+      makeClip({ id: "v1", label: "废墟推进", sourceStart: 0, sourceEnd: 4 }),
+      makeClip({ id: "v2", label: "异星登场", sourceStart: 0, sourceEnd: 5 }),
+    ];
+    st.subtitleTrack = [
+      { id: "s1", start: 0.2, end: 3.5, text: "昔日城市已被时间吞没。" },
+      { id: "s2", start: 4.2, end: 8.5, text: "我们必须向更远的地方出发。" },
+    ];
+    st = withVideoOsVersion(st, "完成初版拆镜");
+    const status = computeVideoOsWorldStatus(st);
+    expect(status.meta.scenes.length).toBeGreaterThanOrEqual(2);
+    expect(status.meta.versions[0].name).toBe("v1.1");
+    expect(status.storyScore).toBe(100);
+    expect(status.continuityScore).toBeGreaterThanOrEqual(90);
+    expect(ensureVideoOsMeta(st).scenes[0].scriptText).toContain("昔日城市");
   });
 });

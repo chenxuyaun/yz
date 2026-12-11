@@ -326,7 +326,7 @@ function mapRatioForImageJob(ratio: NleRatio): string {
   return "9:16";
 }
 
-async function generateShotImageViaJobs(
+export async function generateShotImageViaJobs(
   prompt: string,
   ratio: NleRatio,
   signal?: AbortSignal,
