@@ -104,9 +104,15 @@ pub struct NleVideoClipInput {
     pub speed: f64,
     #[serde(default = "default_one")]
     pub volume: f64,
-    /// "cover" | "contain"
+    /// "cover" | "contain" | "blur_fill"
     #[serde(default = "default_cover")]
     pub fit: String,
+    #[serde(default)]
+    pub scale: Option<f64>,
+    #[serde(default)]
+    pub offset_x: Option<f64>,
+    #[serde(default)]
+    pub offset_y: Option<f64>,
     /// 静态图运镜："none" | "zoom_in" | "zoom_out" | "pan_left" | "pan_right"
     #[serde(default)]
     pub motion_preset: Option<String>,
@@ -1232,6 +1238,74 @@ fn clip_color_filter_chain(clip: &NleVideoClipInput) -> String {
     }
 }
 
+fn build_clip_spatial_stage(
+    in_tag: &str,
+    idx: usize,
+    clip: &NleVideoClipInput,
+    width: u32,
+    height: u32,
+    parts: &mut Vec<String>,
+) -> String {
+    let scale_fac = clip.scale.unwrap_or(1.0).clamp(0.5, 2.5);
+    let ox_pct = clip.offset_x.unwrap_or(0.0).clamp(-0.5, 0.5);
+    let oy_pct = clip.offset_y.unwrap_or(0.0).clamp(-0.5, 0.5);
+    let has_transform =
+        (scale_fac - 1.0).abs() > 0.01 || ox_pct.abs() > 0.005 || oy_pct.abs() > 0.005;
+
+    let is_blur = clip.fit == "blur_fill";
+    let is_contain = clip.fit == "contain";
+
+    if !is_blur && !has_transform {
+        let ratio_mode = if is_contain { "decrease" } else { "increase" };
+        let fit_chain = if is_contain {
+            format!("pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:color=0x111318")
+        } else {
+            format!("crop={width}:{height}")
+        };
+        let out_tag = format!("[fit{idx}]");
+        parts.push(format!(
+            "{in_tag}scale={width}:{height}:force_original_aspect_ratio={ratio_mode}:flags=lanczos,{fit_chain},setsar=1{out_tag}"
+        ));
+        return out_tag;
+    }
+
+    let bg_tag = format!("[bgraw{idx}]");
+    let fg_tag = format!("[fgraw{idx}]");
+    parts.push(format!("{in_tag}split=2{bg_tag}{fg_tag}"));
+
+    let bg_ready = format!("[bgb{idx}]");
+    if is_blur {
+        let blur_r = (width.min(height) / 18).clamp(4, 24);
+        parts.push(format!(
+            "{bg_tag}scale={width}:{height}:force_original_aspect_ratio=increase:flags=lanczos,crop={width}:{height},boxblur={blur_r}:3,eq=brightness=-0.08,setsar=1{bg_ready}"
+        ));
+    } else {
+        parts.push(format!(
+            "{bg_tag}scale={width}:{height}:force_original_aspect_ratio=increase:flags=lanczos,crop={width}:{height},drawbox=x=0:y=0:w=iw:h=ih:color=0x111318:t=fill,setsar=1{bg_ready}"
+        ));
+    }
+
+    let fg_w = (((width as f64 * scale_fac).round() as u32).max(16).min(width * 3)) & !1;
+    let fg_h = (((height as f64 * scale_fac).round() as u32).max(16).min(height * 3)) & !1;
+    let fg_ratio_mode = if is_blur || is_contain {
+        "decrease"
+    } else {
+        "increase"
+    };
+    let fg_ready = format!("[fgs{idx}]");
+    parts.push(format!(
+        "{fg_tag}scale={fg_w}:{fg_h}:force_original_aspect_ratio={fg_ratio_mode}:flags=lanczos,setsar=1{fg_ready}"
+    ));
+
+    let ox_px = (ox_pct * width as f64).round();
+    let oy_px = (oy_pct * height as f64).round();
+    let out_tag = format!("[fit{idx}]");
+    parts.push(format!(
+        "{bg_ready}{fg_ready}overlay=(W-w)/2+({ox_px:.0}):(H-h)/2+({oy_px:.0}){out_tag}"
+    ));
+    out_tag
+}
+
 /// 生成多轨 NLE FFmpeg `filter_complex` 与预期成片总时长。
 pub fn build_nle_filter_graph(
     req: &NleRenderRequest,
@@ -1255,16 +1329,18 @@ pub fn build_nle_filter_graph(
         let out_dur = if is_img { raw_span } else { raw_span / speed };
         out_durations.push(out_dur);
 
-        let ratio_mode = if clip.fit == "contain" { "decrease" } else { "increase" };
-        let fit_chain = if clip.fit == "contain" {
-            format!("pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:color=0x111318")
-        } else {
-            format!("crop={width}:{height}")
-        };
         let eq_chain = clip_color_filter_chain(clip);
 
         if is_img {
             let frames = ((out_dur * fps as f64).round() as u32).max(1);
+            let fit_tag = build_clip_spatial_stage(
+                &format!("[{input_idx}:v]"),
+                idx,
+                clip,
+                width,
+                height,
+                &mut parts,
+            );
             if has_image_motion(clip) {
                 let motion_filter = match clip.motion_preset.as_deref().unwrap_or("none") {
                     "zoom_in" => format!(
@@ -1281,21 +1357,33 @@ pub fn build_nle_filter_graph(
                     ),
                 };
                 parts.push(format!(
-                    "[{input_idx}:v]scale={width}:{height}:force_original_aspect_ratio={ratio_mode}:flags=lanczos,{fit_chain},{motion_filter}{eq_chain},setsar=1,settb=1/90000,format=yuv420p[v{idx}]"
+                    "{fit_tag}{motion_filter}{eq_chain},setsar=1,settb=1/90000,format=yuv420p[v{idx}]"
                 ));
             } else {
                 parts.push(format!(
-                    "[{input_idx}:v]scale={width}:{height}:force_original_aspect_ratio={ratio_mode}:flags=lanczos,{fit_chain}{eq_chain},setsar=1,fps={fps},settb=1/90000,format=yuv420p[v{idx}]"
+                    "{fit_tag}fps={fps}{eq_chain},setsar=1,settb=1/90000,format=yuv420p[v{idx}]"
                 ));
             }
             parts.push(format!(
                 "anullsrc=channel_layout=stereo:sample_rate=48000,atrim=duration={out_dur:.3}[a{idx}]"
             ));
         } else {
+            let trim_tag = format!("[vtrim{idx}]");
             parts.push(format!(
-                "[{input_idx}:v]trim=start={:.3}:end={:.3},setpts=(PTS-STARTPTS)/{speed:.4},scale={width}:{height}:force_original_aspect_ratio={ratio_mode}:flags=lanczos,{fit_chain}{eq_chain},setsar=1,fps={fps},settb=1/90000,format=yuv420p[v{idx}]",
+                "[{input_idx}:v]trim=start={:.3}:end={:.3},setpts=(PTS-STARTPTS)/{speed:.4}{trim_tag}",
                 clip.source_start.max(0.0),
                 clip.source_end.max(clip.source_start + 0.1),
+            ));
+            let fit_tag = build_clip_spatial_stage(
+                &trim_tag,
+                idx,
+                clip,
+                width,
+                height,
+                &mut parts,
+            );
+            parts.push(format!(
+                "{fit_tag}fps={fps}{eq_chain},setsar=1,settb=1/90000,format=yuv420p[v{idx}]"
             ));
             if clip_has_audio.get(idx).copied().unwrap_or(false) && clip.volume > 0.005 {
                 let vol = clip.volume.clamp(0.0, 2.0);
@@ -2344,6 +2432,90 @@ mod tests {
         let v_dur: f64 = String::from_utf8_lossy(&v_out.stdout).trim().parse().unwrap_or(0.0);
         assert!((v_dur - 6.1).abs() < 0.45, "video stream truncated! got {v_dur}s");
         assert!(tmp.join("nle.log").is_file());
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn renders_blur_fill_and_canvas_transform_with_ffmpeg() {
+        let Ok(ffmpeg) = ffmpeg_path() else {
+            return;
+        };
+        let tmp = std::env::temp_dir().join(format!("yc-nle-blur-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&tmp).unwrap();
+        let data = UserData::at(tmp.clone());
+
+        let land_vid = tmp.join("land.mp4");
+        let land_img = tmp.join("land.png");
+        let st_v = run_hidden_cmd(&ffmpeg)
+            .args([
+                "-y", "-hide_banner", "-loglevel", "error",
+                "-f", "lavfi", "-i", "color=c=teal:s=640x360:r=24:d=2.0",
+                "-c:v", "libx264", "-pix_fmt", "yuv420p",
+            ])
+            .arg(&land_vid)
+            .status()
+            .unwrap();
+        assert!(st_v.success());
+
+        let st_i = run_hidden_cmd(&ffmpeg)
+            .args([
+                "-y", "-hide_banner", "-loglevel", "error",
+                "-f", "lavfi", "-i", "color=c=coral:s=640x360:d=1",
+                "-frames:v", "1",
+            ])
+            .arg(&land_img)
+            .status()
+            .unwrap();
+        assert!(st_i.success());
+
+        let req = NleRenderRequest {
+            clips: vec![
+                NleVideoClipInput {
+                    source_path: land_vid.to_string_lossy().to_string(),
+                    media_type: "video".to_owned(),
+                    source_start: 0.0,
+                    source_end: 1.8,
+                    speed: 1.0,
+                    volume: 1.0,
+                    fit: "blur_fill".to_owned(),
+                    scale: Some(0.92),
+                    offset_x: Some(0.04),
+                    offset_y: Some(-0.03),
+                    transition_after: "dissolve".to_owned(),
+                    transition_duration: 0.4,
+                    ..Default::default()
+                },
+                NleVideoClipInput {
+                    source_path: land_img.to_string_lossy().to_string(),
+                    media_type: "image".to_owned(),
+                    source_start: 0.0,
+                    source_end: 1.8,
+                    speed: 1.0,
+                    volume: 1.0,
+                    fit: "blur_fill".to_owned(),
+                    motion_preset: Some("zoom_in".to_owned()),
+                    transition_after: "none".to_owned(),
+                    transition_duration: 0.0,
+                    ..Default::default()
+                },
+            ],
+            subtitles: vec![],
+            subtitle_mode: "none".to_owned(),
+            subtitle_preset: "douyin".to_owned(),
+            voiceover_clips: vec![],
+            bgm_clips: vec![],
+            overlays: vec![],
+            ratio: "9:16".to_owned(),
+            fps: Some(24),
+            output_name: Some("test-blur-fill".to_owned()),
+        };
+
+        let result = nle_render_video(&data, &req, None).expect("blur_fill render ok");
+        assert!(result.verified);
+        assert_eq!(result.width, 720);
+        assert_eq!(result.height, 1280);
+        assert!((result.actual_duration_sec - 3.2).abs() < 0.45, "got {}", result.actual_duration_sec);
 
         let _ = std::fs::remove_dir_all(&tmp);
     }

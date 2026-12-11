@@ -11,6 +11,7 @@ import {
   Film,
   Layers,
   Magnet,
+  MessageSquarePlus,
   Mic,
   Music2,
   Redo2,
@@ -29,6 +30,7 @@ import {
 import {
   NLE_TRANSITIONS,
   type NleAudioClip,
+  type NleDirectorContextAnchor,
   type NleOverlayClip,
   type NleProjectState,
   type NleSelection,
@@ -83,6 +85,7 @@ interface Props {
   onDeleteSelected: () => void;
   onUndo: () => void;
   onRedo: () => void;
+  onAddToDirectorChat?: (anchor: NleDirectorContextAnchor) => void;
   onReorderV1: (fromIdx: number, toIdx: number) => void;
   onBeginDragHistory: () => void;
   onPreviewUpdateVideo: (id: string, patch: Partial<NleVideoClip>) => void;
@@ -142,6 +145,7 @@ export function NleMultiTrackTimeline({
   onDeleteSelected,
   onUndo,
   onRedo,
+  onAddToDirectorChat,
   onReorderV1,
   onBeginDragHistory,
   onPreviewUpdateVideo,
@@ -274,6 +278,68 @@ export function NleMultiTrackTimeline({
     ticks.push(s);
   }
 
+  const buildDirectorAnchor = (): NleDirectorContextAnchor => {
+    if (selection?.kind === "video") {
+      const slot = v1Slots.find((s) => s.clip.id === selection.id);
+      if (slot) {
+        return {
+          id: `anc-${Date.now().toString(36)}`,
+          kind: "video",
+          targetId: slot.clip.id,
+          label: `#${slot.index + 1} ${slot.clip.label}`,
+          startSec: slot.timelineStart,
+          endSec: slot.timelineEnd,
+        };
+      }
+    }
+    if (selection?.kind === "overlay") {
+      const ov = (state.overlayTrack ?? []).find((o) => o.id === selection.id);
+      if (ov) {
+        return {
+          id: `anc-${Date.now().toString(36)}`,
+          kind: "overlay",
+          targetId: ov.id,
+          label: ov.text || ov.label,
+          startSec: ov.timelineStart,
+          endSec: ov.timelineStart + ov.durationSec,
+        };
+      }
+    }
+    if (selection?.kind === "subtitle") {
+      const sub = state.subtitleTrack.find((c) => c.id === selection.id);
+      if (sub) {
+        return {
+          id: `anc-${Date.now().toString(36)}`,
+          kind: "subtitle",
+          targetId: sub.id,
+          label: `字幕「${sub.text.slice(0, 10)}」`,
+          startSec: sub.start,
+          endSec: sub.end,
+        };
+      }
+    }
+    if (selection?.kind === "voiceover" || selection?.kind === "bgm") {
+      const list = selection.kind === "voiceover" ? state.voiceoverTrack : state.bgmTrack;
+      const aud = list.find((c) => c.id === selection.id);
+      if (aud) {
+        return {
+          id: `anc-${Date.now().toString(36)}`,
+          kind: selection.kind,
+          targetId: aud.id,
+          label: aud.label,
+          startSec: aud.timelineStart,
+          endSec: aud.timelineStart + (aud.sourceEnd - aud.sourceStart),
+        };
+      }
+    }
+    return {
+      id: `anc-${Date.now().toString(36)}`,
+      kind: "time",
+      label: "播放头时间点",
+      startSec: Math.round(currentTime * 100) / 100,
+    };
+  };
+
   return (
     <section className="tactile-card flex h-[304px] shrink-0 flex-col overflow-hidden rounded-[20px]">
       {/* 1. 时间线工具条 */}
@@ -328,6 +394,18 @@ export function NleMultiTrackTimeline({
             <Magnet className="h-3.5 w-3.5" aria-hidden />
             吸附
           </button>
+
+          {onAddToDirectorChat && (
+            <button
+              type="button"
+              onClick={() => onAddToDirectorChat(buildDirectorAnchor())}
+              title="将当前选中镜头或播放头时间点引用到 AI 导演对话 (Add to Chat)"
+              className="tactile-press inline-flex items-center gap-1 rounded-xl bg-[#FFF4EE] px-2.5 py-1 text-[11.5px] font-medium text-[#D95525] ring-1 ring-[#FF7545]/25 hover:bg-[#FFE9DD]"
+            >
+              <MessageSquarePlus className="h-3.5 w-3.5" aria-hidden />
+              引用到导演
+            </button>
+          )}
 
           <div className="ml-1 flex items-center gap-0.5 rounded-xl bg-paper-2 p-0.5">
             <button

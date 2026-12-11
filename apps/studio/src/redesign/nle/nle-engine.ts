@@ -6,11 +6,15 @@ import type { VideoProjectRecord } from "../../core/works/work-adapters";
 import {
   NLE_TEXT_OVERLAY_TEMPLATES,
   type NleAudioClip,
+  type NleDirectorToolImpact,
   type NleEditableSnapshot,
+  type NleFitMode,
+  type NleHealthFinding,
   type NleHistoryStack,
   type NleMediaAsset,
   type NleOverlayClip,
   type NleProjectState,
+  type NleRatio,
   type NleSelection,
   type NleSubtitleCue,
   type NleTextOverlayStyle,
@@ -25,6 +29,21 @@ const ROUND3 = (n: number) => Math.round(n * 1000) / 1000;
 
 export function makeNleId(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+}
+
+export function recommendedFitForAsset(
+  ratio: NleRatio,
+  width?: number | null,
+  height?: number | null,
+): NleFitMode {
+  if (!width || !height || width <= 0 || height <= 0) {
+    return ratio === "9:16" || ratio === "1:1" ? "blur_fill" : "cover";
+  }
+  const srcRatio = width / height;
+  const targetRatio =
+    ratio === "9:16" ? 9 / 16 : ratio === "1:1" ? 1 : 16 / 9;
+  if (ratio === "source") return "cover";
+  return Math.abs(srcRatio - targetRatio) > 0.25 ? "blur_fill" : "cover";
 }
 
 export function createEmptyNleProject(title = "新多轨剪辑工程"): NleProjectState {
@@ -373,7 +392,7 @@ export function appendAssetToState(
     sourceDuration: ROUND3(dur),
     speed: 1.0,
     volume: 1.0,
-    fit: "cover",
+    fit: recommendedFitForAsset(state.ratio, asset.width, asset.height),
     transitionAfter: "none",
     transitionDuration: 0.5,
     hasAudio: asset.hasAudio,
@@ -819,7 +838,7 @@ export function serializeNleProjectToVideoRecord(
     ratio: state.ratio === "source" ? "16:9" : state.ratio,
     motion: "none",
     transition: state.videoTrack[0]?.transitionAfter ?? "none",
-    fit: "cover",
+    fit: state.videoTrack[0]?.fit ?? "cover",
     clipDuration: ROUND3(totalDurationSec),
     fps: state.fps || 30,
     transitionDuration: 0.5,
@@ -912,7 +931,7 @@ export function hydrateNleProjectFromVideoRecord(
     sourceDuration: totalDur,
     speed: 1,
     volume: 1,
-    fit: "cover",
+    fit: recommendedFitForAsset(legacy?.ratio ?? "16:9", asset.width, asset.height),
     transitionAfter: "none",
     transitionDuration: 0.5,
     hasAudio: probe?.hasAudio ?? true,
@@ -938,4 +957,268 @@ export function hydrateNleProjectFromVideoRecord(
     subtitleTrack,
     lastRender: legacy?.lastRender ?? null,
   };
+}
+
+function shiftSubtitlesFromAnchor(
+  cues: readonly NleSubtitleCue[],
+  anchorSec: number,
+  deltaSec: number,
+): { next: NleSubtitleCue[]; count: number } {
+  if (Math.abs(deltaSec) < 0.005) return { next: [...cues], count: 0 };
+  let count = 0;
+  const next = cues.map((c) => {
+    if (c.start < anchorSec - 0.05) return c;
+    count += 1;
+    const ns = ROUND3(Math.max(0, c.start + deltaSec));
+    const ne = ROUND3(Math.max(ns + 0.1, c.end + deltaSec));
+    return {
+      ...c,
+      start: ns,
+      end: ne,
+      words: c.words
+        ? c.words.map((w) => {
+            const ws = ROUND3(Math.max(0, w.start + deltaSec));
+            return {
+              ...w,
+              start: ws,
+              end: ROUND3(Math.max(ws + 0.04, w.end + deltaSec)),
+            };
+          })
+        : undefined,
+    };
+  });
+  return { next, count };
+}
+
+function shiftTimedClipsFromAnchor<T extends { timelineStart: number }>(
+  clips: readonly T[],
+  anchorSec: number,
+  deltaSec: number,
+  shouldShift?: (clip: T) => boolean,
+): { next: T[]; count: number } {
+  if (Math.abs(deltaSec) < 0.005) return { next: [...clips], count: 0 };
+  let count = 0;
+  const next = clips.map((c) => {
+    if (c.timelineStart < anchorSec - 0.05 || (shouldShift && !shouldShift(c))) {
+      return c;
+    }
+    count += 1;
+    return {
+      ...c,
+      timelineStart: ROUND3(Math.max(0, c.timelineStart + deltaSec)),
+    };
+  });
+  return { next, count };
+}
+
+export interface RippleExtendResult {
+  nextState: NleProjectState;
+  appliedDeltaSec: number;
+  clampedReason?: string;
+  impact: NleDirectorToolImpact;
+}
+
+/**
+ * 确定性涟漪改时长引擎（Zoea / AI 导演核心原语）：
+ * 延长或缩短指定 V1 片段后，基于 `computeV1TimelineLayout` 差值自动重排后续字幕、贴片、配音与局部音效。
+ */
+export function extendOrTrimV1ClipWithRipple(
+  state: NleProjectState,
+  clipId: string,
+  deltaSec: number,
+  options?: { shiftFollowSfx?: boolean },
+): RippleExtendResult | null {
+  const idx = state.videoTrack.findIndex((c) => c.id === clipId);
+  if (idx < 0) return null;
+
+  const beforeLayout = computeV1TimelineLayout(state.videoTrack);
+  const beforeSlot = beforeLayout.slots[idx];
+  const target = state.videoTrack[idx];
+  const speed = target.mediaType === "image" ? 1 : Math.min(2, Math.max(0.5, target.speed || 1));
+
+  // 请求改变量按播放速度折算为素材源区间增量
+  const reqRawDelta = deltaSec * speed;
+  const curRawSpan = target.sourceEnd - target.sourceStart;
+  const maxEnd =
+    target.mediaType === "image"
+      ? Math.max(target.sourceDuration, target.sourceEnd + Math.max(0, reqRawDelta) + 10)
+      : Math.max(target.sourceDuration, target.sourceEnd);
+
+  let nextSourceStart = target.sourceStart;
+  let nextSourceEnd = ROUND3(target.sourceEnd + reqRawDelta);
+  let clampedReason: string | undefined;
+
+  if (nextSourceEnd > maxEnd) {
+    const missingRaw = nextSourceEnd - maxEnd;
+    const pullLeft = Math.min(nextSourceStart, missingRaw);
+    nextSourceStart = ROUND3(nextSourceStart - pullLeft);
+    nextSourceEnd = ROUND3(maxEnd);
+    if (nextSourceEnd - nextSourceStart < curRawSpan + reqRawDelta - 0.02) {
+      clampedReason = `原视频素材长度上限为 ${maxEnd.toFixed(1)}s，已尽可能延伸至可用尽头`;
+    }
+  }
+  if (nextSourceEnd < nextSourceStart + MIN_CLIP_SEC) {
+    nextSourceEnd = ROUND3(nextSourceStart + MIN_CLIP_SEC);
+    clampedReason = `镜头最短保留 ${MIN_CLIP_SEC}s，已自动钳位`;
+  }
+
+  const nextVideoTrack = state.videoTrack.map((c, i) =>
+    i === idx ? { ...c, sourceStart: nextSourceStart, sourceEnd: nextSourceEnd } : c,
+  );
+  const afterLayout = computeV1TimelineLayout(nextVideoTrack);
+  const anchorSec = beforeSlot.timelineEnd;
+  const actualDeltaSec = ROUND3(
+    afterLayout.slots[idx].timelineEnd - beforeSlot.timelineEnd,
+  );
+
+  const subRes = shiftSubtitlesFromAnchor(state.subtitleTrack, anchorSec, actualDeltaSec);
+  const ovRes = shiftTimedClipsFromAnchor(state.overlayTrack ?? [], anchorSec, actualDeltaSec);
+  const voRes = shiftTimedClipsFromAnchor(state.voiceoverTrack, anchorSec, actualDeltaSec);
+  const bgmRes = options?.shiftFollowSfx === false
+    ? { next: [...state.bgmTrack], count: 0 }
+    : shiftTimedClipsFromAnchor(
+        state.bgmTrack,
+        anchorSec,
+        actualDeltaSec,
+        // 仅顺延非第 0 秒起播的后置音效/转场音乐片段，避免拖拽整片开场垫乐
+        (c) => c.timelineStart > 0.2,
+      );
+
+  const nextState: NleProjectState = {
+    ...state,
+    videoTrack: nextVideoTrack,
+    subtitleTrack: subRes.next,
+    overlayTrack: ovRes.next,
+    voiceoverTrack: voRes.next,
+    bgmTrack: bgmRes.next,
+  };
+
+  const warnings: string[] = [];
+  if (clampedReason) warnings.push(clampedReason);
+  const findings = auditNleTimelineHealth(nextState);
+  for (const f of findings) {
+    if (f.severity !== "info") warnings.push(f.title);
+  }
+
+  return {
+    nextState,
+    appliedDeltaSec: actualDeltaSec,
+    clampedReason,
+    impact: {
+      tool: "extend_or_trim_shot_ripple",
+      summary: `镜头「${target.label}」${actualDeltaSec >= 0 ? "延长" : "缩短"} ${Math.abs(actualDeltaSec).toFixed(2)}s，自动重排后续 ${subRes.count} 条字幕、${voRes.count} 段口播、${ovRes.count} 个贴片`,
+      appliedDeltaSec: actualDeltaSec,
+      shiftedSubtitles: subRes.count,
+      shiftedVoiceovers: voRes.count,
+      shiftedOverlays: ovRes.count,
+      shiftedBgms: bgmRes.count,
+      warnings: Array.from(new Set(warnings)).slice(0, 4),
+    },
+  };
+}
+
+/**
+ * 确定性时间线全局体检（AI 导演审片与工具改片后共用）：检测黑边、过渡越界、音画时长脱节与重叠字幕。
+ */
+export function auditNleTimelineHealth(state: NleProjectState): NleHealthFinding[] {
+  const findings: NleHealthFinding[] = [];
+  if (state.videoTrack.length === 0) {
+    findings.push({
+      id: "health-empty-v1",
+      severity: "blocker",
+      code: "empty_video",
+      title: "主画面轨道 V1 为空",
+      detail: "请先从左侧素材箱添加视频/图片，或让 AI 导演先生成一版剪辑草稿。",
+    });
+    return findings;
+  }
+
+  const { slots, totalDurationSec } = computeV1TimelineLayout(state.videoTrack);
+  slots.forEach((s, idx) => {
+    const c = s.clip;
+    if (c.fit === "contain" && (state.ratio === "9:16" || state.ratio === "1:1")) {
+      findings.push({
+        id: `health-contain-${c.id}`,
+        severity: "warn",
+        code: "contain_black_bars",
+        title: `镜头 #${idx + 1}「${c.label}」使用纯黑垫底，竖屏观感偏素`,
+        detail: "建议改为 blur_fill（模糊填充背景），可消除上下/左右死黑边。",
+        timeSec: s.timelineStart,
+        targetKind: "video",
+        targetId: c.id,
+        fixPrompt: `把镜头「${c.label}」的填充模式改为 blur_fill（模糊填充背景）`,
+      });
+    }
+    if (
+      idx < slots.length - 1 &&
+      c.transitionAfter !== "none" &&
+      s.overlapAfter < Math.min(0.16, c.transitionDuration - 0.1)
+    ) {
+      findings.push({
+        id: `health-tr-${c.id}`,
+        severity: "info",
+        code: "transition_clamped",
+        title: `镜头 #${idx + 1}「${c.label}」过短导致转场被压缩`,
+        detail: `设定转场 ${c.transitionDuration.toFixed(2)}s，实际仅可用 ${s.overlapAfter.toFixed(2)}s。`,
+        timeSec: s.timelineEnd,
+        targetKind: "video",
+        targetId: c.id,
+        fixPrompt: `把镜头「${c.label}」延长 1 秒让转场更从容`,
+      });
+    }
+  });
+
+  const voEnd = state.voiceoverTrack.reduce(
+    (mx, c) => Math.max(mx, c.timelineStart + (c.sourceEnd - c.sourceStart)),
+    0,
+  );
+  if (voEnd > 0 && Math.abs(voEnd - totalDurationSec) > 1.5) {
+    const gap = ROUND3(voEnd - totalDurationSec);
+    findings.push({
+      id: "health-av-mismatch",
+      severity: "warn",
+      code: "av_duration_mismatch",
+      title: gap > 0 ? `配音比画面多出 ${gap.toFixed(1)}s` : `画面结尾有 ${Math.abs(gap).toFixed(1)}s 无配音`,
+      detail: "建议让 AI 导演延展尾镜时长或按口播边界对齐 V1 节奏。",
+      timeSec: Math.min(voEnd, totalDurationSec),
+      fixPrompt: gap > 0
+        ? `把最后一镜延长 ${gap.toFixed(1)} 秒以对齐结尾配音`
+        : "检查结尾画面与口播衔接，必要时收紧尾镜时长",
+    });
+  }
+
+  const sortedSubs = [...state.subtitleTrack].sort((a, b) => a.start - b.start);
+  for (let i = 1; i < sortedSubs.length; i++) {
+    if (sortedSubs[i].start < sortedSubs[i - 1].end - 0.08) {
+      findings.push({
+        id: `health-sub-${sortedSubs[i].id}`,
+        severity: "warn",
+        code: "subtitle_overlap",
+        title: `字幕「${sortedSubs[i].text.slice(0, 10)}」与上一句时间重叠`,
+        detail: `发生在 ${formatNleTimecode(sortedSubs[i].start)} 附近，导出 ASS 时会出现双行挤压。`,
+        timeSec: sortedSubs[i].start,
+        targetKind: "subtitle",
+        targetId: sortedSubs[i].id,
+        fixPrompt: `整理 ${formatNleTimecode(sortedSubs[i].start)} 附近重叠字幕的时间区间`,
+      });
+    }
+  }
+
+  (state.overlayTrack ?? []).forEach((ov) => {
+    if (ov.timelineStart >= totalDurationSec - 0.05) {
+      findings.push({
+        id: `health-ov-${ov.id}`,
+        severity: "warn",
+        code: "overlay_out_of_bounds",
+        title: `叠加层「${ov.label}」起始时间超出主视频总长`,
+        detail: `主画面在 ${formatNleTimecode(totalDurationSec)} 结束，该元素开始于 ${formatNleTimecode(ov.timelineStart)}。`,
+        timeSec: ov.timelineStart,
+        targetKind: "overlay",
+        targetId: ov.id,
+        fixPrompt: `把叠加元素「${ov.label}」挪回主视频时长范围内`,
+      });
+    }
+  });
+
+  return findings;
 }

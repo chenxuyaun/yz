@@ -21,6 +21,7 @@ import {
   X,
 } from "lucide-react";
 import { formatNleTimecode } from "./nle-engine";
+import { NleDirectorChatPanel } from "./NleDirectorChatPanel";
 import type { AiDirectorPlanPreview } from "./nle-api";
 import type {
   AutoProducePlan,
@@ -29,6 +30,8 @@ import type {
 } from "./nle-auto-producer";
 import type {
   NleAudioGenPreset,
+  NleDirectorChatMessage,
+  NleDirectorContextAnchor,
   NleMediaAsset,
   NleProjectState,
   NleRatio,
@@ -42,11 +45,22 @@ import type { VideoEntry } from "../../lib/api-video";
 import { TACTILE_SPRING, TOP_DRAWER_TRANSITION } from "../utils/tactile-motion";
 
 export type MediaBinTab = "assets" | "director" | "transcript";
+export type DirectorSubMode = "director_chat" | "auto_script" | "clip_remix";
 
 interface Props {
   state: NleProjectState;
   activeTab: MediaBinTab;
   onChangeTab: (tab: MediaBinTab) => void;
+  directorMode?: DirectorSubMode;
+  onChangeDirectorMode?: (mode: DirectorSubMode) => void;
+  directorChatMessages: NleDirectorChatMessage[];
+  directorAnchors: NleDirectorContextAnchor[];
+  directorChatBusy: boolean;
+  onSendDirectorChat: (prompt: string) => void;
+  onRemoveDirectorAnchor: (anchorId: string) => void;
+  onUndoDirectorMessage: (messageId: string) => void;
+  onClearDirectorChat: () => void;
+  onAddPlayheadAnchor: () => void;
   libraryVideos: VideoEntry[];
   importingMedia: boolean;
   bgmGenerating: boolean;
@@ -99,6 +113,16 @@ export function NleMediaBinPanel({
   state,
   activeTab,
   onChangeTab,
+  directorMode: controlledDirectorMode,
+  onChangeDirectorMode,
+  directorChatMessages,
+  directorAnchors,
+  directorChatBusy,
+  onSendDirectorChat,
+  onRemoveDirectorAnchor,
+  onUndoDirectorMessage,
+  onClearDirectorChat,
+  onAddPlayheadAnchor,
   libraryVideos,
   importingMedia,
   bgmGenerating,
@@ -138,7 +162,12 @@ export function NleMediaBinPanel({
   const [libraryOpen, setLibraryOpen] = useState(false);
   const [ttsText, setTtsText] = useState("");
   const [ttsVoice, setTtsVoice] = useState("edge:zh-CN-XiaoxiaoNeural");
-  const [directorMode, setDirectorMode] = useState<"auto_script" | "clip_remix">("auto_script");
+  const [localDirectorMode, setLocalDirectorMode] = useState<DirectorSubMode>("director_chat");
+  const directorMode = controlledDirectorMode ?? localDirectorMode;
+  const setDirectorMode = (m: DirectorSubMode) => {
+    setLocalDirectorMode(m);
+    onChangeDirectorMode?.(m);
+  };
   const [autoTopic, setAutoTopic] = useState("");
   const [autoRatio, setAutoRatio] = useState<NleRatio>("9:16");
   const [autoPreset, setAutoPreset] = useState<NleSubtitlePreset>("douyin");
@@ -181,7 +210,13 @@ export function NleMediaBinPanel({
       </div>
 
       {/* Tab 内容滚动区 */}
-      <div className="min-h-0 flex-1 overflow-y-auto pr-0.5">
+      <div
+        className={`min-h-0 flex-1 pr-0.5 ${
+          activeTab === "director" && directorMode === "director_chat"
+            ? "flex flex-col overflow-hidden"
+            : "overflow-y-auto"
+        }`}
+      >
         {activeTab === "assets" && (
           <div className="space-y-2.5">
             <div className="grid grid-cols-2 gap-1.5">
@@ -418,13 +453,20 @@ export function NleMediaBinPanel({
         )}
 
         {activeTab === "director" && (
-          <div className="space-y-3">
+          <div
+            className={
+              directorMode === "director_chat"
+                ? "flex min-h-0 flex-1 flex-col gap-2.5"
+                : "space-y-3"
+            }
+          >
             {/* AI 导演子模式滑块切换 */}
-            <div className="relative grid grid-cols-2 gap-1 rounded-xl bg-paper-2 p-1">
+            <div className="relative grid shrink-0 grid-cols-3 gap-1 rounded-xl bg-paper-2 p-1">
               {(
                 [
-                  { id: "auto_script", label: "主题/文案出片" },
-                  { id: "clip_remix", label: "素材高光混剪" },
+                  { id: "director_chat", label: "导演对话" },
+                  { id: "auto_script", label: "文案出片" },
+                  { id: "clip_remix", label: "高光混剪" },
                 ] as const
               ).map((m) => {
                 const selected = directorMode === m.id;
@@ -451,7 +493,19 @@ export function NleMediaBinPanel({
               })}
             </div>
 
-            {directorMode === "auto_script" ? (
+            {directorMode === "director_chat" ? (
+              <NleDirectorChatPanel
+                state={state}
+                messages={directorChatMessages}
+                anchors={directorAnchors}
+                busy={directorChatBusy}
+                onSendMessage={onSendDirectorChat}
+                onRemoveAnchor={onRemoveDirectorAnchor}
+                onUndoMessage={onUndoDirectorMessage}
+                onClearChat={onClearDirectorChat}
+                onAddPlayheadAnchor={onAddPlayheadAnchor}
+              />
+            ) : directorMode === "auto_script" ? (
               <div className="space-y-2.5">
                 <div className="space-y-2 rounded-2xl bg-paper-2/85 p-3">
                   <div className="flex items-center justify-between gap-2">
@@ -761,35 +815,37 @@ export function NleMediaBinPanel({
               </>
             )}
 
-            {/* 常用快捷智能粗剪动作 */}
-            <div className="space-y-1.5 rounded-2xl bg-paper-2/85 p-3">
-              <div className="text-[11.5px] font-medium text-ink-2">快捷自动化工具</div>
-              <button
-                type="button"
-                disabled={silencingBusy || state.videoTrack.length === 0}
-                onClick={onQuickSilenceTrimSelected}
-                className="tactile-press flex w-full items-center justify-center gap-1.5 rounded-xl bg-white py-2 text-[11.5px] font-medium text-ink shadow-sm hover:bg-paper disabled:opacity-40"
-              >
-                {silencingBusy ? (
-                  <LoaderCircle className="h-3.5 w-3.5 animate-spin" aria-hidden />
-                ) : (
-                  <Scissors className="h-3.5 w-3.5" aria-hidden />
-                )}
-                自动切掉 V1 静音气口与长停顿
-              </button>
-              <button
-                type="button"
-                disabled={
-                  state.videoTrack.length === 0 ||
-                  (state.voiceoverTrack.length === 0 && state.subtitleTrack.length === 0)
-                }
-                onClick={onAlignV1ToVoiceover}
-                className="tactile-press flex w-full items-center justify-center gap-1.5 rounded-xl bg-white py-2 text-[11.5px] font-medium text-ink shadow-sm hover:bg-paper disabled:opacity-40"
-              >
-                <Mic className="h-3.5 w-3.5 text-[#FF7545]" aria-hidden />
-                按 A1 配音/字幕对齐 V1 镜头节奏
-              </button>
-            </div>
+            {/* 常用快捷智能粗剪动作（仅自动成片/高光混剪子模式显示） */}
+            {directorMode !== "director_chat" && (
+              <div className="space-y-1.5 rounded-2xl bg-paper-2/85 p-3">
+                <div className="text-[11.5px] font-medium text-ink-2">快捷自动化工具</div>
+                <button
+                  type="button"
+                  disabled={silencingBusy || state.videoTrack.length === 0}
+                  onClick={onQuickSilenceTrimSelected}
+                  className="tactile-press flex w-full items-center justify-center gap-1.5 rounded-xl bg-white py-2 text-[11.5px] font-medium text-ink shadow-sm hover:bg-paper disabled:opacity-40"
+                >
+                  {silencingBusy ? (
+                    <LoaderCircle className="h-3.5 w-3.5 animate-spin" aria-hidden />
+                  ) : (
+                    <Scissors className="h-3.5 w-3.5" aria-hidden />
+                  )}
+                  自动切掉 V1 静音气口与长停顿
+                </button>
+                <button
+                  type="button"
+                  disabled={
+                    state.videoTrack.length === 0 ||
+                    (state.voiceoverTrack.length === 0 && state.subtitleTrack.length === 0)
+                  }
+                  onClick={onAlignV1ToVoiceover}
+                  className="tactile-press flex w-full items-center justify-center gap-1.5 rounded-xl bg-white py-2 text-[11.5px] font-medium text-ink shadow-sm hover:bg-paper disabled:opacity-40"
+                >
+                  <Mic className="h-3.5 w-3.5 text-[#FF7545]" aria-hidden />
+                  按 A1 配音/字幕对齐 V1 镜头节奏
+                </button>
+              </div>
+            )}
           </div>
         )}
 

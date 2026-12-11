@@ -10,9 +10,12 @@ import {
   createEmptyNleProject,
   createTextOverlayClip,
   duplicateSelectionInProject,
+  extendOrTrimV1ClipWithRipple,
   extractAudioFromVideoClip,
+  auditNleTimelineHealth,
   hydrateNleProjectFromVideoRecord,
   pushNleHistory,
+  recommendedFitForAsset,
   resolveCompositeFrameAt,
   resyncSubtitleCueWords,
   rippleDeleteTimelineRange,
@@ -267,5 +270,134 @@ describe("nle-engine multi-track & transcript-coupled editing", () => {
     const splitSubs = splitSubtitleCueAtTimelineTime([syncedCue], 2.0);
     expect(splitSubs).toHaveLength(2);
     expect(splitSubs![0].text.length + splitSubs![1].text.length).toBe(syncedCue.text.length);
+  });
+
+  it("extends a middle V1 shot with ripple shifting subsequent subtitles, overlays, voiceovers, and SFX cleanly", () => {
+    const st = createEmptyNleProject("涟漪改片测试");
+    st.ratio = "9:16";
+    st.videoTrack = [
+      makeClip({ id: "v1", label: "开场", sourceStart: 0, sourceEnd: 3, sourceDuration: 10 }),
+      makeClip({ id: "v2", label: "主角拔剑", sourceStart: 0, sourceEnd: 3, sourceDuration: 8 }),
+      makeClip({ id: "v3", label: "落幕特写", sourceStart: 0, sourceEnd: 4, sourceDuration: 10 }),
+    ];
+    st.subtitleTrack = [
+      {
+        id: "sub1",
+        start: 0.5,
+        end: 2.5,
+        text: "风起",
+        words: [{ start: 0.5, end: 2.5, word: "风起" }],
+      },
+      {
+        id: "sub2",
+        start: 6.2,
+        end: 8.4,
+        text: "一剑破晓",
+        words: [
+          { start: 6.2, end: 7.2, word: "一剑" },
+          { start: 7.2, end: 8.4, word: "破晓" },
+        ],
+      },
+    ];
+    st.overlayTrack = [
+      {
+        id: "ov-end",
+        assetId: "text-headline",
+        sourcePath: "",
+        mediaType: "text",
+        label: "标题",
+        timelineStart: 6.5,
+        durationSec: 2,
+        x: 0.5,
+        y: 0.2,
+        scale: 0.8,
+        opacity: 1,
+        text: "决战时刻",
+      },
+    ];
+    st.voiceoverTrack = [
+      {
+        id: "vo-after",
+        sourcePath: "D:/vo.mp3",
+        label: "结尾旁白",
+        timelineStart: 6.4,
+        sourceStart: 0,
+        sourceEnd: 2.0,
+        sourceDuration: 2.0,
+        volume: 1,
+        fadeIn: 0.05,
+        fadeOut: 0.05,
+        duckOnSpeech: false,
+      },
+    ];
+    st.bgmTrack = [
+      {
+        id: "bgm-main",
+        sourcePath: "D:/bgm.mp3",
+        label: "整片垫乐",
+        timelineStart: 0,
+        sourceStart: 0,
+        sourceEnd: 12,
+        sourceDuration: 12,
+        volume: 0.5,
+        fadeIn: 0.3,
+        fadeOut: 0.5,
+        duckOnSpeech: true,
+      },
+      {
+        id: "sfx-late",
+        sourcePath: "D:/boom.mp3",
+        label: "重击音效",
+        timelineStart: 6.0,
+        sourceStart: 0,
+        sourceEnd: 1.2,
+        sourceDuration: 1.2,
+        volume: 0.8,
+        fadeIn: 0,
+        fadeOut: 0.1,
+        duckOnSpeech: false,
+      },
+    ];
+
+    const res = extendOrTrimV1ClipWithRipple(st, "v2", 2.0);
+    expect(res).not.toBeNull();
+    expect(res!.appliedDeltaSec).toBeCloseTo(2.0, 2);
+    expect(res!.nextState.videoTrack[1].sourceEnd).toBeCloseTo(5.0, 2);
+    // sub1 在锚点 6.0 之前不动，sub2 及词级时间戳顺延 +2s
+    expect(res!.nextState.subtitleTrack[0].start).toBe(0.5);
+    expect(res!.nextState.subtitleTrack[1].start).toBeCloseTo(8.2, 2);
+    expect(res!.nextState.subtitleTrack[1].words?.[1].end).toBeCloseTo(10.4, 2);
+    // 叠加、口播、后置音效均顺延 +2s；第0秒垫乐不漂移
+    expect(res!.nextState.overlayTrack[0].timelineStart).toBeCloseTo(8.5, 2);
+    expect(res!.nextState.voiceoverTrack[0].timelineStart).toBeCloseTo(8.4, 2);
+    expect(res!.nextState.bgmTrack[0].timelineStart).toBe(0);
+    expect(res!.nextState.bgmTrack[1].timelineStart).toBeCloseTo(8.0, 2);
+  });
+
+  it("recommends blur_fill for mismatched aspect ratios and audits timeline health", () => {
+    expect(recommendedFitForAsset("9:16", 1920, 1080)).toBe("blur_fill");
+    expect(recommendedFitForAsset("9:16", 1080, 1920)).toBe("cover");
+
+    const st = createEmptyNleProject("体检测试");
+    st.ratio = "9:16";
+    st.videoTrack = [makeClip({ id: "v1", fit: "contain", sourceStart: 0, sourceEnd: 3 })];
+    st.voiceoverTrack = [
+      {
+        id: "vo1",
+        sourcePath: "D:/vo.mp3",
+        label: "长口播",
+        timelineStart: 0,
+        sourceStart: 0,
+        sourceEnd: 6,
+        sourceDuration: 6,
+        volume: 1,
+        fadeIn: 0,
+        fadeOut: 0,
+        duckOnSpeech: false,
+      },
+    ];
+    const findings = auditNleTimelineHealth(st);
+    expect(findings.some((f) => f.code === "contain_black_bars")).toBe(true);
+    expect(findings.some((f) => f.code === "av_duration_mismatch")).toBe(true);
   });
 });

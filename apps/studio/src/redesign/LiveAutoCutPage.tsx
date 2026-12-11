@@ -18,6 +18,7 @@ import {
   Plus,
   Save,
   Scissors,
+  ShieldCheck,
   X,
 } from "lucide-react";
 import {
@@ -38,9 +39,22 @@ import {
 } from "./autocut/autocut-api";
 import type { BrowserHandoffPayload } from "./browser/browser-types";
 import { NleInspectorPanel } from "./nle/NleInspectorPanel";
-import { NleMediaBinPanel, type MediaBinTab } from "./nle/NleMediaBinPanel";
+import {
+  NleMediaBinPanel,
+  type DirectorSubMode,
+  type MediaBinTab,
+} from "./nle/NleMediaBinPanel";
 import { NleMonitorPlayer } from "./nle/NleMonitorPlayer";
 import { NleMultiTrackTimeline } from "./nle/NleMultiTrackTimeline";
+import { NleReviewDrawer } from "./nle/NleReviewDrawer";
+import {
+  batchRenderNleRatios,
+  exportNleTimelinePackage,
+  runNleDirectorCritic,
+  type NleBatchRatioItem,
+  type NleCriticReport,
+} from "./nle/nle-critic";
+import { runAiDirectorTurn } from "./nle/nle-director-tools";
 import {
   allowNleMediaFiles,
   extractNleAudioPeaks,
@@ -86,6 +100,9 @@ import {
 import type {
   NleAudioClip,
   NleAudioGenPreset,
+  NleDirectorChatMessage,
+  NleDirectorContextAnchor,
+  NleHealthFinding,
   NleHistoryStack,
   NleMediaAsset,
   NleProjectState,
@@ -122,6 +139,16 @@ export function LiveAutoCutPage({
   const [projectsOpen, setProjectsOpen] = useState(false);
 
   const [binTab, setBinTab] = useState<MediaBinTab>("assets");
+  const [directorMode, setDirectorMode] = useState<DirectorSubMode>("director_chat");
+  const [directorChatMessages, setDirectorChatMessages] = useState<NleDirectorChatMessage[]>([]);
+  const [directorAnchors, setDirectorAnchors] = useState<NleDirectorContextAnchor[]>([]);
+  const [directorChatBusy, setDirectorChatBusy] = useState(false);
+  const [reviewOpen, setReviewOpen] = useState(false);
+  const [criticBusy, setCriticBusy] = useState(false);
+  const [criticReport, setCriticReport] = useState<NleCriticReport | null>(null);
+  const [batchBusy, setBatchBusy] = useState(false);
+  const [batchProgressText, setBatchProgressText] = useState("");
+  const [batchResults, setBatchResults] = useState<NleBatchRatioItem[]>([]);
   const [selection, setSelection] = useState<NleSelection>(null);
   const [snapEnabled, setSnapEnabled] = useState(true);
   const [currentTime, setCurrentTime] = useState(0);
@@ -692,6 +719,140 @@ export function LiveAutoCutPage({
     setNotice(`AI 导演已编排 ${directorPreview.clips.length} 段镜头写入主轨 V1`);
   };
 
+  const handleAddAnchorToDirector = useCallback((anchor: NleDirectorContextAnchor) => {
+    setDirectorAnchors((prev) => {
+      const exists = prev.some(
+        (p) =>
+          p.kind === anchor.kind &&
+          p.targetId === anchor.targetId &&
+          Math.abs(p.startSec - anchor.startSec) < 0.05,
+      );
+      return exists ? prev : [...prev.slice(-3), anchor];
+    });
+    setBinTab("director");
+    setDirectorMode("director_chat");
+    setNotice(`已将「${anchor.label}」引用到 AI 导演对话`);
+  }, []);
+
+  const handleSendDirectorChat = async (
+    prompt: string,
+    extraAnchors?: NleDirectorContextAnchor[],
+  ) => {
+    const clean = prompt.trim();
+    if (!clean || directorChatBusy) return;
+    const usedAnchors = [...(extraAnchors ?? directorAnchors)];
+    const userMsg: NleDirectorChatMessage = {
+      id: makeNleId("dmsg"),
+      role: "user",
+      text: clean,
+      anchors: usedAnchors.length > 0 ? usedAnchors : undefined,
+      createdAt: Date.now(),
+    };
+    setDirectorChatMessages((prev) => [...prev, userMsg]);
+    setDirectorAnchors([]);
+    setDirectorChatBusy(true);
+    setErrorMsg("");
+    try {
+      const turn = await runAiDirectorTurn({
+        userPrompt: clean,
+        state: stateRef.current,
+        anchors: usedAnchors,
+        history: [...directorChatMessages, userMsg],
+      });
+      if (turn.undoSnapshot) {
+        commitChange(() => turn.nextState);
+      }
+      const replyMsg: NleDirectorChatMessage = {
+        id: makeNleId("dmsg"),
+        role: "director",
+        text: turn.reply,
+        impacts: turn.impacts,
+        undoSnapshot: turn.undoSnapshot,
+        usedFallback: turn.usedFallback,
+        createdAt: Date.now(),
+      };
+      setDirectorChatMessages((prev) => [...prev, replyMsg]);
+      if (turn.impacts.length > 0) {
+        setNotice(`AI 导演已完成 ${turn.impacts.length} 项时间线调整`);
+      }
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+    } finally {
+      setDirectorChatBusy(false);
+    }
+  };
+
+  const handleUndoDirectorMessage = (messageId: string) => {
+    const hit = directorChatMessages.find((m) => m.id === messageId);
+    if (!hit?.undoSnapshot || hit.undone) return;
+    commitChange((prev) => applyNleSnapshot(prev, hit.undoSnapshot!));
+    setDirectorChatMessages((prev) =>
+      prev.map((m) => (m.id === messageId ? { ...m, undone: true } : m)),
+    );
+    setNotice("已撤销该轮 AI 导演修改");
+  };
+
+  const handleRunCritic = async () => {
+    setCriticBusy(true);
+    setErrorMsg("");
+    try {
+      const rep = await runNleDirectorCritic(stateRef.current);
+      setCriticReport(rep);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+    } finally {
+      setCriticBusy(false);
+    }
+  };
+
+  const handleFixWithDirector = (finding: NleHealthFinding) => {
+    if (!finding.fixPrompt) return;
+    setReviewOpen(false);
+    setBinTab("director");
+    setDirectorMode("director_chat");
+    const extra: NleDirectorContextAnchor[] = finding.targetId && finding.targetKind
+      ? [
+          {
+            id: makeNleId("anc"),
+            kind: finding.targetKind,
+            targetId: finding.targetId,
+            label: finding.title.slice(0, 18),
+            startSec: finding.timeSec ?? 0,
+          },
+        ]
+      : [];
+    void handleSendDirectorChat(finding.fixPrompt, extra);
+  };
+
+  const handleBatchRenderAll = async () => {
+    if (stateRef.current.videoTrack.length === 0 || batchBusy) return;
+    setBatchBusy(true);
+    setErrorMsg("");
+    try {
+      const out = await batchRenderNleRatios(stateRef.current, ["9:16", "16:9", "1:1"], {
+        onProgress: (ratio, idx, total) => setBatchProgressText(`正在渲染 ${ratio} (${idx}/${total})...`),
+      });
+      setBatchResults(out);
+      setNotice(`已批量导出 ${out.length} 条多比例成片（9:16 / 16:9 / 1:1）`);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBatchBusy(false);
+      setBatchProgressText("");
+    }
+  };
+
+  const handleExportTimelineFile = async (format: "otio" | "premiere_xml") => {
+    setErrorMsg("");
+    try {
+      const res = await exportNleTimelinePackage(stateRef.current, format);
+      setNotice(`已导出 ${format === "otio" ? "OpenTimelineIO (.otio)" : "Premiere XML"}：${res.path}`);
+      void revealAutoCutOutput(res.path).catch(() => undefined);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+    }
+  };
+
   const handlePlanAutoProduce = async (
     topicOrScript: string,
     ratio: NleProjectState["ratio"],
@@ -1154,8 +1315,20 @@ export function LiveAutoCutPage({
           )}
         </AnimatePresence>
 
-        {/* 保存 & 导出主 CTA */}
+        {/* 保存 & 审片 & 导出主 CTA */}
         <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              setReviewOpen(true);
+              void handleRunCritic();
+            }}
+            className="tactile-press inline-flex items-center gap-1 rounded-xl bg-white px-3 py-1.5 text-[12px] font-medium text-ink shadow-sm ring-1 ring-black/6 hover:bg-paper-2"
+          >
+            <ShieldCheck className="h-3.5 w-3.5 text-[#FF7545]" aria-hidden />
+            导演审片
+          </button>
+
           <button
             type="button"
             disabled={saving}
@@ -1200,6 +1373,25 @@ export function LiveAutoCutPage({
           state={state}
           activeTab={binTab}
           onChangeTab={setBinTab}
+          directorMode={directorMode}
+          onChangeDirectorMode={setDirectorMode}
+          directorChatMessages={directorChatMessages}
+          directorAnchors={directorAnchors}
+          directorChatBusy={directorChatBusy}
+          onSendDirectorChat={(p) => void handleSendDirectorChat(p)}
+          onRemoveDirectorAnchor={(id) =>
+            setDirectorAnchors((prev) => prev.filter((a) => a.id !== id))
+          }
+          onUndoDirectorMessage={handleUndoDirectorMessage}
+          onClearDirectorChat={() => setDirectorChatMessages([])}
+          onAddPlayheadAnchor={() =>
+            handleAddAnchorToDirector({
+              id: makeNleId("anc"),
+              kind: "time",
+              label: "播放头时间点",
+              startSec: Math.round(currentTime * 100) / 100,
+            })
+          }
           libraryVideos={libraryVideos}
           importingMedia={importingMedia}
           bgmGenerating={bgmGenerating}
@@ -1253,6 +1445,12 @@ export function LiveAutoCutPage({
           selection={selection}
           onSelect={setSelection}
           onBeginDragHistory={beginDragHistory}
+          onPreviewUpdateVideo={(id, patch) =>
+            previewChange((prev) => ({
+              ...prev,
+              videoTrack: prev.videoTrack.map((c) => (c.id === id ? { ...c, ...patch } : c)),
+            }))
+          }
           onPreviewUpdateOverlay={(id, patch) =>
             previewChange((prev) => ({
               ...prev,
@@ -1261,6 +1459,17 @@ export function LiveAutoCutPage({
               ),
             }))
           }
+          onCommitOverlayText={(id, nextText) => {
+            const clean = nextText.trim();
+            if (!clean) return;
+            commitChange((prev) => ({
+              ...prev,
+              overlayTrack: (prev.overlayTrack ?? []).map((o) =>
+                o.id === id ? { ...o, text: clean, label: clean.slice(0, 14) } : o,
+              ),
+            }));
+          }}
+          onAddToDirectorChat={handleAddAnchorToDirector}
           onTogglePlay={() => setPlaying((p) => !p)}
           onSeekTo={(sec) => {
             setPlaying(false);
@@ -1356,6 +1565,7 @@ export function LiveAutoCutPage({
         onDeleteSelected={handleDeleteSelected}
         onUndo={handleUndo}
         onRedo={handleRedo}
+        onAddToDirectorChat={handleAddAnchorToDirector}
         onReorderV1={(fromIdx, toIdx) =>
           commitChange((prev) => ({
             ...prev,
@@ -1397,6 +1607,27 @@ export function LiveAutoCutPage({
             ...prev,
             subtitleTrack: prev.subtitleTrack.map((c) => (c.id === id ? { ...c, ...patch } : c)),
           }))
+        }
+      />
+
+      <NleReviewDrawer
+        open={reviewOpen}
+        onClose={() => setReviewOpen(false)}
+        criticBusy={criticBusy}
+        report={criticReport}
+        onRunCritic={() => void handleRunCritic()}
+        onSeekTo={(sec) => {
+          setPlaying(false);
+          setCurrentTime(sec);
+        }}
+        onFixWithDirector={handleFixWithDirector}
+        batchBusy={batchBusy}
+        batchProgressText={batchProgressText}
+        batchResults={batchResults}
+        onBatchRenderAll={() => void handleBatchRenderAll()}
+        onExportTimeline={(fmt) => void handleExportTimelineFile(fmt)}
+        onRevealOutput={(p) =>
+          void revealAutoCutOutput(p).catch((err) => setErrorMsg(String(err)))
         }
       />
     </div>

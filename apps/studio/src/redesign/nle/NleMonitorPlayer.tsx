@@ -2,8 +2,9 @@
  * NLE 中上监视器：实时按 Playhead 合成渲染当前视频/图片、同步驱动 A1/A2 音轨与风格化实时高亮字幕。
  */
 import { useEffect, useRef, useState } from "react";
-import { Film, Pause, Play, SkipBack, SkipForward } from "lucide-react";
+import { Film, Grid, MessageSquarePlus, Pause, Play, SkipBack, SkipForward } from "lucide-react";
 import { saiosAssetUrl } from "../../saios/saios-api";
+import { NleCanvasOverlayStage } from "./NleCanvasOverlayStage";
 import {
   computeAudioEnvelopeGain,
   computeTotalProjectDuration,
@@ -12,6 +13,7 @@ import {
 } from "./nle-engine";
 import type {
   NleAudioClip,
+  NleDirectorContextAnchor,
   NleOverlayClip,
   NleProjectState,
   NleSelection,
@@ -152,6 +154,26 @@ function buildIncomingTransitionStyle(
   }
 }
 
+function buildClipCanvasTransform(
+  clip: NleVideoClip | null,
+  motionTransform?: string,
+): string | undefined {
+  const scale = clip?.scale ?? 1;
+  const ox = clip?.offsetX ?? 0;
+  const oy = clip?.offsetY ?? 0;
+  const parts: string[] = [];
+  if (Math.abs(ox) > 0.003 || Math.abs(oy) > 0.003) {
+    parts.push(`translate(${(ox * 100).toFixed(2)}%, ${(oy * 100).toFixed(2)}%)`);
+  }
+  if (Math.abs(scale - 1) > 0.005) {
+    parts.push(`scale(${scale.toFixed(3)})`);
+  }
+  if (motionTransform) {
+    parts.push(motionTransform);
+  }
+  return parts.length > 0 ? parts.join(" ") : undefined;
+}
+
 interface Props {
   state: NleProjectState;
   currentTime: number;
@@ -159,7 +181,10 @@ interface Props {
   selection: NleSelection;
   onSelect: (sel: NleSelection) => void;
   onBeginDragHistory: () => void;
+  onPreviewUpdateVideo: (id: string, patch: Partial<NleVideoClip>) => void;
   onPreviewUpdateOverlay: (id: string, patch: Partial<NleOverlayClip>) => void;
+  onCommitOverlayText: (id: string, nextText: string) => void;
+  onAddToDirectorChat?: (anchor: NleDirectorContextAnchor) => void;
   onTogglePlay: () => void;
   onSeekTo: (sec: number) => void;
 }
@@ -171,13 +196,16 @@ export function NleMonitorPlayer({
   selection,
   onSelect,
   onBeginDragHistory,
+  onPreviewUpdateVideo,
   onPreviewUpdateOverlay,
+  onCommitOverlayText,
+  onAddToDirectorChat,
   onTogglePlay,
   onSeekTo,
 }: Props) {
   const stageRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
-  const [draggingOverlayId, setDraggingOverlayId] = useState<string | null>(null);
+  const [showSafeGuides, setShowSafeGuides] = useState(false);
 
   const totalDuration = computeTotalProjectDuration(state);
   const frame = resolveCompositeFrameAt(state, currentTime);
@@ -197,26 +225,7 @@ export function NleMonitorPlayer({
     (ov) => currentTime >= ov.timelineStart && currentTime <= ov.timelineStart + ov.durationSec,
   );
 
-  // V2 画中画/贴纸窗口内直接拖动定位
-  useEffect(() => {
-    if (!draggingOverlayId) return;
-    const onMove = (e: PointerEvent) => {
-      const box = stageRef.current?.getBoundingClientRect();
-      if (!box || box.width <= 1 || box.height <= 1) return;
-      const x = Math.min(0.95, Math.max(0.05, Math.round(((e.clientX - box.left) / box.width) * 1000) / 1000));
-      const y = Math.min(0.95, Math.max(0.05, Math.round(((e.clientY - box.top) / box.height) * 1000) / 1000));
-      onPreviewUpdateOverlay(draggingOverlayId, { x, y });
-    };
-    const onUp = () => setDraggingOverlayId(null);
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onUp);
-    return () => {
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
-    };
-  }, [draggingOverlayId, onPreviewUpdateOverlay]);
-
-  // 计算静态图运镜 + 调色滤镜 CSS 实时预览样式
+  // 计算静态图运镜 + 画布位置缩放 + 调色滤镜 CSS 实时预览样式
   const activeMotionTransform = frame.activeSlot
     ? buildMotionTransform(
         activeClip,
@@ -312,25 +321,46 @@ export function NleMonitorPlayer({
             {/* 若处于转场重叠区，底层先渲染渐出的上一镜 */}
             {frame.transition && outgoingClip && (
               <div className="pointer-events-none absolute inset-0">
+                {outgoingClip.fit === "blur_fill" && (
+                  <img
+                    src={
+                      outgoingClip.mediaType === "image"
+                        ? outgoingSrc
+                        : outgoingClip.thumbs[0]
+                          ? saiosAssetUrl(outgoingClip.thumbs[0])
+                          : outgoingSrc
+                    }
+                    alt=""
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-0 h-full w-full scale-115 object-cover blur-xl brightness-75"
+                  />
+                )}
                 {outgoingClip.mediaType === "image" ? (
                   <img
                     src={outgoingSrc}
                     alt={outgoingClip.label}
                     style={{
-                      ...(outgoingMotionTransform ? { transform: outgoingMotionTransform } : {}),
+                      ...(buildClipCanvasTransform(outgoingClip, outgoingMotionTransform)
+                        ? { transform: buildClipCanvasTransform(outgoingClip, outgoingMotionTransform) }
+                        : {}),
                       ...(outgoingCssFilter ? { filter: outgoingCssFilter } : {}),
                     }}
-                    className={`h-full w-full ${
-                      outgoingClip.fit === "contain" ? "object-contain" : "object-cover"
+                    className={`relative h-full w-full ${
+                      outgoingClip.fit === "cover" ? "object-cover" : "object-contain"
                     }`}
                   />
                 ) : (
                   <img
                     src={outgoingClip.thumbs[0] ? saiosAssetUrl(outgoingClip.thumbs[0]) : outgoingSrc}
                     alt={outgoingClip.label}
-                    style={outgoingCssFilter ? { filter: outgoingCssFilter } : undefined}
-                    className={`h-full w-full ${
-                      outgoingClip.fit === "contain" ? "object-contain" : "object-cover"
+                    style={{
+                      ...(buildClipCanvasTransform(outgoingClip)
+                        ? { transform: buildClipCanvasTransform(outgoingClip) }
+                        : {}),
+                      ...(outgoingCssFilter ? { filter: outgoingCssFilter } : {}),
+                    }}
+                    className={`relative h-full w-full ${
+                      outgoingClip.fit === "cover" ? "object-cover" : "object-contain"
                     }`}
                   />
                 )}
@@ -347,18 +377,34 @@ export function NleMonitorPlayer({
                       )
                     : undefined
                 }
-                className="relative h-full w-full"
+                className="relative h-full w-full overflow-hidden"
               >
+                {activeClip.fit === "blur_fill" && (
+                  <img
+                    src={
+                      activeClip.mediaType === "image"
+                        ? activeSrc
+                        : activeClip.thumbs[0]
+                          ? saiosAssetUrl(activeClip.thumbs[0])
+                          : ""
+                    }
+                    alt=""
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-0 h-full w-full scale-115 object-cover blur-xl brightness-75"
+                  />
+                )}
                 {activeClip.mediaType === "image" ? (
                   <img
                     src={activeSrc}
                     alt={activeClip.label}
                     style={{
-                      ...(activeMotionTransform ? { transform: activeMotionTransform } : {}),
+                      ...(buildClipCanvasTransform(activeClip, activeMotionTransform)
+                        ? { transform: buildClipCanvasTransform(activeClip, activeMotionTransform) }
+                        : {}),
                       ...(activeCssFilter ? { filter: activeCssFilter } : {}),
                     }}
-                    className={`h-full w-full transition-transform duration-75 ${
-                      activeClip.fit === "contain" ? "object-contain" : "object-cover"
+                    className={`relative h-full w-full transition-transform duration-75 ${
+                      activeClip.fit === "cover" ? "object-cover" : "object-contain"
                     }`}
                   />
                 ) : (
@@ -369,9 +415,14 @@ export function NleMonitorPlayer({
                     preload="auto"
                     onLoadedMetadata={syncVideoNow}
                     onCanPlay={syncVideoNow}
-                    style={activeCssFilter ? { filter: activeCssFilter } : undefined}
-                    className={`h-full w-full ${
-                      activeClip.fit === "contain" ? "object-contain" : "object-cover"
+                    style={{
+                      ...(buildClipCanvasTransform(activeClip)
+                        ? { transform: buildClipCanvasTransform(activeClip) }
+                        : {}),
+                      ...(activeCssFilter ? { filter: activeCssFilter } : {}),
+                    }}
+                    className={`relative h-full w-full ${
+                      activeClip.fit === "cover" ? "object-cover" : "object-contain"
                     }`}
                   />
                 )}
@@ -393,78 +444,20 @@ export function NleMonitorPlayer({
               />
             )}
 
-            {/* V2 画中画 / 贴纸 / 独立花字叠加层（可直接在监视器中拖放定位） */}
-            {activeOverlays.map((ov) => {
-              const isSelected = selection?.kind === "overlay" && selection.id === ov.id;
-              const ovSrc = ov.sourcePath ? saiosAssetUrl(ov.sourcePath) : "";
-              if (ov.mediaType === "text") {
-                const fontPx = Math.max(12, Math.round((ov.fontSize ?? 28) * 0.58));
-                const isHeadline = ov.textStyle === "headline";
-                const isBadge = ov.textStyle === "badge";
-                const isQuote = ov.textStyle === "quote_bar";
-                return (
-                  <div
-                    key={ov.id}
-                    onPointerDown={(e) => {
-                      e.stopPropagation();
-                      onSelect({ kind: "overlay", id: ov.id });
-                      onBeginDragHistory();
-                      setDraggingOverlayId(ov.id);
-                    }}
-                    style={{
-                      left: `${ov.x * 100}%`,
-                      top: `${ov.y * 100}%`,
-                      maxWidth: `${Math.round(ov.scale * 100)}%`,
-                      opacity: ov.opacity,
-                      transform: "translate(-50%, -50%)",
-                      color: ov.textColor || "#FFFFFF",
-                      backgroundColor: ov.bgColor || "#17191D",
-                      fontSize: `${fontPx}px`,
-                    }}
-                    title="拖动调整花字位置"
-                    className={`absolute cursor-move select-none whitespace-pre-wrap text-center font-bold leading-snug shadow-lg ${
-                      isBadge
-                        ? "rounded-full px-3 py-1"
-                        : isQuote
-                          ? "rounded-xl border-l-4 border-[#FF7545] px-3.5 py-2 shadow-md"
-                          : isHeadline
-                            ? "rounded-xl px-4 py-1.5 tracking-wide"
-                            : "rounded-lg border-l-4 border-[#FF7545] px-3 py-1 text-left"
-                    } ${isSelected ? "ring-2 ring-[#FF7545]" : "hover:ring-1 hover:ring-white/60"}`}
-                  >
-                    {ov.text || ov.label}
-                  </div>
-                );
-              }
-              return (
-                <div
-                  key={ov.id}
-                  onPointerDown={(e) => {
-                    e.stopPropagation();
-                    onSelect({ kind: "overlay", id: ov.id });
-                    onBeginDragHistory();
-                    setDraggingOverlayId(ov.id);
-                  }}
-                  style={{
-                    left: `${ov.x * 100}%`,
-                    top: `${ov.y * 100}%`,
-                    width: `${Math.round(ov.scale * 100)}%`,
-                    opacity: ov.opacity,
-                    transform: "translate(-50%, -50%)",
-                  }}
-                  title="拖动调整叠加层位置"
-                  className={`absolute cursor-move select-none overflow-hidden rounded-lg shadow-lg ${
-                    isSelected ? "ring-2 ring-[#FF7545]" : "hover:ring-1 hover:ring-white/60"
-                  }`}
-                >
-                  {ov.mediaType === "image" ? (
-                    <img src={ovSrc} alt={ov.label} draggable={false} className="block w-full object-contain" />
-                  ) : (
-                    <video src={ovSrc} muted autoPlay loop playsInline className="block w-full object-contain" />
-                  )}
-                </div>
-              );
-            })}
+            {/* 中央交互式画布舞台层：支持 V1 拖拽/缩放、V2 花字双击改字与磁吸参考线 */}
+            <NleCanvasOverlayStage
+              stageRef={stageRef}
+              ratio={state.ratio}
+              activeClip={activeClip}
+              activeOverlays={activeOverlays}
+              selection={selection}
+              showSafeGuides={showSafeGuides}
+              onSelect={onSelect}
+              onBeginDragHistory={onBeginDragHistory}
+              onPreviewUpdateVideo={onPreviewUpdateVideo}
+              onPreviewUpdateOverlay={onPreviewUpdateOverlay}
+              onCommitOverlayText={onCommitOverlayText}
+            />
 
             {/* 实时样式字幕 + 词级卡拉OK高亮 */}
             {state.subtitleMode !== "none" && frame.activeSubtitle && (
@@ -560,6 +553,36 @@ export function NleMonitorPlayer({
         </div>
 
         <div className="flex items-center gap-1.5 text-[11px] text-ink-3 tabular-nums-strict">
+          <button
+            type="button"
+            onClick={() => setShowSafeGuides((v) => !v)}
+            title="显示或隐藏竖屏/横屏安全区参考线"
+            className={`tactile-press inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-[10.5px] font-medium ${
+              showSafeGuides ? "bg-[#17191D] text-white" : "bg-paper-2 text-ink-2 hover:text-ink"
+            }`}
+          >
+            <Grid className="h-3 w-3" aria-hidden />
+            安全框
+          </button>
+          {onAddToDirectorChat && activeClip && (
+            <button
+              type="button"
+              onClick={() =>
+                onAddToDirectorChat({
+                  id: `anc-${Date.now().toString(36)}`,
+                  kind: "video",
+                  targetId: activeClip.id,
+                  label: activeClip.label,
+                  startSec: Math.round(currentTime * 100) / 100,
+                })
+              }
+              title="将当前画布镜头与时间码引用到 AI 导演"
+              className="tactile-press inline-flex items-center gap-1 rounded-lg bg-[#FFF4EE] px-2 py-0.5 text-[10.5px] font-medium text-[#D95525]"
+            >
+              <MessageSquarePlus className="h-3 w-3" aria-hidden />
+              引用画布
+            </button>
+          )}
           <span className="rounded-lg bg-paper-2 px-2 py-0.5 font-mono text-ink-2">
             {state.ratio}
           </span>

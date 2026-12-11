@@ -347,11 +347,32 @@ export function NleInspectorPanel({
               </div>
             </div>
 
-            <div className="space-y-1">
-              <span className="text-ink-2">画面适配</span>
-              <div className="grid grid-cols-2 gap-1 rounded-xl bg-paper-2 p-1">
+            <div className="space-y-2 rounded-2xl bg-paper-2 p-2.5">
+              <div className="flex items-center justify-between text-ink-2">
+                <span>画面适配与画布变换</span>
+                {((selectedVideo.scale ?? 1) !== 1 ||
+                  (selectedVideo.offsetX ?? 0) !== 0 ||
+                  (selectedVideo.offsetY ?? 0) !== 0) && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onUpdateVideoClip(selectedVideo.id, {
+                        scale: 1,
+                        offsetX: 0,
+                        offsetY: 0,
+                      })
+                    }
+                    className="inline-flex items-center gap-0.5 text-[10px] text-[#FF7545] hover:underline"
+                  >
+                    <RotateCcw className="h-2.5 w-2.5" aria-hidden />
+                    居中 100%
+                  </button>
+                )}
+              </div>
+              <div className="grid grid-cols-3 gap-1 rounded-xl bg-white p-1">
                 {(
                   [
+                    { v: "blur_fill", label: "模糊填充" },
                     { v: "cover", label: "铺满裁切" },
                     { v: "contain", label: "完整留黑" },
                   ] as const
@@ -360,7 +381,7 @@ export function NleInspectorPanel({
                     key={m.v}
                     type="button"
                     onClick={() => onUpdateVideoClip(selectedVideo.id, { fit: m.v })}
-                    className={`tactile-press rounded-lg py-1 text-[11px] font-medium ${
+                    className={`tactile-press rounded-lg py-1 text-[10.5px] font-medium ${
                       selectedVideo.fit === m.v ? "bg-[#17191D] text-white" : "text-ink-2"
                     }`}
                   >
@@ -368,6 +389,25 @@ export function NleInspectorPanel({
                   </button>
                 ))}
               </div>
+              <label className="block space-y-1 text-[10.5px]">
+                <div className="flex justify-between text-ink-3">
+                  <span>画布缩放（可直接在中间画布拖拽/拉角）</span>
+                  <span className="font-mono tabular-nums-strict">
+                    {Math.round((selectedVideo.scale ?? 1) * 100)}%
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min="0.5"
+                  max="2.2"
+                  step="0.02"
+                  value={selectedVideo.scale ?? 1}
+                  onChange={(e) =>
+                    onUpdateVideoClip(selectedVideo.id, { scale: Number(e.target.value) })
+                  }
+                  className="w-full accent-[#17191D]"
+                />
+              </label>
             </div>
 
             {selectedVideo.mediaType === "image" && (

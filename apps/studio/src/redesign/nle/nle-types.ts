@@ -4,6 +4,7 @@ import type {
 } from "../../core/video/autocut-engine";
 
 export type NleRatio = "source" | "16:9" | "9:16" | "1:1";
+export type NleFitMode = "cover" | "contain" | "blur_fill";
 export type NleSubtitleMode = "none" | "sidecar" | "burn";
 export type NleSubtitlePreset = "douyin" | "xhs" | "cinema" | "classic";
 export type NleMotionPreset = "none" | "zoom_in" | "zoom_out" | "pan_left" | "pan_right";
@@ -61,7 +62,12 @@ export interface NleVideoClip {
   sourceDuration: number;
   speed: number;
   volume: number;
-  fit: "cover" | "contain";
+  fit: NleFitMode;
+  /** 画布缩放倍率 0.5..2.5（默认 1.0） */
+  scale?: number;
+  /** 归一化画布偏移 -0.5..+0.5（默认 0） */
+  offsetX?: number;
+  offsetY?: number;
   motionPreset?: NleMotionPreset;
   colorPreset?: NleColorPreset;
   /** 亮度微调 -0.3 .. +0.3（默认 0） */
@@ -183,6 +189,60 @@ export interface NleEditableSnapshot {
 export interface NleHistoryStack {
   past: NleEditableSnapshot[];
   future: NleEditableSnapshot[];
+}
+
+export interface NleDirectorContextAnchor {
+  id: string;
+  kind: "time" | "video" | "overlay" | "voiceover" | "bgm" | "subtitle";
+  targetId?: string;
+  label: string;
+  startSec: number;
+  endSec?: number;
+  summary?: string;
+}
+
+export interface NleDirectorToolImpact {
+  tool: string;
+  summary: string;
+  shiftedSubtitles?: number;
+  shiftedVoiceovers?: number;
+  shiftedOverlays?: number;
+  shiftedBgms?: number;
+  appliedDeltaSec?: number;
+  warnings?: string[];
+}
+
+export interface NleDirectorChatMessage {
+  id: string;
+  role: "user" | "director";
+  text: string;
+  anchors?: NleDirectorContextAnchor[];
+  impacts?: NleDirectorToolImpact[];
+  undoSnapshot?: NleEditableSnapshot;
+  undone?: boolean;
+  usedFallback?: boolean;
+  createdAt: number;
+}
+
+export type NleHealthSeverity = "blocker" | "warn" | "info";
+
+export interface NleHealthFinding {
+  id: string;
+  severity: NleHealthSeverity;
+  code:
+    | "empty_video"
+    | "contain_black_bars"
+    | "transition_clamped"
+    | "av_duration_mismatch"
+    | "subtitle_overlap"
+    | "overlay_out_of_bounds"
+    | "missing_audio";
+  title: string;
+  detail: string;
+  timeSec?: number;
+  targetKind?: "video" | "overlay" | "voiceover" | "bgm" | "subtitle";
+  targetId?: string;
+  fixPrompt?: string;
 }
 
 export const NLE_TRANSITIONS: { value: NleTransitionKind; label: string }[] = [
