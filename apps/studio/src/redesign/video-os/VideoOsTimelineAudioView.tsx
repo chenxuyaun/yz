@@ -43,7 +43,9 @@ interface Props {
   ctx: VideoOsViewContext;
   viewMode: "timeline" | "audio";
   canUndo: boolean;
+  canRedo?: boolean;
   onUndo: () => void;
+  onRedo?: () => void;
   onSplitAtPlayhead: () => void;
   onDeleteSelectedShot: () => void;
   onReorderV1: (fromIdx: number, toIdx: number) => void;
@@ -69,7 +71,9 @@ export function VideoOsTimelineAudioView({
   ctx,
   viewMode,
   canUndo,
+  canRedo = false,
   onUndo,
+  onRedo,
   onSplitAtPlayhead,
   onDeleteSelectedShot,
   onReorderV1,
@@ -629,9 +633,11 @@ export function VideoOsTimelineAudioView({
         shotIndex={shotIndex}
         currentTime={currentTime}
         canUndo={canUndo}
+        canRedo={canRedo}
         onSelectShot={ctx.onSelectShot}
         onSeekTo={ctx.onSeekTo}
         onUndo={onUndo}
+        onRedo={onRedo}
         onSplitAtPlayhead={onSplitAtPlayhead}
         onDeleteSelectedShot={onDeleteSelectedShot}
         onReorderV1={onReorderV1}

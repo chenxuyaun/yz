@@ -116,6 +116,7 @@ export function VideoOsWorldEngineView({ ctx }: Props) {
   const totalDur = computeTotalProjectDuration(state);
 
   const [selectedId, setSelectedId] = useState<WorldNodeId>("story");
+  const [selectedLeaf, setSelectedLeaf] = useState<{ id: string; label: string } | null>(null);
   const [zoomPct, setZoomPct] = useState(100);
   const [showEdges, setShowEdges] = useState(true);
   const [showLeaves, setShowLeaves] = useState(true);
@@ -270,15 +271,23 @@ export function VideoOsWorldEngineView({ ctx }: Props) {
                   if (!p) return null;
                   const lx = p.x + leaf.dx;
                   const ly = p.y + leaf.dy;
+                  const leafActive = selectedLeaf?.id === leaf.id;
                   return (
-                    <g key={leaf.id}>
+                    <g
+                      key={leaf.id}
+                      onClick={() => {
+                        setSelectedLeaf({ id: leaf.id, label: leaf.label });
+                        setSelectedId(leaf.parent);
+                      }}
+                      className="cursor-pointer"
+                    >
                       <line
                         x1={p.x}
                         y1={p.y}
                         x2={lx}
                         y2={ly}
-                        stroke="rgba(23,25,29,0.16)"
-                        strokeWidth={1}
+                        stroke={leafActive ? p.accent : "rgba(23,25,29,0.16)"}
+                        strokeWidth={leafActive ? 1.8 : 1}
                       />
                       <rect
                         x={lx - 42}
@@ -286,15 +295,17 @@ export function VideoOsWorldEngineView({ ctx }: Props) {
                         width={84}
                         height={26}
                         rx={13}
-                        fill="#FFFFFF"
-                        stroke="rgba(23,25,29,0.12)"
+                        fill={leafActive ? "#FFF7F3" : "#FFFFFF"}
+                        stroke={leafActive ? p.accent : "rgba(23,25,29,0.12)"}
+                        strokeWidth={leafActive ? 1.8 : 1}
                       />
                       <text
                         x={lx}
                         y={ly + 4}
                         textAnchor="middle"
                         fontSize="10"
-                        fill="#4B5563"
+                        fontWeight={leafActive ? "600" : "400"}
+                        fill={leafActive ? "#17191D" : "#4B5563"}
                       >
                         {leaf.label}
                       </text>
@@ -455,6 +466,31 @@ export function VideoOsWorldEngineView({ ctx }: Props) {
                   <div className="text-[11px] text-ink-2">画面比例：{state.ratio} · {state.fps} fps</div>
                   <div className="text-[11px] text-ink-2">
                     镜头 {state.videoTrack.length} 镜 · 口播 {state.voiceoverTrack.length} 段 · 字幕 {state.subtitleTrack.length} 条
+                  </div>
+                  {selectedLeaf && (
+                    <div className="mt-1 rounded-lg bg-white px-2 py-1 text-[11px] text-[#FF7545]">
+                      已锚定子节点：{selectedLeaf.label}
+                    </div>
+                  )}
+                </div>
+                <div className="grid grid-cols-3 gap-1.5 rounded-2xl bg-paper-2/75 p-2.5 text-center">
+                  <div className="rounded-xl bg-white py-2">
+                    <div className="text-[14px] font-semibold text-ink tabular-nums-strict">
+                      {activeNode.deps.length}
+                    </div>
+                    <div className="text-[10px] text-ink-3">关联主域</div>
+                  </div>
+                  <div className="rounded-xl bg-white py-2">
+                    <div className="text-[14px] font-semibold text-ink tabular-nums-strict">
+                      {state.videoTrack.length + state.subtitleTrack.length}
+                    </div>
+                    <div className="text-[10px] text-ink-3">波及轨项</div>
+                  </div>
+                  <div className="rounded-xl bg-white py-2">
+                    <div className="text-[14px] font-semibold text-[#FF7545] tabular-nums-strict">
+                      {world.unresolvedFindings.length}
+                    </div>
+                    <div className="text-[10px] text-ink-3">待审告警</div>
                   </div>
                 </div>
               </div>

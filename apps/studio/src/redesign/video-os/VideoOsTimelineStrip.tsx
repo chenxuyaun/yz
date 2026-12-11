@@ -15,6 +15,7 @@ import {
   Mic,
   Music2,
   Plus,
+  Redo2,
   Scissors,
   Sparkles,
   Trash2,
@@ -66,9 +67,11 @@ interface Props {
   shotIndex: number;
   currentTime: number;
   canUndo: boolean;
+  canRedo?: boolean;
   onSelectShot: (idx: number) => void;
   onSeekTo: (sec: number) => void;
   onUndo: () => void;
+  onRedo?: () => void;
   onSplitAtPlayhead: () => void;
   onDeleteSelectedShot: () => void;
   onReorderV1: (fromIdx: number, toIdx: number) => void;
@@ -83,9 +86,11 @@ export function VideoOsTimelineStrip({
   shotIndex,
   currentTime,
   canUndo,
+  canRedo = false,
   onSelectShot,
   onSeekTo,
   onUndo,
+  onRedo,
   onSplitAtPlayhead,
   onDeleteSelectedShot,
   onReorderV1,
@@ -140,6 +145,17 @@ export function VideoOsTimelineStrip({
           >
             <Undo2 className="h-3.5 w-3.5" aria-hidden />
           </button>
+          {onRedo && (
+            <button
+              type="button"
+              disabled={!canRedo}
+              onClick={onRedo}
+              title="重做 (Ctrl+Shift+Z)"
+              className="tactile-press rounded-lg bg-paper-2 p-1.5 text-ink-2 hover:text-ink disabled:opacity-35"
+            >
+              <Redo2 className="h-3.5 w-3.5" aria-hidden />
+            </button>
+          )}
           <button
             type="button"
             disabled={v1Locked || state.videoTrack.length === 0}
@@ -415,19 +431,38 @@ export function VideoOsTimelineStrip({
 
               const seed = tr.key === "a1" ? 1 : tr.key === "a2" ? 2 : 3;
               const waveColor = tr.key === "a1" ? "#3B9A74" : tr.key === "a2" ? "#7959F5" : "#4E87D9";
-              const count =
+              const rowClips =
                 tr.key === "a1"
-                  ? state.voiceoverTrack.length
+                  ? state.voiceoverTrack
                   : tr.key === "a2"
-                    ? state.bgmTrack.filter((b) => !b.label.includes("音效")).length
-                    : state.bgmTrack.filter((b) => b.label.includes("音效") || b.label.includes("重击")).length;
+                    ? state.bgmTrack.filter((b) => !b.label.includes("音效") && !b.label.includes("重击"))
+                    : state.bgmTrack.filter((b) => b.label.includes("音效") || b.label.includes("重击"));
 
               return (
                 <div key={tr.key} className={rowClass}>
-                  <div className="relative h-6 w-full overflow-hidden rounded-lg bg-white/75 px-1">
+                  <div className="relative h-6 w-full overflow-hidden rounded-lg bg-white/85 pr-20 pl-1">
                     <VideoOsWaveform seed={seed} color={waveColor} />
-                    <span className="pointer-events-none absolute top-0.5 right-1.5 text-[9.5px] font-medium text-ink-3 tabular-nums-strict">
-                      {count > 0 ? `${count} 段真实音轨` : "就绪"}
+                    {rowClips.map((ac) => {
+                      const leftPct = Math.min(98, Math.max(0, (ac.timelineStart / totalDur) * 100));
+                      const widthPct = Math.max(
+                        3,
+                        Math.min(100 - leftPct, ((ac.sourceEnd - ac.sourceStart) / totalDur) * 100),
+                      );
+                      return (
+                        <button
+                          key={ac.id}
+                          type="button"
+                          onClick={() => onSeekTo(ac.timelineStart)}
+                          style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
+                          title={`${ac.label} · ${formatNleTimecode(ac.timelineStart)}`}
+                          className="absolute top-0.5 bottom-0.5 truncate rounded-md border border-black/10 bg-white/80 px-1.5 text-left text-[9.5px] font-medium text-ink shadow-2xs backdrop-blur-[2px] hover:bg-white"
+                        >
+                          {ac.label}
+                        </button>
+                      );
+                    })}
+                    <span className="pointer-events-none absolute top-1/2 right-1.5 z-10 -translate-y-1/2 rounded-md bg-white/95 px-1.5 py-0.5 text-[9.5px] font-medium text-ink-2 shadow-2xs ring-1 ring-black/6 tabular-nums-strict">
+                      {rowClips.length > 0 ? `${rowClips.length} 段音轨` : "就绪"}
                     </span>
                   </div>
                 </div>

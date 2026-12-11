@@ -125,6 +125,8 @@ export function VideoOsWorkspace({
   const lastIncomingProjectRef = useRef<string>("");
   const lastIncomingVideoRef = useRef<string>("");
   const lastIncomingNleRef = useRef<string>("");
+  const lastTickRef = useRef<number>(0);
+  const rafRef = useRef<number>(0);
 
   // 初始化加载已存工程列表
   useEffect(() => {
@@ -157,11 +159,10 @@ export function VideoOsWorkspace({
   useEffect(() => {
     if (!playing || !active) return;
     const total = Math.max(0.1, computeTotalProjectDuration(state));
-    let lastTick = performance.now();
-    let raf = 0;
+    lastTickRef.current = performance.now();
     const step = (now: number) => {
-      const dt = Math.min(0.1, (now - lastTick) / 1000);
-      lastTick = now;
+      const dt = Math.min(0.1, (now - lastTickRef.current) / 1000);
+      lastTickRef.current = now;
       setCurrentTime((prev) => {
         const next = prev + dt;
         if (next >= total) {
@@ -170,10 +171,10 @@ export function VideoOsWorkspace({
         }
         return next;
       });
-      raf = requestAnimationFrame(step);
+      rafRef.current = requestAnimationFrame(step);
     };
-    raf = requestAnimationFrame(step);
-    return () => cancelAnimationFrame(raf);
+    rafRef.current = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(rafRef.current);
   }, [active, playing, state]);
 
   const commitState = useCallback(
@@ -313,17 +314,28 @@ export function VideoOsWorkspace({
   }, [incomingNleProject, onProjectsChanged]);
 
   const handleUndo = useCallback(() => {
-    setHistory((h) => {
-      if (h.past.length === 0) return h;
-      const last = h.past[h.past.length - 1];
-      setState((cur) => applyNleSnapshot(cur, last));
-      setDirty(true);
-      return {
-        past: h.past.slice(0, -1),
-        future: [takeNleSnapshot(state), ...h.future].slice(0, 30),
-      };
-    });
-  }, [state]);
+    if (history.past.length === 0) return;
+    const last = history.past[history.past.length - 1];
+    const curSnap = takeNleSnapshot(state);
+    setState((cur) => applyNleSnapshot(cur, last));
+    setHistory((h) => ({
+      past: h.past.slice(0, -1),
+      future: [curSnap, ...h.future].slice(0, 30),
+    }));
+    setDirty(true);
+  }, [history.past, state]);
+
+  const handleRedo = useCallback(() => {
+    if (history.future.length === 0) return;
+    const [nextSnap, ...rest] = history.future;
+    const curSnap = takeNleSnapshot(state);
+    setState((cur) => applyNleSnapshot(cur, nextSnap));
+    setHistory((h) => ({
+      past: [...h.past, curSnap].slice(-35),
+      future: rest,
+    }));
+    setDirty(true);
+  }, [history.future, state]);
 
   const handleRestoreSnapshot = useCallback(
     (snap: NleEditableSnapshot) => {
@@ -332,7 +344,7 @@ export function VideoOsWorkspace({
     [commitState],
   );
 
-  // 键盘快捷键（Space / Ctrl+Z / Ctrl+S）
+  // 键盘快捷键（Space / Ctrl+Z / Ctrl+Shift+Z / Ctrl+S）
   useEffect(() => {
     if (!active) return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -344,6 +356,12 @@ export function VideoOsWorkspace({
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
         e.preventDefault();
         void handleSaveProject();
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z" && e.shiftKey) {
+        e.preventDefault();
+        handleRedo();
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "y") {
+        e.preventDefault();
+        handleRedo();
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z" && !e.shiftKey) {
         e.preventDefault();
         handleUndo();
@@ -351,7 +369,7 @@ export function VideoOsWorkspace({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [active, handleSaveProject, handleUndo]);
+  }, [active, handleRedo, handleSaveProject, handleUndo]);
 
   const handleSplitAtPlayhead = () => {
     commitState((prev) => {
@@ -644,7 +662,9 @@ export function VideoOsWorkspace({
             <VideoOsDirectorView
               ctx={ctx}
               canUndo={history.past.length > 0}
+              canRedo={history.future.length > 0}
               onUndo={handleUndo}
+              onRedo={handleRedo}
               onRestoreSnapshot={handleRestoreSnapshot}
               onSplitAtPlayhead={handleSplitAtPlayhead}
               onDeleteSelectedShot={handleDeleteSelectedShot}
@@ -664,7 +684,9 @@ export function VideoOsWorkspace({
               ctx={ctx}
               viewMode={route}
               canUndo={history.past.length > 0}
+              canRedo={history.future.length > 0}
               onUndo={handleUndo}
+              onRedo={handleRedo}
               onSplitAtPlayhead={handleSplitAtPlayhead}
               onDeleteSelectedShot={handleDeleteSelectedShot}
               onReorderV1={handleReorderV1}

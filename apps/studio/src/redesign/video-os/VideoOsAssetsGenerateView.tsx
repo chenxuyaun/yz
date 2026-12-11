@@ -4,11 +4,12 @@
  * - 镜头生成：真实接入 `chatComplete` 摄影提示词扩写 + `generateShotImageViaJobs` 队列出图 -> 入库/挂载时间线并配置运镜（视频模式时清晰标注本地由 AI 关键帧+动态运镜入轨）。
  */
 import { useEffect, useMemo, useState } from "react";
-import { motion } from "motion/react";
+import { AnimatePresence, motion } from "motion/react";
 import {
   Check,
   Film,
   FolderPlus,
+  History,
   Image as ImageIcon,
   LayoutGrid,
   List,
@@ -21,6 +22,7 @@ import {
   Trash2,
   UserCheck,
   Wand2,
+  X,
 } from "lucide-react";
 import { chatComplete } from "../../lib/api-chat";
 import {
@@ -43,7 +45,7 @@ import {
   type NleMotionPreset,
   type VideoOsGenVariant,
 } from "../nle/nle-types";
-import { TACTILE_SPRING } from "../utils/tactile-motion";
+import { TACTILE_SPRING, TOP_DRAWER_TRANSITION } from "../utils/tactile-motion";
 import type { VideoOsViewContext } from "./video-os-types";
 
 interface Props {
@@ -89,6 +91,14 @@ export function VideoOsAssetsGenerateView({ ctx, viewMode }: Props) {
   const [genDuration, setGenDuration] = useState(4);
   const [expandingPrompt, setExpandingPrompt] = useState(false);
   const [generating, setGenerating] = useState(false);
+  const [promptMode, setPromptMode] = useState<"free" | "structured">("free");
+  const [structFields, setStructFields] = useState({
+    subject: "城市清晨街角的旅人背影",
+    camera: "缓慢推进跟拍",
+    lighting: "金色晨光 + 柔和轮廓光",
+    texture: "35mm 胶片颗粒与自然肤色",
+  });
+  const [historyOpen, setHistoryOpen] = useState(false);
 
   const loadCollections = async () => {
     try {
@@ -100,8 +110,29 @@ export function VideoOsAssetsGenerateView({ ctx, viewMode }: Props) {
   };
 
   useEffect(() => {
-    void loadCollections();
+    let cancelled = false;
+    void creativeRuntime.collections
+      .list()
+      .then((list) => {
+        if (!cancelled) setCollections(list);
+      })
+      .catch(() => {
+        if (!cancelled) setCollections([]);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, []);
+
+  const syncStructuredPrompt = (nextFields: typeof structFields) => {
+    setStructFields(nextFields);
+    setGenPrompt(
+      [nextFields.subject, nextFields.camera, nextFields.lighting, nextFields.texture]
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .join("，"),
+    );
+  };
 
   const filteredAssets = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -304,6 +335,14 @@ export function VideoOsAssetsGenerateView({ ctx, viewMode }: Props) {
               );
             })}
           </div>
+          <button
+            type="button"
+            onClick={() => setHistoryOpen(true)}
+            className="tactile-press flex items-center gap-1.5 rounded-xl bg-paper-2 px-3 py-1.5 text-[12px] font-medium text-ink hover:text-[#FF7545]"
+          >
+            <History className="h-3.5 w-3.5" />
+            生成历史 ({meta.generated.length})
+          </button>
           <button
             type="button"
             disabled={importing}
@@ -607,7 +646,28 @@ export function VideoOsAssetsGenerateView({ ctx, viewMode }: Props) {
 
             <div>
               <div className="mb-1.5 flex items-center justify-between">
-                <span className="text-[12px] font-semibold text-ink">画面提示词</span>
+                <div className="flex items-center gap-2">
+                  <span className="text-[12px] font-semibold text-ink">画面提示词</span>
+                  <div className="flex rounded-lg bg-paper-2 p-0.5 text-[10.5px]">
+                    <button
+                      type="button"
+                      onClick={() => setPromptMode("free")}
+                      className={`rounded-md px-2 py-0.5 ${promptMode === "free" ? "bg-white font-semibold text-ink shadow-2xs" : "text-ink-3"}`}
+                    >
+                      自由描述
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPromptMode("structured");
+                        syncStructuredPrompt(structFields);
+                      }}
+                      className={`rounded-md px-2 py-0.5 ${promptMode === "structured" ? "bg-white font-semibold text-ink shadow-2xs" : "text-ink-3"}`}
+                    >
+                      结构化拼装
+                    </button>
+                  </div>
+                </div>
                 <button
                   type="button"
                   disabled={expandingPrompt}
@@ -622,13 +682,41 @@ export function VideoOsAssetsGenerateView({ ctx, viewMode }: Props) {
                   AI 扩写摄影词
                 </button>
               </div>
-              <textarea
-                rows={4}
-                value={genPrompt}
-                onChange={(e) => setGenPrompt(e.target.value)}
-                className="tactile-input w-full rounded-2xl bg-paper-2 p-3 text-[12px] leading-relaxed text-ink"
-                placeholder="描写主体、景别、光影与材质..."
-              />
+              {promptMode === "structured" ? (
+                <div className="grid grid-cols-2 gap-2 rounded-2xl bg-paper-2/75 p-2.5 ring-1 ring-black/5">
+                  {(
+                    [
+                      { key: "subject", label: "主体与动作" },
+                      { key: "camera", label: "机位与运镜" },
+                      { key: "lighting", label: "光线氛围" },
+                      { key: "texture", label: "胶片与材质" },
+                    ] as const
+                  ).map((f) => (
+                    <div key={f.key}>
+                      <label className="mb-0.5 block text-[10px] text-ink-3">{f.label}</label>
+                      <input
+                        type="text"
+                        value={structFields[f.key]}
+                        onChange={(e) =>
+                          syncStructuredPrompt({ ...structFields, [f.key]: e.target.value })
+                        }
+                        className="tactile-input w-full rounded-lg bg-white px-2 py-1 text-[11px] text-ink"
+                      />
+                    </div>
+                  ))}
+                  <div className="col-span-2 rounded-lg bg-white/80 px-2 py-1 text-[10.5px] text-ink-2">
+                    合成词：{genPrompt}
+                  </div>
+                </div>
+              ) : (
+                <textarea
+                  rows={4}
+                  value={genPrompt}
+                  onChange={(e) => setGenPrompt(e.target.value)}
+                  className="tactile-input w-full rounded-2xl bg-paper-2 p-3 text-[12px] leading-relaxed text-ink"
+                  placeholder="描写主体、景别、光影与材质..."
+                />
+              )}
             </div>
 
             <div>
@@ -763,6 +851,98 @@ export function VideoOsAssetsGenerateView({ ctx, viewMode }: Props) {
           </section>
         </div>
       )}
+
+      {/* 生成历史抽屉/弹窗 */}
+      <AnimatePresence>
+        {historyOpen && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/35 p-4 backdrop-blur-xs"
+            onClick={() => setHistoryOpen(false)}
+          >
+            <motion.div
+              initial={{ opacity: 0, y: 12, scale: 0.98 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 8, scale: 0.98 }}
+              transition={TOP_DRAWER_TRANSITION}
+              onClick={(e) => e.stopPropagation()}
+              className="tactile-card flex max-h-[82vh] w-full max-w-2xl flex-col overflow-hidden rounded-[24px] bg-white p-5 shadow-xl"
+            >
+              <div className="mb-3 flex items-center justify-between border-b border-black/6 pb-3">
+                <div className="flex items-center gap-2">
+                  <History className="h-4 w-4 text-[#FF7545]" />
+                  <h3 className="text-[15px] font-semibold text-ink">
+                    镜头生成历史记录（{meta.generated.length}）
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setHistoryOpen(false)}
+                  className="rounded-lg p-1 text-ink-3 hover:bg-paper-2 hover:text-ink"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="flex-1 space-y-2.5 overflow-y-auto pr-1">
+                {meta.generated.length === 0 ? (
+                  <div className="rounded-2xl bg-paper-2 p-8 text-center text-[12px] text-ink-3">
+                    暂无历史生成记录，在「镜头生成」出图后将自动归档于此。
+                  </div>
+                ) : (
+                  meta.generated.map((v) => (
+                    <div
+                      key={v.id}
+                      className="flex flex-wrap items-center gap-3 rounded-2xl bg-paper-2/75 p-2.5 ring-1 ring-black/6"
+                    >
+                      <img
+                        src={saiosAssetUrl(v.sourcePath)}
+                        alt={v.name}
+                        className="h-16 w-28 shrink-0 rounded-xl bg-[#17191D] object-cover"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2">
+                          <span className="text-[12px] font-semibold text-ink">{v.name}</span>
+                          <span className="rounded-full bg-white px-2 py-0.5 text-[10px] text-ink-2">
+                            {v.mode} · {v.duration}s
+                          </span>
+                        </div>
+                        <p className="mt-0.5 line-clamp-2 text-[11px] text-ink-3">{v.prompt}</p>
+                      </div>
+                      <div className="flex shrink-0 flex-col gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setGenPrompt(v.prompt);
+                            setPromptMode("free");
+                            setHistoryOpen(false);
+                            ctx.onNavigate("generate");
+                          }}
+                          className="tactile-press rounded-lg bg-white px-2.5 py-1 text-[11px] font-medium text-ink ring-1 ring-black/8"
+                        >
+                          复用提示词
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            attachVariantToTimeline(v);
+                            setHistoryOpen(false);
+                          }}
+                          className="tactile-press rounded-lg bg-[#FF7545] px-2.5 py-1 text-[11px] font-medium text-white"
+                        >
+                          排入 V1
+                        </button>
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }

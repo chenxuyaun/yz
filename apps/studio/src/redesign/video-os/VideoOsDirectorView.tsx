@@ -46,7 +46,9 @@ import type { VideoOsViewContext } from "./video-os-types";
 interface Props {
   ctx: VideoOsViewContext;
   canUndo: boolean;
+  canRedo?: boolean;
   onUndo: () => void;
+  onRedo?: () => void;
   onRestoreSnapshot: (snap: NleEditableSnapshot) => void;
   onSplitAtPlayhead: () => void;
   onDeleteSelectedShot: () => void;
@@ -69,7 +71,9 @@ const DEPTH_OPTIONS = ["浅景深 f/1.8", "均衡 f/2.8", "深景深 f/5.6"];
 export function VideoOsDirectorView({
   ctx,
   canUndo,
+  canRedo = false,
   onUndo,
+  onRedo,
   onRestoreSnapshot,
   onSplitAtPlayhead,
   onDeleteSelectedShot,
@@ -87,7 +91,7 @@ export function VideoOsDirectorView({
 
   const [promptInput, setPromptInput] = useState("");
   const [sending, setSending] = useState(false);
-  const [messages, setMessages] = useState<NleDirectorChatMessage[]>([
+  const [messages, setMessages] = useState<NleDirectorChatMessage[]>(() => [
     {
       id: "welcome-director",
       role: "director",
@@ -608,9 +612,11 @@ export function VideoOsDirectorView({
         shotIndex={shotIndex}
         currentTime={currentTime}
         canUndo={canUndo}
+        canRedo={canRedo}
         onSelectShot={ctx.onSelectShot}
         onSeekTo={ctx.onSeekTo}
         onUndo={onUndo}
+        onRedo={onRedo}
         onSplitAtPlayhead={onSplitAtPlayhead}
         onDeleteSelectedShot={onDeleteSelectedShot}
         onReorderV1={onReorderV1}

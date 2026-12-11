@@ -1,8 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
+  applyNleSnapshot,
   computeVideoOsWorldStatus,
   createEmptyNleProject,
   ensureVideoOsMeta,
+  pushNleHistory,
+  reorderVideoClips,
+  splitV1ClipAtTimelineTime,
+  takeNleSnapshot,
   withVideoOsVersion,
 } from "../nle/nle-engine";
 import { DEFAULT_VIDEO_OS_DRAFT, VIDEO_OS_NAV_ITEMS } from "./video-os-types";
@@ -64,5 +69,48 @@ describe("AI Video OS v2.2 导航契约与 WorldState 状态计算", () => {
     expect(world.totalDurationSec).toBeCloseTo(5, 2);
     expect(world.visualScore).toBeGreaterThanOrEqual(90);
     expect(world.storyScore).toBe(100);
+  });
+
+  it("支持 V1 切分、拖拽重排及撤销/重做双向快照回滚", () => {
+    const base = createEmptyNleProject("撤销与时间线测试");
+    const initial = {
+      ...base,
+      videoTrack: [
+        {
+          id: "clip-1",
+          assetId: "a1",
+          sourcePath: "D:/demo/a.mp4",
+          mediaType: "video" as const,
+          label: "第一镜",
+          sourceStart: 0,
+          sourceEnd: 6,
+          sourceDuration: 6,
+          speed: 1,
+          volume: 1,
+          fit: "cover" as const,
+          transitionAfter: "none" as const,
+          transitionDuration: 0,
+          hasAudio: true,
+          thumbs: [],
+        },
+      ],
+    };
+
+    const h1 = pushNleHistory({ past: [], future: [] }, initial);
+    const splitTrack = splitV1ClipAtTimelineTime(initial.videoTrack, 2.5);
+    expect(splitTrack).not.toBeNull();
+    expect(splitTrack).toHaveLength(2);
+
+    const reordered = reorderVideoClips(splitTrack!, 0, 1);
+    expect(reordered[0]?.id).not.toBe(splitTrack![0]?.id);
+
+    const afterSplit = { ...initial, videoTrack: reordered };
+    const snapBefore = h1.past[0]!;
+    const futureSnap = takeNleSnapshot(afterSplit);
+    const restored = applyNleSnapshot(afterSplit, snapBefore);
+    expect(restored.videoTrack).toHaveLength(1);
+
+    const redone = applyNleSnapshot(restored, futureSnap);
+    expect(redone.videoTrack).toHaveLength(2);
   });
 });
