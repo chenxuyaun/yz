@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { Film, Grid, MessageSquarePlus, Pause, Play, SkipBack, SkipForward } from "lucide-react";
 import { saiosAssetUrl } from "../../saios/saios-api";
 import { NleCanvasOverlayStage } from "./NleCanvasOverlayStage";
+import { NleIconBtn } from "./NleIconBtn";
 import {
   computeAudioEnvelopeGain,
   computeTotalProjectDuration,
@@ -304,13 +305,10 @@ export function NleMonitorPlayer({
       {/* 暗调监视器舞台区 */}
       <div className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden rounded-2xl bg-[#111318] p-3">
         {state.videoTrack.length === 0 ? (
-          <div className="flex flex-col items-center gap-2 text-center text-white/60">
-            <Film className="h-8 w-8 text-white/35" aria-hidden />
-            <div className="text-[13px] font-medium text-white/80">
-              从左侧素材箱添加视频/图片到 V1，或用 AI 导演一键混剪
-            </div>
-            <div className="text-[11px] text-white/45">
-              支持多段混剪拼接、拖拽裁剪、BGM 自动压低与词级高亮字幕预览
+          <div className="flex flex-col items-center gap-1.5 text-center text-white/55">
+            <Film className="h-7 w-7 text-white/30" aria-hidden />
+            <div className="text-[12px] font-medium text-white/75">
+              从左侧添加素材，或交由 AI 导演一键生成
             </div>
           </div>
         ) : (
@@ -553,20 +551,18 @@ export function NleMonitorPlayer({
         </div>
 
         <div className="flex items-center gap-1.5 text-[11px] text-ink-3 tabular-nums-strict">
-          <button
-            type="button"
+          <NleIconBtn
+            icon={<Grid className="h-3.5 w-3.5" aria-hidden />}
+            tooltip={showSafeGuides ? "隐藏安全区参考框" : "显示安全区参考框"}
+            tone="soft"
+            active={showSafeGuides}
             onClick={() => setShowSafeGuides((v) => !v)}
-            title="显示或隐藏竖屏/横屏安全区参考线"
-            className={`tactile-press inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-[10.5px] font-medium ${
-              showSafeGuides ? "bg-[#17191D] text-white" : "bg-paper-2 text-ink-2 hover:text-ink"
-            }`}
-          >
-            <Grid className="h-3 w-3" aria-hidden />
-            安全框
-          </button>
+          />
           {onAddToDirectorChat && activeClip && (
-            <button
-              type="button"
+            <NleIconBtn
+              icon={<MessageSquarePlus className="h-3.5 w-3.5" aria-hidden />}
+              tooltip="引用当前画布镜头到 AI 导演"
+              tone="accent"
               onClick={() =>
                 onAddToDirectorChat({
                   id: `anc-${Date.now().toString(36)}`,
@@ -576,12 +572,7 @@ export function NleMonitorPlayer({
                   startSec: Math.round(currentTime * 100) / 100,
                 })
               }
-              title="将当前画布镜头与时间码引用到 AI 导演"
-              className="tactile-press inline-flex items-center gap-1 rounded-lg bg-[#FFF4EE] px-2 py-0.5 text-[10.5px] font-medium text-[#D95525]"
-            >
-              <MessageSquarePlus className="h-3 w-3" aria-hidden />
-              引用画布
-            </button>
+            />
           )}
           <span className="rounded-lg bg-paper-2 px-2 py-0.5 font-mono text-ink-2">
             {state.ratio}

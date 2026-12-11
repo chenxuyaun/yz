@@ -6,16 +6,20 @@ import { useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import {
   AlertTriangle,
+  Blend,
   Bot,
   Clock,
   Film,
   LoaderCircle,
+  Mic,
   RotateCcw,
   Send,
   Sparkles,
   Undo2,
   X,
+  Zap,
 } from "lucide-react";
+import { NleIconBtn } from "./NleIconBtn";
 import { formatNleTimecode } from "./nle-engine";
 import type {
   NleDirectorChatMessage,
@@ -37,11 +41,31 @@ interface Props {
 }
 
 const QUICK_INTENTS = [
-  "把引用镜头延长 2 秒，后面字幕配音顺延",
-  "全部改为模糊填充（blur_fill）去掉黑边",
-  "按口播边界对齐全片画面节奏",
-  "在当前位置加闪白转场和重击音效",
-];
+  {
+    id: "extend",
+    icon: Clock,
+    label: "延长 2 秒 · 顺延全轨",
+    prompt: "把引用镜头延长 2 秒，后面字幕配音顺延",
+  },
+  {
+    id: "blur",
+    icon: Blend,
+    label: "全部模糊填充 · 去黑边",
+    prompt: "全部改为模糊填充（blur_fill）去掉黑边",
+  },
+  {
+    id: "align",
+    icon: Mic,
+    label: "按口播对齐全片节奏",
+    prompt: "按口播边界对齐全片画面节奏",
+  },
+  {
+    id: "flash_boom",
+    icon: Zap,
+    label: "加闪白转场与重击音效",
+    prompt: "在当前位置加闪白转场和重击音效",
+  },
+] as const;
 
 export function NleDirectorChatPanel({
   state,
@@ -73,24 +97,20 @@ export function NleDirectorChatPanel({
             AI 导演工作台
           </span>
           <div className="flex items-center gap-1">
-            <button
-              type="button"
+            <NleIconBtn
+              icon={<Clock className="h-3.5 w-3.5 text-[#FF7545]" aria-hidden />}
+              tooltip="引用当前播放头时间码到对话"
+              tooltipSide="bottom"
               onClick={onAddPlayheadAnchor}
-              title="把当前播放头时间码引用到对话"
-              className="tactile-press inline-flex items-center gap-1 rounded-lg bg-white px-2 py-0.5 text-[10px] font-medium text-ink-2 ring-1 ring-black/6 hover:text-ink"
-            >
-              <Clock className="h-3 w-3 text-[#FF7545]" aria-hidden />
-              + 当前时间点
-            </button>
+            />
             {messages.length > 0 && (
-              <button
-                type="button"
+              <NleIconBtn
+                icon={<RotateCcw className="h-3.5 w-3.5" aria-hidden />}
+                tooltip="清空本工程导演对话"
+                tooltipSide="bottom"
+                tone="soft"
                 onClick={onClearChat}
-                title="清空本工程对话历史"
-                className="tactile-press rounded-lg p-1 text-ink-3 hover:bg-white hover:text-ink"
-              >
-                <RotateCcw className="h-3 w-3" aria-hidden />
-              </button>
+              />
             )}
           </div>
         </div>
@@ -138,23 +158,22 @@ export function NleDirectorChatPanel({
                 <Bot className="h-3.5 w-3.5" aria-hidden />
               </div>
               <div className="text-[11px] leading-relaxed text-ink-2">
-                不用手拖时间线：在下方点选任意镜头按{" "}
-                <span className="font-semibold text-ink">「引用到导演」</span>
-                ，直接告诉我怎么改。改长短会自动顺延后续字幕和配音，并保留撤销点。
+                选中镜头点时间线气泡图标引用，直接用自然语言改片。悬停下方图标可执行常用快捷指令：
               </div>
             </div>
-            <div className="flex flex-wrap gap-1 pt-0.5">
-              {QUICK_INTENTS.map((q) => (
-                <button
-                  key={q}
-                  type="button"
-                  disabled={busy || state.videoTrack.length === 0}
-                  onClick={() => onSendMessage(q)}
-                  className="tactile-press rounded-full bg-white px-2.5 py-1 text-left text-[10.5px] text-ink-2 ring-1 ring-black/6 hover:text-ink disabled:opacity-40"
-                >
-                  {q}
-                </button>
-              ))}
+            <div className="flex items-center gap-1.5 pt-0.5">
+              {QUICK_INTENTS.map((q) => {
+                const Icon = q.icon;
+                return (
+                  <NleIconBtn
+                    key={q.id}
+                    icon={<Icon className="h-3.5 w-3.5" aria-hidden />}
+                    tooltip={q.label}
+                    disabled={busy || state.videoTrack.length === 0}
+                    onClick={() => onSendMessage(q.prompt)}
+                  />
+                );
+              })}
             </div>
           </div>
         ) : (
@@ -255,15 +274,19 @@ export function NleDirectorChatPanel({
           <span className="text-[10px] text-ink-3 tabular-nums-strict">
             V1 {state.videoTrack.length} 镜 · {state.ratio}
           </span>
-          <button
-            type="button"
+          <NleIconBtn
+            icon={
+              busy ? (
+                <LoaderCircle className="h-3.5 w-3.5 animate-spin" aria-hidden />
+              ) : (
+                <Send className="h-3.5 w-3.5" aria-hidden />
+              )
+            }
+            tooltip="执行改片 (Enter)"
             disabled={busy || !draft.trim()}
             onClick={submit}
-            className="tactile-press inline-flex items-center gap-1 rounded-xl bg-[#FF7545] px-3 py-1 text-[11px] font-semibold text-white shadow-sm hover:opacity-92 disabled:opacity-40"
-          >
-            <Send className="h-3 w-3" aria-hidden />
-            执行改片
-          </button>
+            className="!bg-[#FF7545] !text-white !ring-0 hover:opacity-92"
+          />
         </div>
       </div>
     </div>

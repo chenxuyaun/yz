@@ -21,6 +21,7 @@ import {
   ZoomIn,
 } from "lucide-react";
 import { saiosAssetUrl } from "../../saios/saios-api";
+import { NleIconBtn } from "./NleIconBtn";
 import {
   computeTotalProjectDuration,
   computeV1TimelineLayout,
@@ -342,11 +343,12 @@ export function NleMultiTrackTimeline({
 
   return (
     <section className="tactile-card flex h-[304px] shrink-0 flex-col overflow-hidden rounded-[20px]">
-      {/* 1. 时间线工具条 */}
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-black/6 bg-paper/70 px-3.5 py-2">
+      {/* 1. 时间线工具条（纯图标 + 悬停文字浮标） */}
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-black/6 bg-paper/70 px-3 py-1.5">
         <div className="flex items-center gap-1.5">
-          <button
-            type="button"
+          <NleIconBtn
+            icon={<Scissors className="h-3.5 w-3.5" aria-hidden />}
+            tooltip="切分选中轨或播放头处片段 (B)"
             disabled={
               state.videoTrack.length === 0 &&
               state.voiceoverTrack.length === 0 &&
@@ -355,85 +357,65 @@ export function NleMultiTrackTimeline({
               state.subtitleTrack.length === 0
             }
             onClick={onSplitAtPlayhead}
-            title="在当前播放头切分选中轨（未选中时切分 V1/A1/T1）(B)"
-            className="tactile-press inline-flex items-center gap-1 rounded-xl bg-white px-2.5 py-1 text-[11.5px] font-medium text-ink shadow-sm ring-1 ring-black/6 disabled:opacity-40"
-          >
-            <Scissors className="h-3.5 w-3.5" aria-hidden />
-            切分
-          </button>
-          <button
-            type="button"
+          />
+          <NleIconBtn
+            icon={<Copy className="h-3.5 w-3.5" aria-hidden />}
+            tooltip="复制选中片段向后放置 (Ctrl+D)"
             disabled={!selection}
             onClick={onDuplicateSelected}
-            title="克隆复制选中片段向后放置 (Ctrl+D)"
-            className="tactile-press inline-flex items-center gap-1 rounded-xl bg-white px-2.5 py-1 text-[11.5px] font-medium text-ink shadow-sm ring-1 ring-black/6 disabled:opacity-35"
-          >
-            <Copy className="h-3.5 w-3.5" aria-hidden />
-            复制
-          </button>
-          <button
-            type="button"
+          />
+          <NleIconBtn
+            icon={<Trash2 className="h-3.5 w-3.5" aria-hidden />}
+            tooltip="删除选中片段 (Delete)"
+            tone="danger"
             disabled={!selection}
             onClick={onDeleteSelected}
-            title="删除选中片段 (Delete)"
-            className="tactile-press inline-flex items-center gap-1 rounded-xl bg-white px-2.5 py-1 text-[11.5px] font-medium text-cinnabar shadow-sm ring-1 ring-black/6 disabled:opacity-35"
-          >
-            <Trash2 className="h-3.5 w-3.5" aria-hidden />
-            删除
-          </button>
-          <button
-            type="button"
+          />
+          <NleIconBtn
+            icon={<Magnet className="h-3.5 w-3.5" aria-hidden />}
+            tooltip={snapEnabled ? "时间轴磁吸已开启（点击关闭）" : "开启时间轴磁吸对齐"}
+            tone="soft"
+            active={snapEnabled}
             onClick={onToggleSnap}
-            title="开启或关闭时间轴磁吸对齐"
-            className={`tactile-press inline-flex items-center gap-1 rounded-xl px-2.5 py-1 text-[11.5px] font-medium transition ${
-              snapEnabled
-                ? "bg-[#17191D] text-white"
-                : "bg-paper-2 text-ink-2 hover:text-ink"
-            }`}
-          >
-            <Magnet className="h-3.5 w-3.5" aria-hidden />
-            吸附
-          </button>
+          />
 
           {onAddToDirectorChat && (
-            <button
-              type="button"
+            <NleIconBtn
+              icon={<MessageSquarePlus className="h-3.5 w-3.5" aria-hidden />}
+              tooltip="引用当前镜头或时间点到 AI 导演"
+              tone="accent"
               onClick={() => onAddToDirectorChat(buildDirectorAnchor())}
-              title="将当前选中镜头或播放头时间点引用到 AI 导演对话 (Add to Chat)"
-              className="tactile-press inline-flex items-center gap-1 rounded-xl bg-[#FFF4EE] px-2.5 py-1 text-[11.5px] font-medium text-[#D95525] ring-1 ring-[#FF7545]/25 hover:bg-[#FFE9DD]"
-            >
-              <MessageSquarePlus className="h-3.5 w-3.5" aria-hidden />
-              引用到导演
-            </button>
+            />
           )}
 
-          <div className="ml-1 flex items-center gap-0.5 rounded-xl bg-paper-2 p-0.5">
-            <button
-              type="button"
+          <div className="ml-1 flex items-center gap-1 rounded-xl bg-paper-2 p-0.5">
+            <NleIconBtn
+              icon={<Undo2 className="h-3.5 w-3.5" aria-hidden />}
+              tooltip="撤销 (Ctrl+Z)"
+              tone="soft"
               disabled={!canUndo}
               onClick={onUndo}
-              title="撤销 (Ctrl+Z)"
-              className="tactile-press rounded-lg p-1 text-ink-2 hover:bg-white hover:text-ink disabled:opacity-30"
-            >
-              <Undo2 className="h-3.5 w-3.5" aria-hidden />
-            </button>
-            <button
-              type="button"
+              className="h-6 min-w-6"
+            />
+            <NleIconBtn
+              icon={<Redo2 className="h-3.5 w-3.5" aria-hidden />}
+              tooltip="重做 (Ctrl+Y)"
+              tone="soft"
               disabled={!canRedo}
               onClick={onRedo}
-              title="重做 (Ctrl+Y)"
-              className="tactile-press rounded-lg p-1 text-ink-2 hover:bg-white hover:text-ink disabled:opacity-30"
-            >
-              <Redo2 className="h-3.5 w-3.5" aria-hidden />
-            </button>
+              className="h-6 min-w-6"
+            />
           </div>
         </div>
 
         <div className="flex items-center gap-3 text-[11px] text-ink-2">
-          <span className="font-mono text-ink-3 tabular-nums-strict">
-            总长 {formatNleTimecode(totalDur)}
+          <span
+            title="成片总时长"
+            className="font-mono text-ink-3 tabular-nums-strict"
+          >
+            {formatNleTimecode(totalDur)}
           </span>
-          <label className="flex items-center gap-1.5">
+          <label className="flex items-center gap-1.5" title="缩放时间轴比例">
             <ZoomIn className="h-3.5 w-3.5 text-ink-3" aria-hidden />
             <input
               type="range"
@@ -451,30 +433,45 @@ export function NleMultiTrackTimeline({
 
       {/* 2. 轨道左标签 + 右侧水平滚动时间轨区域 */}
       <div className="flex min-h-0 flex-1 overflow-hidden">
-        {/* 固定轨道头栏 */}
-        <div className="flex w-[86px] shrink-0 flex-col border-r border-black/6 bg-paper-2/85 text-[10.5px] font-medium text-ink-2">
-          <div className="flex h-6 items-center justify-center border-b border-black/6 text-[10px] text-ink-3">
-            时间轴
+        {/* 固定紧凑轨道头栏（图标+短编号，悬停显示轨道说明） */}
+        <div className="flex w-[56px] shrink-0 flex-col border-r border-black/6 bg-paper-2/85 text-[10px] font-semibold text-ink-2">
+          <div className="flex h-6 items-center justify-center border-b border-black/6 text-[9.5px] text-ink-3">
+            刻度
           </div>
-          <div className="flex h-[46px] items-center gap-1.5 border-b border-black/5 px-2.5">
+          <div
+            title="T1 风格字幕轨"
+            className="flex h-[46px] items-center justify-center gap-1 border-b border-black/5"
+          >
             <Captions className="h-3.5 w-3.5 text-indigo-ink" aria-hidden />
-            <span>T1 字幕</span>
+            <span>T1</span>
           </div>
-          <div className="flex h-[38px] items-center gap-1.5 border-b border-black/5 px-2.5">
+          <div
+            title="V2 画中画 / 花字叠加轨"
+            className="flex h-[38px] items-center justify-center gap-1 border-b border-black/5"
+          >
             <Layers className="h-3.5 w-3.5 text-cinnabar" aria-hidden />
-            <span>V2 叠加</span>
+            <span>V2</span>
           </div>
-          <div className="flex h-[66px] items-center gap-1.5 border-b border-black/5 px-2.5 text-ink">
+          <div
+            title="V1 主画面轨（视频 / 图片混剪）"
+            className="flex h-[66px] items-center justify-center gap-1 border-b border-black/5 text-ink"
+          >
             <Film className="h-3.5 w-3.5 text-[#FF7545]" aria-hidden />
-            <span>V1 主轨</span>
+            <span>V1</span>
           </div>
-          <div className="flex h-[44px] items-center gap-1.5 border-b border-black/5 px-2.5">
+          <div
+            title="A1 独立口播轨"
+            className="flex h-[44px] items-center justify-center gap-1 border-b border-black/5"
+          >
             <Mic className="h-3.5 w-3.5 text-jade" aria-hidden />
-            <span>A1 口播</span>
+            <span>A1</span>
           </div>
-          <div className="flex h-[44px] items-center gap-1.5 px-2.5">
+          <div
+            title="A2 背景配乐与转场音效轨"
+            className="flex h-[44px] items-center justify-center gap-1"
+          >
             <Music2 className="h-3.5 w-3.5 text-amber-700" aria-hidden />
-            <span>A2 配乐</span>
+            <span>A2</span>
           </div>
         </div>
 

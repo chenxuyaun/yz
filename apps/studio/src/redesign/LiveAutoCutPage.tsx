@@ -11,7 +11,6 @@ import { AnimatePresence, motion } from "motion/react";
 import {
   AlertTriangle,
   CheckCircle2,
-  ChevronDown,
   Download,
   History,
   LoaderCircle,
@@ -38,6 +37,7 @@ import {
   transcribeAutoCutMedia,
 } from "./autocut/autocut-api";
 import type { BrowserHandoffPayload } from "./browser/browser-types";
+import { NleIconBtn } from "./nle/NleIconBtn";
 import { NleInspectorPanel } from "./nle/NleInspectorPanel";
 import {
   NleMediaBinPanel,
@@ -1214,15 +1214,15 @@ export function LiveAutoCutPage({
             </span>
           )}
           <div className="relative">
-            <button
-              type="button"
+            <NleIconBtn
+              icon={<History className="h-3.5 w-3.5" aria-hidden />}
+              badge={savedProjects.length}
+              tooltip={`工程记录与切换 (${savedProjects.length})`}
+              tooltipSide="bottom"
+              tone="soft"
+              active={projectsOpen}
               onClick={() => setProjectsOpen((v) => !v)}
-              className="tactile-press inline-flex items-center gap-1 rounded-xl bg-paper-2 px-2.5 py-1 text-[11.5px] font-medium text-ink-2 hover:text-ink tabular-nums-strict"
-            >
-              <History className="h-3.5 w-3.5" aria-hidden />
-              工程 ({savedProjects.length})
-              <ChevronDown className="h-3.5 w-3.5" aria-hidden />
-            </button>
+            />
             <AnimatePresence>
               {projectsOpen && (
                 <motion.div
@@ -1316,39 +1316,43 @@ export function LiveAutoCutPage({
         </AnimatePresence>
 
         {/* 保存 & 审片 & 导出主 CTA */}
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
+        <div className="flex items-center gap-1.5">
+          <NleIconBtn
+            icon={<ShieldCheck className="h-3.5 w-3.5" aria-hidden />}
+            tooltip="AI 导演审片与多端交付"
+            tooltipSide="bottom"
+            tone="accent"
             onClick={() => {
               setReviewOpen(true);
               void handleRunCritic();
             }}
-            className="tactile-press inline-flex items-center gap-1 rounded-xl bg-white px-3 py-1.5 text-[12px] font-medium text-ink shadow-sm ring-1 ring-black/6 hover:bg-paper-2"
-          >
-            <ShieldCheck className="h-3.5 w-3.5 text-[#FF7545]" aria-hidden />
-            导演审片
-          </button>
+          />
 
-          <button
-            type="button"
+          <NleIconBtn
+            icon={
+              saving ? (
+                <LoaderCircle className="h-3.5 w-3.5 animate-spin" aria-hidden />
+              ) : (
+                <Save className="h-3.5 w-3.5" aria-hidden />
+              )
+            }
             disabled={saving}
+            tooltip={saving ? "正在保存工程..." : "保存工程 (Ctrl+S)"}
+            tooltipSide="bottom"
             onClick={() => void handleSaveProject()}
-            className="tactile-press inline-flex items-center gap-1 rounded-xl bg-white px-3 py-1.5 text-[12px] font-medium text-ink shadow-sm ring-1 ring-black/6 disabled:opacity-45"
-          >
-            <Save className="h-3.5 w-3.5" aria-hidden />
-            {saving ? "保存中..." : "保存"}
-          </button>
+          />
 
           {rendering ? (
             <div className="flex items-center gap-2 rounded-xl bg-[#17191D] px-3 py-1.5 text-[12px] font-medium text-white">
               <LoaderCircle className="h-3.5 w-3.5 animate-spin" aria-hidden />
               <span className="tabular-nums-strict">
-                合成中 {renderPct !== null ? `${renderPct}%` : "..."}
+                {renderPct !== null ? `${renderPct}%` : "..."}
               </span>
               <button
                 type="button"
                 onClick={() => void handleCancelRender()}
-                className="ml-1 rounded-md bg-white/15 px-1.5 py-0.5 text-[10.5px] hover:bg-cinnabar"
+                title="取消导出"
+                className="ml-0.5 rounded-md bg-white/15 px-1.5 py-0.5 text-[10.5px] hover:bg-cinnabar"
               >
                 取消
               </button>
@@ -1358,10 +1362,11 @@ export function LiveAutoCutPage({
               type="button"
               disabled={state.videoTrack.length === 0}
               onClick={() => void handleRenderNle()}
-              className="tactile-press inline-flex items-center gap-1.5 rounded-xl bg-[#FF7545] px-4 py-1.5 text-[12px] font-semibold text-white shadow-sm hover:opacity-92 disabled:opacity-40"
+              title="合成并导出成片 MP4"
+              className="tactile-press inline-flex items-center gap-1.5 rounded-xl bg-[#FF7545] px-3.5 py-1.5 text-[12px] font-semibold text-white shadow-sm hover:opacity-92 disabled:opacity-40"
             >
               <Download className="h-3.5 w-3.5" aria-hidden />
-              导出成片 MP4
+              导出 MP4
             </button>
           )}
         </div>

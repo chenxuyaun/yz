@@ -4,22 +4,35 @@
 import { useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import {
+  Bell,
   Captions,
   Check,
   Clapperboard,
+  CloudRain,
+  Disc3,
   Film,
   FolderHeart,
+  Heading,
   Image as ImageIcon,
   LoaderCircle,
+  MessageSquareQuote,
   Mic,
   Music2,
+  PanelBottom,
+  Piano,
   Plus,
+  Radio,
   Scissors,
   Sparkles,
+  Tag,
   Upload,
   Wand2,
+  Waves,
+  Wind,
   X,
+  Zap,
 } from "lucide-react";
+import { NleIconBtn } from "./NleIconBtn";
 import { formatNleTimecode } from "./nle-engine";
 import { NleDirectorChatPanel } from "./NleDirectorChatPanel";
 import type { AiDirectorPlanPreview } from "./nle-api";
@@ -219,121 +232,131 @@ export function NleMediaBinPanel({
       >
         {activeTab === "assets" && (
           <div className="space-y-2.5">
-            <div className="grid grid-cols-2 gap-1.5">
-              <button
-                type="button"
-                disabled={importingMedia}
-                onClick={() => onPickAndImportMedia("all")}
-                className="tactile-press flex items-center justify-center gap-1.5 rounded-xl bg-[#17191D] px-2.5 py-2 text-[11.5px] font-medium text-white shadow-sm disabled:opacity-45"
-              >
-                {importingMedia ? (
-                  <LoaderCircle className="h-3.5 w-3.5 animate-spin" aria-hidden />
-                ) : (
-                  <Upload className="h-3.5 w-3.5" aria-hidden />
-                )}
-                导入多素材
-              </button>
-              <button
-                type="button"
-                onClick={() => setLibraryOpen((v) => !v)}
-                className="tactile-press flex items-center justify-center gap-1.5 rounded-xl bg-paper-2 px-2.5 py-2 text-[11.5px] font-medium text-ink-2 hover:text-ink tabular-nums-strict"
-              >
-                <FolderHeart className="h-3.5 w-3.5" aria-hidden />
-                成片库 ({libraryVideos.length})
-              </button>
-            </div>
-
-            <div className="flex gap-1.5">
-              {(
-                [
-                  { kind: "video", label: "+ 视频" },
-                  { kind: "image", label: "+ 图片" },
-                  { kind: "audio", label: "+ 音乐/配音" },
-                ] as const
-              ).map((b) => (
-                <button
-                  key={b.kind}
-                  type="button"
+            {/* 紧凑纯图标导入与素材库操作条（悬停浮标提示） */}
+            <div className="flex items-center justify-between gap-1.5 rounded-2xl bg-paper-2/85 p-1.5">
+              <div className="flex items-center gap-1">
+                <NleIconBtn
+                  icon={
+                    importingMedia ? (
+                      <LoaderCircle className="h-3.5 w-3.5 animate-spin" aria-hidden />
+                    ) : (
+                      <Upload className="h-3.5 w-3.5" aria-hidden />
+                    )
+                  }
+                  tooltip="导入多素材（视频/图片/音频）"
+                  tooltipSide="bottom"
+                  active
                   disabled={importingMedia}
-                  onClick={() => onPickAndImportMedia(b.kind)}
-                  className="tactile-press flex-1 rounded-xl bg-paper-2 py-1 text-[11px] text-ink-2 hover:text-ink"
-                >
-                  {b.label}
-                </button>
-              ))}
+                  onClick={() => onPickAndImportMedia("all")}
+                />
+                <NleIconBtn
+                  icon={<Film className="h-3.5 w-3.5" aria-hidden />}
+                  tooltip="仅导入视频"
+                  tooltipSide="bottom"
+                  disabled={importingMedia}
+                  onClick={() => onPickAndImportMedia("video")}
+                />
+                <NleIconBtn
+                  icon={<ImageIcon className="h-3.5 w-3.5" aria-hidden />}
+                  tooltip="仅导入图片"
+                  tooltipSide="bottom"
+                  disabled={importingMedia}
+                  onClick={() => onPickAndImportMedia("image")}
+                />
+                <NleIconBtn
+                  icon={<Music2 className="h-3.5 w-3.5" aria-hidden />}
+                  tooltip="仅导入配乐/配音"
+                  tooltipSide="bottom"
+                  disabled={importingMedia}
+                  onClick={() => onPickAndImportMedia("audio")}
+                />
+              </div>
+              <NleIconBtn
+                icon={<FolderHeart className="h-3.5 w-3.5" aria-hidden />}
+                badge={libraryVideos.length}
+                tooltip={`从历史成片库选取 (${libraryVideos.length})`}
+                tooltipSide="bottom"
+                active={libraryOpen}
+                onClick={() => setLibraryOpen((v) => !v)}
+              />
             </div>
 
-            {/* 内置一键生成氛围 BGM 曲库 */}
-            <div className="space-y-1 rounded-2xl bg-paper-2/85 p-2">
-              <div className="flex items-center justify-between text-[10.5px] text-ink-2">
-                <span className="flex items-center gap-1 font-medium">
-                  <Music2 className="h-3 w-3 text-[#FF7545]" aria-hidden />
-                  一键生成氛围配乐（自动挂 A2 闪避）
-                </span>
-                {bgmGenerating && <LoaderCircle className="h-3 w-3 animate-spin text-[#FF7545]" />}
+            {/* 紧凑快捷图标坞：配乐 / 音效 / 花字（悬停浮标提示具体预设名） */}
+            <div className="space-y-1.5 rounded-2xl bg-paper-2/85 p-2">
+              <div className="flex items-center justify-between gap-1">
+                <span className="w-8 shrink-0 text-[10px] font-medium text-ink-3">配乐</span>
+                <div className="flex flex-1 items-center gap-1">
+                  {(
+                    [
+                      { id: "warm_piano", label: "温暖钢琴（挂 A2 闪避）", icon: Piano },
+                      { id: "rain_ambient", label: "雨夜白噪（挂 A2 闪避）", icon: CloudRain },
+                      { id: "lofi_pulse", label: "轻快节拍（挂 A2 闪避）", icon: Disc3 },
+                      { id: "tense_pad", label: "深沉氛围（挂 A2 闪避）", icon: Waves },
+                    ] as const
+                  ).map((preset) => {
+                    const Icon = preset.icon;
+                    return (
+                      <NleIconBtn
+                        key={preset.id}
+                        icon={<Icon className="h-3.5 w-3.5" aria-hidden />}
+                        tooltip={preset.label}
+                        disabled={bgmGenerating}
+                        onClick={() => onGenerateBgmPreset(preset.id)}
+                      />
+                    );
+                  })}
+                  {bgmGenerating && <LoaderCircle className="h-3 w-3 animate-spin text-[#FF7545]" />}
+                </div>
               </div>
-              <div className="grid grid-cols-4 gap-1">
-                {(
-                  [
-                    { id: "warm_piano", label: "温暖钢琴" },
-                    { id: "rain_ambient", label: "雨夜白噪" },
-                    { id: "lofi_pulse", label: "轻快节拍" },
-                    { id: "tense_pad", label: "深沉氛围" },
-                  ] as const
-                ).map((preset) => (
-                  <button
-                    key={preset.id}
-                    type="button"
-                    disabled={bgmGenerating}
-                    onClick={() => onGenerateBgmPreset(preset.id)}
-                    className="tactile-press rounded-lg bg-white py-1 text-[10px] font-medium text-ink-2 shadow-xs hover:text-ink disabled:opacity-45"
-                  >
-                    {preset.label}
-                  </button>
-                ))}
-              </div>
-              <div className="pt-1 text-[10px] text-ink-3">转场短音效 SFX（插入当前播放头）</div>
-              <div className="grid grid-cols-4 gap-1">
-                {(
-                  [
-                    { id: "sfx_whoosh", label: "嗖 · 切镜" },
-                    { id: "sfx_pop", label: "气泡弹窗" },
-                    { id: "sfx_ding", label: "清脆提示" },
-                    { id: "sfx_boom", label: "低音重击" },
-                  ] as const
-                ).map((sfx) => (
-                  <button
-                    key={sfx.id}
-                    type="button"
-                    disabled={bgmGenerating}
-                    onClick={() => onGenerateBgmPreset(sfx.id)}
-                    className="tactile-press rounded-lg bg-white py-1 text-[10px] font-medium text-ink-2 shadow-xs hover:text-ink disabled:opacity-45"
-                  >
-                    {sfx.label}
-                  </button>
-                ))}
-              </div>
-            </div>
 
-            {/* 独立文字花字 / 标题贴片快捷入 V2 */}
-            <div className="space-y-1 rounded-2xl bg-paper-2/85 p-2">
-              <div className="flex items-center justify-between text-[10.5px] font-medium text-ink-2">
-                <span className="flex items-center gap-1">
-                  <Sparkles className="h-3 w-3 text-[#FF7545]" aria-hidden />
-                  + 独立文字花字（入 V2 可拖位置）
-                </span>
+              <div className="flex items-center justify-between gap-1">
+                <span className="w-8 shrink-0 text-[10px] font-medium text-ink-3">音效</span>
+                <div className="flex flex-1 items-center gap-1">
+                  {(
+                    [
+                      { id: "sfx_whoosh", label: "嗖 · 切镜音效（入播放头）", icon: Wind },
+                      { id: "sfx_pop", label: "气泡弹窗音（入播放头）", icon: Radio },
+                      { id: "sfx_ding", label: "清脆提示音（入播放头）", icon: Bell },
+                      { id: "sfx_boom", label: "低音重击音（入播放头）", icon: Zap },
+                    ] as const
+                  ).map((sfx) => {
+                    const Icon = sfx.icon;
+                    return (
+                      <NleIconBtn
+                        key={sfx.id}
+                        icon={<Icon className="h-3.5 w-3.5" aria-hidden />}
+                        tooltip={sfx.label}
+                        disabled={bgmGenerating}
+                        onClick={() => onGenerateBgmPreset(sfx.id)}
+                      />
+                    );
+                  })}
+                </div>
               </div>
-              <div className="grid grid-cols-2 gap-1">
-                {NLE_TEXT_OVERLAY_TEMPLATES.map((tpl) => (
-                  <button
-                    key={tpl.style}
-                    type="button"
-                    onClick={() => onAddTextOverlay(tpl.style)}
-                    className="tactile-press rounded-lg bg-white px-2 py-1 text-left text-[10.5px] font-medium text-ink-2 shadow-xs hover:text-ink"
-                  >
-                    + {tpl.label}
-                  </button>
-                ))}
+
+              <div className="flex items-center justify-between gap-1">
+                <span className="w-8 shrink-0 text-[10px] font-medium text-ink-3">花字</span>
+                <div className="flex flex-1 items-center gap-1">
+                  {NLE_TEXT_OVERLAY_TEMPLATES.map((tpl) => {
+                    const Icon =
+                      tpl.style === "headline"
+                        ? Heading
+                        : tpl.style === "badge"
+                          ? Tag
+                          : tpl.style === "quote_bar"
+                            ? MessageSquareQuote
+                            : PanelBottom;
+                    return (
+                      <NleIconBtn
+                        key={tpl.style}
+                        icon={<Icon className="h-3.5 w-3.5" aria-hidden />}
+                        tooltip={`+ ${tpl.label}（入 V2 可拖改）`}
+                        tone="accent"
+                        onClick={() => onAddTextOverlay(tpl.style)}
+                      />
+                    );
+                  })}
+                </div>
               </div>
             </div>
 
