@@ -349,6 +349,7 @@ export function NleMultiTrackTimeline({
           <NleIconBtn
             icon={<Scissors className="h-3.5 w-3.5" aria-hidden />}
             tooltip="切分选中轨或播放头处片段 (B)"
+            tooltipSide="bottom"
             disabled={
               state.videoTrack.length === 0 &&
               state.voiceoverTrack.length === 0 &&
@@ -361,12 +362,14 @@ export function NleMultiTrackTimeline({
           <NleIconBtn
             icon={<Copy className="h-3.5 w-3.5" aria-hidden />}
             tooltip="复制选中片段向后放置 (Ctrl+D)"
+            tooltipSide="bottom"
             disabled={!selection}
             onClick={onDuplicateSelected}
           />
           <NleIconBtn
             icon={<Trash2 className="h-3.5 w-3.5" aria-hidden />}
             tooltip="删除选中片段 (Delete)"
+            tooltipSide="bottom"
             tone="danger"
             disabled={!selection}
             onClick={onDeleteSelected}
@@ -374,6 +377,7 @@ export function NleMultiTrackTimeline({
           <NleIconBtn
             icon={<Magnet className="h-3.5 w-3.5" aria-hidden />}
             tooltip={snapEnabled ? "时间轴磁吸已开启（点击关闭）" : "开启时间轴磁吸对齐"}
+            tooltipSide="bottom"
             tone="soft"
             active={snapEnabled}
             onClick={onToggleSnap}
@@ -383,6 +387,7 @@ export function NleMultiTrackTimeline({
             <NleIconBtn
               icon={<MessageSquarePlus className="h-3.5 w-3.5" aria-hidden />}
               tooltip="引用当前镜头或时间点到 AI 导演"
+              tooltipSide="bottom"
               tone="accent"
               onClick={() => onAddToDirectorChat(buildDirectorAnchor())}
             />
@@ -392,6 +397,7 @@ export function NleMultiTrackTimeline({
             <NleIconBtn
               icon={<Undo2 className="h-3.5 w-3.5" aria-hidden />}
               tooltip="撤销 (Ctrl+Z)"
+              tooltipSide="bottom"
               tone="soft"
               disabled={!canUndo}
               onClick={onUndo}
@@ -400,6 +406,7 @@ export function NleMultiTrackTimeline({
             <NleIconBtn
               icon={<Redo2 className="h-3.5 w-3.5" aria-hidden />}
               tooltip="重做 (Ctrl+Y)"
+              tooltipSide="bottom"
               tone="soft"
               disabled={!canRedo}
               onClick={onRedo}

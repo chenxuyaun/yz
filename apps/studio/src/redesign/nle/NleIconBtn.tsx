@@ -34,8 +34,8 @@ export function NleIconBtn({
 
   const posClass =
     tooltipSide === "bottom"
-      ? "top-full mt-1.5 origin-top translate-y-0.5 group-hover:translate-y-0"
-      : "bottom-full mb-1.5 origin-bottom -translate-y-0.5 group-hover:translate-y-0";
+      ? "top-full mt-1.5 origin-top translate-y-0.5 group-hover/nlebtn:translate-y-0"
+      : "bottom-full mb-1.5 origin-bottom -translate-y-0.5 group-hover/nlebtn:translate-y-0";
 
   return (
     <button
@@ -43,7 +43,7 @@ export function NleIconBtn({
       title={tooltip}
       aria-label={tooltip}
       {...rest}
-      className={`tactile-press group relative inline-flex h-7 min-w-7 items-center justify-center gap-1 rounded-xl px-1.5 text-[11px] font-medium transition disabled:pointer-events-none disabled:opacity-35 ${toneClass} ${className}`}
+      className={`tactile-press group/nlebtn relative inline-flex h-7 min-w-7 items-center justify-center gap-1 rounded-xl px-1.5 text-[11px] font-medium transition disabled:pointer-events-none disabled:opacity-35 ${toneClass} ${className}`}
     >
       {icon}
       {badge !== undefined && badge !== "" && (
@@ -51,7 +51,7 @@ export function NleIconBtn({
       )}
       <span
         role="tooltip"
-        className={`pointer-events-none absolute left-1/2 z-50 -translate-x-1/2 whitespace-nowrap rounded-lg bg-[#17191D] px-2 py-1 text-[10.5px] font-medium text-white opacity-0 shadow-lg transition-all duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:opacity-100 group-focus-visible:opacity-100 ${posClass}`}
+        className={`pointer-events-none absolute left-1/2 z-50 -translate-x-1/2 whitespace-nowrap rounded-lg bg-[#17191D] px-2 py-1 text-[10.5px] font-medium text-white opacity-0 shadow-lg transition-all duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover/nlebtn:opacity-100 group-focus-visible/nlebtn:opacity-100 ${posClass}`}
       >
         {tooltip}
       </span>

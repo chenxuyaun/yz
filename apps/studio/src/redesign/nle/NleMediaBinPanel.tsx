@@ -434,36 +434,40 @@ export function NleMediaBinPanel({
                         <div className="mt-1.5 grid grid-cols-2 gap-1">
                           <button
                             type="button"
+                            title="添加到 A1 独立口播轨"
                             onClick={() => onAddAssetToTrack(asset, "voiceover")}
                             className="tactile-press rounded-lg bg-white py-1 text-[10px] font-medium text-ink shadow-sm hover:bg-paper"
                           >
-                            + 口播 A1
+                            + A1
                           </button>
                           <button
                             type="button"
+                            title="添加到 A2 背景配乐轨"
                             onClick={() => onAddAssetToTrack(asset, "bgm")}
                             className="tactile-press rounded-lg bg-white py-1 text-[10px] font-medium text-ink shadow-sm hover:bg-paper"
                           >
-                            + 配乐 A2
+                            + A2
                           </button>
                         </div>
                       ) : (
-                        <div className="mt-1.5 grid grid-cols-3 gap-1">
+                        <div className="mt-1.5 grid grid-cols-2 gap-1">
                           <button
                             type="button"
+                            title="添加到 V1 主画面轨"
                             onClick={() => onAddAssetToTrack(asset, "video")}
-                            className="tactile-press col-span-2 flex items-center justify-center gap-1 rounded-lg bg-white py-1 text-[10.5px] font-medium text-ink shadow-sm hover:bg-paper"
+                            className="tactile-press flex items-center justify-center gap-0.5 rounded-lg bg-white py-1 text-[10.5px] font-medium text-ink shadow-sm hover:bg-paper"
                           >
                             <Plus className="h-3 w-3" aria-hidden />
-                            加主轨 V1
+                            V1
                           </button>
                           <button
                             type="button"
                             onClick={() => onAddAssetToTrack(asset, "overlay")}
                             title="添加到 V2 贴纸/画中画叠加轨"
-                            className="tactile-press rounded-lg bg-white py-1 text-[10px] font-medium text-[#D95525] shadow-sm hover:bg-[#FFF5F0]"
+                            className="tactile-press flex items-center justify-center gap-0.5 rounded-lg bg-white py-1 text-[10.5px] font-medium text-[#D95525] shadow-sm hover:bg-[#FFF5F0]"
                           >
-                            + 叠加 V2
+                            <Plus className="h-3 w-3" aria-hidden />
+                            V2
                           </button>
                         </div>
                       )}
