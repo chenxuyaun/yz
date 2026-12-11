@@ -11,12 +11,63 @@ import {
   resolveCompositeFrameAt,
 } from "./nle-engine";
 import type {
+  NleAudioClip,
   NleOverlayClip,
   NleProjectState,
   NleSelection,
   NleTransitionKind,
   NleVideoClip,
 } from "./nle-types";
+
+/**
+ * 独立可控单条音轨播放器：支持多个同时叠加的 BGM/SFX/口播并发出声，并在 canplay 时自动补齐 seek 与 play。
+ */
+function SyncedAudioTrackItem({
+  clip,
+  currentTime,
+  playing,
+  effectiveVolume,
+}: {
+  clip: NleAudioClip;
+  currentTime: number;
+  playing: boolean;
+  effectiveVolume: number;
+}) {
+  const ref = useRef<HTMLAudioElement | null>(null);
+  const src = saiosAssetUrl(clip.sourcePath);
+
+  const syncNow = () => {
+    const el = ref.current;
+    if (!el) return;
+    const targetSec = clip.sourceStart + Math.max(0, currentTime - clip.timelineStart);
+    const envGain = computeAudioEnvelopeGain(clip, currentTime);
+    el.volume = Math.min(1, Math.max(0, effectiveVolume * envGain));
+    if (el.readyState >= 1 && Math.abs(el.currentTime - targetSec) > 0.24) {
+      try {
+        el.currentTime = Math.max(0, targetSec);
+      } catch {
+        // ignore before ready
+      }
+    }
+    if (playing && el.paused) {
+      void el.play().catch(() => undefined);
+    } else if (!playing && !el.paused) {
+      el.pause();
+    }
+  };
+
+  useEffect(syncNow, [clip, currentTime, effectiveVolume, playing]);
+
+  return (
+    <audio
+      ref={ref}
+      src={src}
+      preload="auto"
+      onLoadedMetadata={syncNow}
+      onCanPlay={syncNow}
+    />
+  );
+}
 
 function buildClipCssFilter(clip: NleVideoClip | null): string | undefined {
   if (!clip) return undefined;
@@ -126,26 +177,22 @@ export function NleMonitorPlayer({
 }: Props) {
   const stageRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
-  const voAudioRef = useRef<HTMLAudioElement | null>(null);
-  const bgmAudioRef = useRef<HTMLAudioElement | null>(null);
   const [draggingOverlayId, setDraggingOverlayId] = useState<string | null>(null);
 
   const totalDuration = computeTotalProjectDuration(state);
   const frame = resolveCompositeFrameAt(state, currentTime);
   const activeClip = frame.activeSlot?.clip ?? null;
   const activeSrc = activeClip ? saiosAssetUrl(activeClip.sourcePath) : "";
-  const activeVo =
-    state.voiceoverTrack.find(
-      (c) =>
-        currentTime >= c.timelineStart &&
-        currentTime <= c.timelineStart + (c.sourceEnd - c.sourceStart),
-    ) ?? null;
-  const activeBgm =
-    state.bgmTrack.find(
-      (c) =>
-        currentTime >= c.timelineStart &&
-        currentTime <= c.timelineStart + (c.sourceEnd - c.sourceStart),
-    ) ?? null;
+  const activeVos = state.voiceoverTrack.filter(
+    (c) =>
+      currentTime >= c.timelineStart &&
+      currentTime <= c.timelineStart + (c.sourceEnd - c.sourceStart),
+  );
+  const activeBgms = state.bgmTrack.filter(
+    (c) =>
+      currentTime >= c.timelineStart &&
+      currentTime <= c.timelineStart + (c.sourceEnd - c.sourceStart),
+  );
   const activeOverlays = (state.overlayTrack ?? []).filter(
     (ov) => currentTime >= ov.timelineStart && currentTime <= ov.timelineStart + ov.durationSec,
   );
@@ -191,8 +238,8 @@ export function NleMonitorPlayer({
     : undefined;
   const outgoingCssFilter = buildClipCssFilter(outgoingClip);
 
-  // 驱动视频与独立音频实时贴合 timeline currentTime
-  useEffect(() => {
+  // 驱动主视频实时贴合 timeline currentTime
+  const syncVideoNow = () => {
     const v = videoRef.current;
     if (v && activeClip && activeClip.mediaType === "video") {
       const targetPlaybackRate = Math.min(2, Math.max(0.5, activeClip.speed || 1));
@@ -200,7 +247,7 @@ export function NleMonitorPlayer({
         v.playbackRate = targetPlaybackRate;
       }
       v.volume = Math.min(1, Math.max(0, activeClip.volume ?? 1));
-      if (Math.abs(v.currentTime - frame.mediaTimeSec) > 0.22) {
+      if (v.readyState >= 1 && Math.abs(v.currentTime - frame.mediaTimeSec) > 0.22) {
         try {
           v.currentTime = Math.max(0, frame.mediaTimeSec);
         } catch {
@@ -213,46 +260,10 @@ export function NleMonitorPlayer({
         v.pause();
       }
     }
-  }, [activeClip, frame.mediaTimeSec, playing]);
+  };
+  useEffect(syncVideoNow, [activeClip, frame.mediaTimeSec, playing]);
 
-  useEffect(() => {
-    const syncAudio = (
-      el: HTMLAudioElement | null,
-      clip: typeof activeVo,
-      duckedVolume?: number,
-    ) => {
-      if (!el) return;
-      if (!clip) {
-        if (!el.paused) el.pause();
-        return;
-      }
-      const targetSec = clip.sourceStart + Math.max(0, currentTime - clip.timelineStart);
-      const envGain = computeAudioEnvelopeGain(clip, currentTime);
-      el.volume = Math.min(1, Math.max(0, (duckedVolume ?? clip.volume) * envGain));
-      if (Math.abs(el.currentTime - targetSec) > 0.24) {
-        try {
-          el.currentTime = Math.max(0, targetSec);
-        } catch {
-          // ignore before ready
-        }
-      }
-      if (playing && el.paused) {
-        void el.play().catch(() => undefined);
-      } else if (!playing && !el.paused) {
-        el.pause();
-      }
-    };
-
-    const speakingNow =
-      Boolean(activeVo) || Boolean(activeClip?.hasAudio && (activeClip.volume ?? 1) > 0.05);
-    const bgmVol = activeBgm
-      ? activeBgm.duckOnSpeech && speakingNow
-        ? Math.min(activeBgm.volume, 0.14)
-        : activeBgm.volume
-      : 0;
-    syncAudio(voAudioRef.current, activeVo);
-    syncAudio(bgmAudioRef.current, activeBgm, bgmVol);
-  }, [activeBgm, activeClip, activeVo, currentTime, playing]);
+  const speakingNow = activeVos.length > 0;
 
   // 监视器画幅框比例样式
   const frameAspectClass =
@@ -356,6 +367,8 @@ export function NleMonitorPlayer({
                     src={activeSrc}
                     playsInline
                     preload="auto"
+                    onLoadedMetadata={syncVideoNow}
+                    onCanPlay={syncVideoNow}
                     style={activeCssFilter ? { filter: activeCssFilter } : undefined}
                     className={`h-full w-full ${
                       activeClip.fit === "contain" ? "object-contain" : "object-cover"
@@ -479,17 +492,27 @@ export function NleMonitorPlayer({
           </div>
         )}
 
-        {/* 隐藏多轨同步音频节点 */}
-        <audio
-          ref={voAudioRef}
-          src={activeVo ? saiosAssetUrl(activeVo.sourcePath) : undefined}
-          preload="auto"
-        />
-        <audio
-          ref={bgmAudioRef}
-          src={activeBgm ? saiosAssetUrl(activeBgm.sourcePath) : undefined}
-          preload="auto"
-        />
+        {/* 多轨并发实时音频节点（支持多段 A1 口播 + A2 配乐 + SFX 同时混音试听） */}
+        {activeVos.map((vo) => (
+          <SyncedAudioTrackItem
+            key={vo.id}
+            clip={vo}
+            currentTime={currentTime}
+            playing={playing}
+            effectiveVolume={vo.volume}
+          />
+        ))}
+        {activeBgms.map((bgm) => (
+          <SyncedAudioTrackItem
+            key={bgm.id}
+            clip={bgm}
+            currentTime={currentTime}
+            playing={playing}
+            effectiveVolume={
+              bgm.duckOnSpeech && speakingNow ? Math.min(bgm.volume, 0.22) : bgm.volume
+            }
+          />
+        ))}
       </div>
 
       {/* 监视器底部播控条 */}

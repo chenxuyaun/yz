@@ -350,7 +350,7 @@ export function appendAssetToState(
       sourceStart: 0,
       sourceEnd: ROUND3(dur),
       sourceDuration: ROUND3(dur),
-      volume: isVoiceover ? 1.0 : 0.35,
+      volume: isVoiceover ? 1.0 : 0.58,
       fadeIn: isVoiceover ? 0.05 : 0.4,
       fadeOut: isVoiceover ? 0.05 : 0.8,
       duckOnSpeech: !isVoiceover,

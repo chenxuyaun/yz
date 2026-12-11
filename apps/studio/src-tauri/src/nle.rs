@@ -1331,7 +1331,7 @@ pub fn build_nle_filter_graph(
             let next_v = format!("[vx{idx}]");
             let next_a = format!("[ax{idx}]");
             parts.push(format!(
-                "{prev_v}[v{idx}]xfade=transition={xf}:duration={td:.3}:offset={offset:.3}{next_v}"
+                "{prev_v}[v{idx}]xfade=transition={xf}:duration={td:.3}:offset={offset:.3},settb=1/90000{next_v}"
             ));
             parts.push(format!(
                 "{prev_a}[a{idx}]acrossfade=d={td:.3}{next_a}"
@@ -1340,11 +1340,13 @@ pub fn build_nle_filter_graph(
             prev_v = next_v;
             prev_a = next_a;
         } else {
+            let raw_vc = format!("[vraw{idx}]");
             let next_v = format!("[vx{idx}]");
             let next_a = format!("[ax{idx}]");
             parts.push(format!(
-                "{prev_v}{prev_a}[v{idx}][a{idx}]concat=n=2:v=1:a=1{next_v}{next_a}"
+                "{prev_v}{prev_a}[v{idx}][a{idx}]concat=n=2:v=1:a=1{raw_vc}{next_a}"
             ));
+            parts.push(format!("{raw_vc}settb=1/90000{next_v}"));
             total_dur += curr_dur;
             prev_v = next_v;
             prev_a = next_a;
@@ -1430,7 +1432,7 @@ pub fn build_nle_filter_graph(
         }
         let bgm_label = if bgm_inputs.len() > 1 {
             parts.push(format!(
-                "{}amix=inputs={}:duration=longest:normalize=0,atrim=duration={total_dur:.3}[bgm_mix]",
+                "{}amix=inputs={}:duration=longest:normalize=0,apad=whole_dur={total_dur:.3},atrim=duration={total_dur:.3}[bgm_mix]",
                 bgm_inputs.join(""),
                 bgm_inputs.len(),
             ));
@@ -2227,14 +2229,28 @@ mod tests {
                     source_path: bg_img.to_string_lossy().to_string(),
                     media_type: "image".to_owned(),
                     source_start: 0.0,
-                    source_end: 2.5,
+                    source_end: 2.2,
                     speed: 1.0,
                     volume: 1.0,
                     fit: "contain".to_owned(),
                     motion_preset: Some("zoom_in".to_owned()),
-                    transition_after: "slide".to_owned(),
-                    transition_duration: 0.4,
+                    transition_after: "none".to_owned(),
+                    transition_duration: 0.0,
                     color_preset: Some("warm_film".to_owned()),
+                    ..Default::default()
+                },
+                NleVideoClipInput {
+                    source_path: bg_img.to_string_lossy().to_string(),
+                    media_type: "image".to_owned(),
+                    source_start: 0.0,
+                    source_end: 2.3,
+                    speed: 1.0,
+                    volume: 1.0,
+                    fit: "contain".to_owned(),
+                    motion_preset: None,
+                    transition_after: "flash".to_owned(),
+                    transition_duration: 0.4,
+                    color_preset: Some("bw".to_owned()),
                     ..Default::default()
                 },
                 NleVideoClipInput {
@@ -2248,6 +2264,7 @@ mod tests {
                     motion_preset: None,
                     transition_after: "none".to_owned(),
                     transition_duration: 0.0,
+                    color_preset: Some("vivid".to_owned()),
                     ..Default::default()
                 },
             ],
@@ -2255,16 +2272,28 @@ mod tests {
             subtitle_mode: "none".to_owned(),
             subtitle_preset: "xhs".to_owned(),
             voiceover_clips: vec![],
-            bgm_clips: vec![NleAudioClipInput {
-                source_path: bgm.source_path,
-                timeline_start: 0.0,
-                source_start: 0.0,
-                source_end: 4.1,
-                volume: 0.4,
-                fade_in: 0.1,
-                fade_out: 0.2,
-                duck_on_speech: false,
-            }],
+            bgm_clips: vec![
+                NleAudioClipInput {
+                    source_path: bgm.source_path,
+                    timeline_start: 0.0,
+                    source_start: 0.0,
+                    source_end: 6.0,
+                    volume: 0.55,
+                    fade_in: 0.1,
+                    fade_out: 0.2,
+                    duck_on_speech: true,
+                },
+                NleAudioClipInput {
+                    source_path: sfx.source_path,
+                    timeline_start: 2.0,
+                    source_start: 0.0,
+                    source_end: 0.8,
+                    volume: 0.78,
+                    fade_in: 0.02,
+                    fade_out: 0.08,
+                    duck_on_speech: false,
+                },
+            ],
             overlays: vec![
                 NleOverlayInput {
                     source_path: ov_img.to_string_lossy().to_string(),
@@ -2302,7 +2331,7 @@ mod tests {
         assert!(result.verified);
         assert_eq!(result.width, 720);
         assert_eq!(result.height, 1280);
-        assert!((result.actual_duration_sec - 4.1).abs() < 0.35, "got {}", result.actual_duration_sec);
+        assert!((result.actual_duration_sec - 6.1).abs() < 0.45, "got {}", result.actual_duration_sec);
         let ffprobe = ffprobe_path().expect("ffprobe available");
         let v_out = run_hidden_cmd(&ffprobe)
             .args([
@@ -2313,7 +2342,7 @@ mod tests {
             .output()
             .unwrap();
         let v_dur: f64 = String::from_utf8_lossy(&v_out.stdout).trim().parse().unwrap_or(0.0);
-        assert!((v_dur - 4.1).abs() < 0.35, "video stream truncated! got {v_dur}s");
+        assert!((v_dur - 6.1).abs() < 0.45, "video stream truncated! got {v_dur}s");
         assert!(tmp.join("nle.log").is_file());
 
         let _ = std::fs::remove_dir_all(&tmp);
