@@ -7,6 +7,17 @@ export type NleRatio = "source" | "16:9" | "9:16" | "1:1";
 export type NleSubtitleMode = "none" | "sidecar" | "burn";
 export type NleSubtitlePreset = "douyin" | "xhs" | "cinema" | "classic";
 export type NleMotionPreset = "none" | "zoom_in" | "zoom_out" | "pan_left" | "pan_right";
+export type NleColorPreset = "none" | "warm_film" | "cool_tech" | "vivid" | "bw";
+export type NleTextOverlayStyle = "headline" | "badge" | "quote_bar" | "lower_third";
+export type NleAudioGenPreset =
+  | "warm_piano"
+  | "rain_ambient"
+  | "lofi_pulse"
+  | "tense_pad"
+  | "sfx_whoosh"
+  | "sfx_pop"
+  | "sfx_ding"
+  | "sfx_boom";
 export type NleTransitionKind =
   | "none"
   | "fade"
@@ -52,6 +63,13 @@ export interface NleVideoClip {
   volume: number;
   fit: "cover" | "contain";
   motionPreset?: NleMotionPreset;
+  colorPreset?: NleColorPreset;
+  /** 亮度微调 -0.3 .. +0.3（默认 0） */
+  brightness?: number;
+  /** 对比度 0.7 .. 1.4（默认 1） */
+  contrast?: number;
+  /** 饱和度 0 .. 1.8（默认 1） */
+  saturation?: number;
   transitionAfter: NleTransitionKind;
   transitionDuration: number;
   hasAudio: boolean;
@@ -62,7 +80,7 @@ export interface NleOverlayClip {
   id: string;
   assetId: string;
   sourcePath: string;
-  mediaType: "video" | "image";
+  mediaType: "video" | "image" | "text";
   label: string;
   timelineStart: number;
   durationSec: number;
@@ -72,6 +90,12 @@ export interface NleOverlayClip {
   /** 相对画布宽度的缩放比例 0.1..1.0 */
   scale: number;
   opacity: number;
+  /** 文字花字专用字段（mediaType === "text"） */
+  text?: string;
+  textStyle?: NleTextOverlayStyle;
+  textColor?: string;
+  bgColor?: string;
+  fontSize?: number;
 }
 
 export interface NleAudioClip {
@@ -178,6 +202,71 @@ export const NLE_MOTION_PRESETS: { value: NleMotionPreset; label: string }[] = [
   { value: "zoom_out", label: "缓慢拉远" },
   { value: "pan_left", label: "镜头左摇" },
   { value: "pan_right", label: "镜头右摇" },
+];
+
+export const NLE_COLOR_PRESETS: { value: NleColorPreset; label: string }[] = [
+  { value: "none", label: "原片直出" },
+  { value: "warm_film", label: "暖调胶片" },
+  { value: "cool_tech", label: "冷调锐晰" },
+  { value: "vivid", label: "鲜艳通透" },
+  { value: "bw", label: "黑白纪实" },
+];
+
+export const NLE_TEXT_OVERLAY_TEMPLATES: {
+  style: NleTextOverlayStyle;
+  label: string;
+  defaultText: string;
+  x: number;
+  y: number;
+  scale: number;
+  textColor: string;
+  bgColor: string;
+  fontSize: number;
+}[] = [
+  {
+    style: "headline",
+    label: "顶部大标题",
+    defaultText: "核心重点 · 必看拆解",
+    x: 0.5,
+    y: 0.14,
+    scale: 0.82,
+    textColor: "#FFFFFF",
+    bgColor: "#17191D",
+    fontSize: 34,
+  },
+  {
+    style: "badge",
+    label: "橙色角标",
+    defaultText: "实测有效",
+    x: 0.22,
+    y: 0.12,
+    scale: 0.36,
+    textColor: "#FFFFFF",
+    bgColor: "#FF7545",
+    fontSize: 22,
+  },
+  {
+    style: "quote_bar",
+    label: "金句条",
+    defaultText: "把复杂流程留给代码，结果留给读者",
+    x: 0.5,
+    y: 0.48,
+    scale: 0.84,
+    textColor: "#17191D",
+    bgColor: "#FBF9F5",
+    fontSize: 26,
+  },
+  {
+    style: "lower_third",
+    label: "人名/章节条",
+    defaultText: "PART 01 · 关键结论",
+    x: 0.34,
+    y: 0.72,
+    scale: 0.56,
+    textColor: "#FFFFFF",
+    bgColor: "#262930",
+    fontSize: 22,
+  },
 ];
 
 export const NLE_SUBTITLE_PRESETS: { value: NleSubtitlePreset; label: string; desc: string }[] = [

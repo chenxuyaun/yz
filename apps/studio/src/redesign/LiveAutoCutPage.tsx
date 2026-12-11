@@ -69,21 +69,29 @@ import {
   computeTotalProjectDuration,
   computeV1TimelineLayout,
   createEmptyNleProject,
+  createTextOverlayClip,
+  duplicateSelectionInProject,
+  extractAudioFromVideoClip,
   makeNleId,
   pushNleHistory,
   reorderVideoClips,
   rippleDeleteTimelineRange,
   rippleDeleteV1Clip,
+  splitAudioClipAtTimelineTime,
+  splitOverlayClipAtTimelineTime,
+  splitSubtitleCueAtTimelineTime,
   splitV1ClipAtTimelineTime,
   takeNleSnapshot,
 } from "./nle/nle-engine";
 import type {
   NleAudioClip,
+  NleAudioGenPreset,
   NleHistoryStack,
   NleMediaAsset,
   NleProjectState,
   NleSelection,
   NleSubtitleCue,
+  NleTextOverlayStyle,
   NleVideoClip,
 } from "./nle/nle-types";
 import { TOP_DRAWER_TRANSITION } from "./utils/tactile-motion";
@@ -278,14 +286,92 @@ export function LiveAutoCutPage({
   }, []);
 
   const handleSplitAtPlayhead = useCallback(() => {
-    const next = splitV1ClipAtTimelineTime(stateRef.current.videoTrack, currentTime);
-    if (!next) {
-      setNotice("播放头太靠近片段边缘或不在视频片段内");
+    const cur = stateRef.current;
+    const selKind = selection?.kind;
+    if (selKind === "overlay") {
+      const nextOv = splitOverlayClipAtTimelineTime(cur.overlayTrack ?? [], currentTime);
+      if (nextOv) {
+        commitChange((prev) => ({ ...prev, overlayTrack: nextOv }));
+        setNotice("已在播放头位置切开 V2 叠加/花字");
+        return;
+      }
+    } else if (selKind === "voiceover") {
+      const nextVo = splitAudioClipAtTimelineTime(cur.voiceoverTrack, currentTime);
+      if (nextVo) {
+        commitChange((prev) => ({ ...prev, voiceoverTrack: nextVo }));
+        setNotice("已在播放头位置切开 A1 口播片段");
+        return;
+      }
+    } else if (selKind === "bgm") {
+      const nextBgm = splitAudioClipAtTimelineTime(cur.bgmTrack, currentTime);
+      if (nextBgm) {
+        commitChange((prev) => ({ ...prev, bgmTrack: nextBgm }));
+        setNotice("已在播放头位置切开 A2 配乐/音效");
+        return;
+      }
+    } else if (selKind === "subtitle") {
+      const nextSub = splitSubtitleCueAtTimelineTime(cur.subtitleTrack, currentTime);
+      if (nextSub) {
+        commitChange((prev) => ({ ...prev, subtitleTrack: nextSub }));
+        setNotice("已在播放头位置切开 T1 字幕");
+        return;
+      }
+    }
+    // 默认切分 V1；若 V1 不在命中点则顺次尝试 A1 / T1 / V2 / A2
+    const nextV1 = splitV1ClipAtTimelineTime(cur.videoTrack, currentTime);
+    if (nextV1) {
+      commitChange((prev) => ({ ...prev, videoTrack: nextV1 }));
+      setNotice("已在播放头位置切开 V1 画面片段");
       return;
     }
-    commitChange((prev) => ({ ...prev, videoTrack: next }));
-    setNotice("已在播放头位置切开片段");
-  }, [commitChange, currentTime]);
+    const nextVoFallback = splitAudioClipAtTimelineTime(cur.voiceoverTrack, currentTime);
+    if (nextVoFallback) {
+      commitChange((prev) => ({ ...prev, voiceoverTrack: nextVoFallback }));
+      setNotice("已在播放头位置切开 A1 口播片段");
+      return;
+    }
+    const nextSubFallback = splitSubtitleCueAtTimelineTime(cur.subtitleTrack, currentTime);
+    if (nextSubFallback) {
+      commitChange((prev) => ({ ...prev, subtitleTrack: nextSubFallback }));
+      setNotice("已在播放头位置切开 T1 字幕");
+      return;
+    }
+    setNotice("播放头不在可切分片段内部或太靠近片段边缘");
+  }, [commitChange, currentTime, selection]);
+
+  const handleDuplicateSelected = useCallback(() => {
+    const res = duplicateSelectionInProject(stateRef.current, selection);
+    if (!res) return;
+    commitChange(() => res.nextState);
+    setSelection(res.nextSelection);
+    setNotice("已克隆复制选中片段并紧接原片段后方放置");
+  }, [commitChange, selection]);
+
+  const handleExtractAudioFromVideo = useCallback(
+    (videoClipId: string) => {
+      const next = extractAudioFromVideoClip(stateRef.current, videoClipId);
+      if (!next) {
+        setNotice("该片段为无声视频或图片，无法提取音轨");
+        return;
+      }
+      commitChange(() => next);
+      setNotice("已提取视频原声到 A1 口播轨并静音原画面");
+    },
+    [commitChange],
+  );
+
+  const handleAddTextOverlay = useCallback(
+    (style: NleTextOverlayStyle) => {
+      const clip = createTextOverlayClip(style, currentTime, 3.5);
+      commitChange((prev) => ({
+        ...prev,
+        overlayTrack: [...(prev.overlayTrack ?? []), clip],
+      }));
+      setSelection({ kind: "overlay", id: clip.id });
+      setNotice(`已添加文字花字「${clip.label}」到 V2（可直接在监视器拖放位置）`);
+    },
+    [commitChange, currentTime],
+  );
 
   const handleDeleteSelected = useCallback(() => {
     if (!selection) return;
@@ -336,9 +422,25 @@ export function LiveAutoCutPage({
       if (e.code === "Space") {
         e.preventDefault();
         setPlaying((p) => !p);
+      } else if (e.key === "ArrowLeft") {
+        e.preventDefault();
+        setPlaying(false);
+        const step = e.shiftKey ? 0.5 : 1 / Math.max(15, stateRef.current.fps || 30);
+        setCurrentTime((t) => Math.max(0, Math.round((t - step) * 1000) / 1000));
+      } else if (e.key === "ArrowRight") {
+        e.preventDefault();
+        setPlaying(false);
+        const step = e.shiftKey ? 0.5 : 1 / Math.max(15, stateRef.current.fps || 30);
+        const dur = computeTotalProjectDuration(stateRef.current);
+        setCurrentTime((t) => Math.min(dur, Math.round((t + step) * 1000) / 1000));
       } else if (e.key === "b" || e.key === "B") {
         e.preventDefault();
         handleSplitAtPlayhead();
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "d") {
+        if (selection) {
+          e.preventDefault();
+          handleDuplicateSelected();
+        }
       } else if (e.key === "Delete" || e.key === "Backspace") {
         if (selection) {
           e.preventDefault();
@@ -355,7 +457,15 @@ export function LiveAutoCutPage({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [active, handleDeleteSelected, handleRedo, handleSplitAtPlayhead, handleUndo, selection]);
+  }, [
+    active,
+    handleDeleteSelected,
+    handleDuplicateSelected,
+    handleRedo,
+    handleSplitAtPlayhead,
+    handleUndo,
+    selection,
+  ]);
 
   const importPathsIntoBin = useCallback(
     async (paths: string[], autoAddToTimeline = false) => {
@@ -488,14 +598,21 @@ export function LiveAutoCutPage({
     }
   };
 
-  const handleGenerateBgmPreset = async (
-    preset: "warm_piano" | "rain_ambient" | "lofi_pulse" | "tense_pad",
-  ) => {
+  const handleGenerateBgmPreset = async (preset: NleAudioGenPreset) => {
     if (bgmGenerating) return;
     setBgmGenerating(true);
     setErrorMsg("");
     try {
-      const targetDur = Math.max(12, Math.min(90, Math.round(totalDuration || 24)));
+      const isSfx = preset.startsWith("sfx_");
+      const targetDur = isSfx
+        ? preset === "sfx_pop"
+          ? 0.5
+          : preset === "sfx_whoosh"
+            ? 0.8
+            : preset === "sfx_ding"
+              ? 1.2
+              : 1.4
+        : Math.max(12, Math.min(90, Math.round(totalDuration || 24)));
       const res = await generateNleBgmPreset(preset, targetDur);
       const asset: NleMediaAsset = {
         id: makeNleId("asset"),
@@ -508,8 +625,35 @@ export function LiveAutoCutPage({
         waveformPeaks: res.waveformPeaks.length > 0 ? res.waveformPeaks : undefined,
         addedAt: Date.now(),
       };
-      commitChange((prev) => appendAssetToState(prev, asset, "bgm"));
-      setNotice(`已合成氛围配乐「${res.label}」并挂入 A2 轨道（已开启人声自动闪避）`);
+      if (isSfx) {
+        const sfxClip: NleAudioClip = {
+          id: makeNleId("sfx"),
+          assetId: asset.id,
+          sourcePath: asset.sourcePath,
+          label: asset.name,
+          timelineStart: Math.round(currentTime * 1000) / 1000,
+          sourceStart: 0,
+          sourceEnd: Math.max(0.3, res.durationSec),
+          sourceDuration: Math.max(0.3, res.durationSec),
+          volume: 0.78,
+          fadeIn: 0.02,
+          fadeOut: 0.08,
+          duckOnSpeech: false,
+          ...(asset.waveformPeaks ? { waveformPeaks: asset.waveformPeaks } : {}),
+        };
+        commitChange((prev) => ({
+          ...prev,
+          assets: prev.assets.some((a) => a.sourcePath === asset.sourcePath)
+            ? prev.assets
+            : [...prev.assets, asset],
+          bgmTrack: [...prev.bgmTrack, sfxClip],
+        }));
+        setSelection({ kind: "bgm", id: sfxClip.id });
+        setNotice(`已合成短音效「${res.label}」并插入 A2 播放头位置`);
+      } else {
+        commitChange((prev) => appendAssetToState(prev, asset, "bgm"));
+        setNotice(`已合成氛围配乐「${res.label}」并挂入 A2 轨道（已开启人声自动闪避）`);
+      }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : String(err));
     } finally {
@@ -1060,6 +1204,7 @@ export function LiveAutoCutPage({
           importingMedia={importingMedia}
           bgmGenerating={bgmGenerating}
           onGenerateBgmPreset={(preset) => void handleGenerateBgmPreset(preset)}
+          onAddTextOverlay={handleAddTextOverlay}
           onPickAndImportMedia={(kind) => void handlePickAndImport(kind)}
           onImportPath={(path) => void importPathsIntoBin([path], state.videoTrack.length === 0)}
           onAddAssetToTrack={(asset: NleMediaAsset, target) => {
@@ -1165,6 +1310,7 @@ export function LiveAutoCutPage({
               subtitleTrack: prev.subtitleTrack.map((c) => (c.id === id ? { ...c, ...patch } : c)),
             }))
           }
+          onExtractAudioFromVideo={handleExtractAudioFromVideo}
           onDeleteSelected={handleDeleteSelected}
           onRevealOutput={(p) =>
             void revealAutoCutOutput(p).catch((err) => setErrorMsg(String(err)))
@@ -1206,6 +1352,7 @@ export function LiveAutoCutPage({
         }}
         onToggleSnap={() => setSnapEnabled((s) => !s)}
         onSplitAtPlayhead={handleSplitAtPlayhead}
+        onDuplicateSelected={handleDuplicateSelected}
         onDeleteSelected={handleDeleteSelected}
         onUndo={handleUndo}
         onRedo={handleRedo}

@@ -91,7 +91,7 @@ pub struct NleVisionScanResponse {
     pub note: Option<String>,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NleVideoClipInput {
     pub source_path: String,
@@ -115,13 +115,22 @@ pub struct NleVideoClipInput {
     pub transition_after: String,
     #[serde(default = "default_trans_dur")]
     pub transition_duration: f64,
+    #[serde(default)]
+    pub color_preset: Option<String>,
+    #[serde(default)]
+    pub brightness: Option<f64>,
+    #[serde(default)]
+    pub contrast: Option<f64>,
+    #[serde(default)]
+    pub saturation: Option<f64>,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NleOverlayInput {
+    #[serde(default)]
     pub source_path: String,
-    /// "image" | "video"
+    /// "image" | "video" | "text"
     #[serde(default = "default_image")]
     pub media_type: String,
     pub timeline_start: f64,
@@ -134,6 +143,16 @@ pub struct NleOverlayInput {
     pub scale: f64,
     #[serde(default = "default_one")]
     pub opacity: f64,
+    #[serde(default)]
+    pub text: Option<String>,
+    #[serde(default)]
+    pub text_style: Option<String>,
+    #[serde(default)]
+    pub text_color: Option<String>,
+    #[serde(default)]
+    pub bg_color: Option<String>,
+    #[serde(default)]
+    pub font_size: Option<f64>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -388,15 +407,53 @@ pub fn extract_audio_peaks(
     Ok(normalized)
 }
 
-/// 生成内置免版权氛围配乐 MP3 到 `<dataRoot>/music-exports/`。
+/// 生成内置免版权氛围配乐与转场短音效 SFX MP3 到 `<dataRoot>/music-exports/`。
 pub fn generate_bgm_preset(
     root: &Path,
     preset: &str,
     duration_sec: Option<f64>,
 ) -> Result<NleBgmPresetResult, String> {
-    let dur = duration_sec.unwrap_or(24.0).clamp(6.0, 120.0);
-    let dur_i = dur.round() as u32;
-    let (code, label, filter_src) = match preset.trim() {
+    let clean_preset = preset.trim();
+    let is_sfx = clean_preset.starts_with("sfx_");
+    let dur = duration_sec
+        .unwrap_or(if is_sfx { 0.9 } else { 24.0 })
+        .clamp(if is_sfx { 0.4 } else { 6.0 }, 120.0);
+    let dur_tag = if is_sfx {
+        format!("{}ms", (dur * 1000.0).round() as u32)
+    } else {
+        format!("{}s", dur.round() as u32)
+    };
+    let (code, label, filter_src) = match clean_preset {
+        "sfx_whoosh" => (
+            "sfx_whoosh",
+            "嗖 · 切镜音效",
+            format!(
+                "anoisesrc=d={dur:.2}:c=pink:a=0.45,lowpass=f=1800,highpass=f=240,afade=t=in:d=0.16,afade=t=out:st={:.2}:d={:.2}",
+                (dur * 0.35).max(0.1),
+                (dur * 0.65).max(0.15)
+            ),
+        ),
+        "sfx_pop" => (
+            "sfx_pop",
+            "气泡弹窗音效",
+            format!(
+                "aevalsrc=0.48*sin(2*PI*(520+900*t)*t)*exp(-14*t):s=44100:d={dur:.2},lowpass=f=3600"
+            ),
+        ),
+        "sfx_ding" => (
+            "sfx_ding",
+            "清脆提示音",
+            format!(
+                "aevalsrc=(0.35*sin(2*PI*1046.5*t)+0.18*sin(2*PI*2093*t))*exp(-4.2*t):s=44100:d={dur:.2}"
+            ),
+        ),
+        "sfx_boom" => (
+            "sfx_boom",
+            "低音转场重击",
+            format!(
+                "aevalsrc=0.55*sin(2*PI*(140-75*min(t\\,0.6))*t)*exp(-3.0*t):s=44100:d={dur:.2},lowpass=f=260"
+            ),
+        ),
         "rain_ambient" => (
             "rain_ambient",
             "雨夜柔和白噪",
@@ -433,7 +490,7 @@ pub fn generate_bgm_preset(
 
     let dir = root.join("music-exports");
     std::fs::create_dir_all(&dir).map_err(|e| format!("建配乐输出目录失败：{e}"))?;
-    let out_mp3 = dir.join(format!("nle-bgm-{code}-{dur_i}s.mp3"));
+    let out_mp3 = dir.join(format!("nle-bgm-{code}-{dur_tag}.mp3"));
     if !out_mp3.is_file() {
         let ffmpeg = ffmpeg_path()?;
         let st = run_hidden_cmd(&ffmpeg)
@@ -894,7 +951,83 @@ fn escape_ass_text(raw: &str) -> String {
 }
 
 /// 生成支持样式预设与词级 `\k` 动态卡拉OK高亮的 ASS 字幕。
-pub fn build_nle_ass_subtitles(
+pub fn hex_to_ass_color(raw: Option<&str>, default_hex: &str) -> String {
+    let s = raw.unwrap_or(default_hex).trim().trim_start_matches('#');
+    if s.len() == 6 && s.chars().all(|c| c.is_ascii_hexdigit()) {
+        let r = &s[0..2];
+        let g = &s[2..4];
+        let b = &s[4..6];
+        return format!("&H00{b}{g}{r}");
+    }
+    let d = default_hex.trim().trim_start_matches('#');
+    format!("&H00{}{}{}", &d[4..6], &d[2..4], &d[0..2])
+}
+
+fn build_nle_ass_subtitles_and_texts(
+    cues: &[NleSubtitleCueInput],
+    include_subtitles: bool,
+    preset: &str,
+    overlays: &[NleOverlayInput],
+    width: u32,
+    height: u32,
+) -> Option<String> {
+    let mut text_events: Vec<String> = Vec::new();
+    for ov in overlays {
+        if ov.media_type != "text" {
+            continue;
+        }
+        let body_raw = ov.text.as_deref().unwrap_or("").trim();
+        if body_raw.is_empty() || ov.duration_sec <= 0.05 {
+            continue;
+        }
+        let st = ov.timeline_start.max(0.0);
+        let en = st + ov.duration_sec.max(0.2);
+        let px = ((width as f64) * ov.x.clamp(0.05, 0.95)).round() as u32;
+        let py = ((height as f64) * ov.y.clamp(0.05, 0.95)).round() as u32;
+        let fs = (ov.font_size.unwrap_or(28.0) * (width.min(height) as f64 / 720.0))
+            .round()
+            .clamp(16.0, 64.0) as u32;
+        let tc = hex_to_ass_color(ov.text_color.as_deref(), "FFFFFF");
+        let bc = hex_to_ass_color(ov.bg_color.as_deref(), "17191D");
+        let alpha_val = ((1.0 - ov.opacity.clamp(0.05, 1.0)) * 255.0).round() as u8;
+        let body = escape_ass_text(body_raw);
+        let tag = format!(
+            "{{\\an5\\pos({px},{py})\\fs{fs}\\1c{tc}\\3c{bc}\\4c{bc}\\alpha&H{alpha_val:02X}&}}"
+        );
+        text_events.push(format!(
+            "Dialogue: 1,{},{},TextBox,,0,0,0,,{tag}{body}",
+            ass_time(st),
+            ass_time(en),
+        ));
+    }
+
+    let base_subs = if include_subtitles {
+        build_nle_ass_subtitles(cues, preset, width, height)
+    } else {
+        None
+    };
+
+    if text_events.is_empty() {
+        return base_subs;
+    }
+
+    if let Some(mut ass) = base_subs {
+        ass = ass.replace(
+            "Style: Default,",
+            "Style: TextBox,Microsoft YaHei,28,&H00FFFFFF,&H00FFFFFF,&H0017191D,&H0017191D,-1,0,0,0,100,100,1,0,3,10,0,5,24,24,24,1\nStyle: Default,",
+        );
+        ass.push_str(&text_events.join("\n"));
+        ass.push('\n');
+        Some(ass)
+    } else {
+        Some(format!(
+            "[Script Info]\nScriptType: v4.00+\nPlayResX: {width}\nPlayResY: {height}\nWrapStyle: 0\nScaledBorderAndShadow: yes\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\nStyle: TextBox,Microsoft YaHei,28,&H00FFFFFF,&H00FFFFFF,&H0017191D,&H0017191D,-1,0,0,0,100,100,1,0,3,10,0,5,24,24,24,1\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n{}\n",
+            text_events.join("\n")
+        ))
+    }
+}
+
+fn build_nle_ass_subtitles(
     cues: &[NleSubtitleCueInput],
     preset: &str,
     width: u32,
@@ -1065,6 +1198,40 @@ fn atempo_chain(speed: f64) -> String {
     format!(",atempo={s:.3}")
 }
 
+fn clip_color_filter_chain(clip: &NleVideoClipInput) -> String {
+    let b = clip.brightness.unwrap_or(0.0).clamp(-0.35, 0.35);
+    let mut c = clip.contrast.unwrap_or(1.0).clamp(0.5, 1.8);
+    let mut s = clip.saturation.unwrap_or(1.0).clamp(0.0, 2.2);
+    let mut balance = "";
+    match clip.color_preset.as_deref().unwrap_or("none") {
+        "warm_film" => {
+            s *= 1.1;
+            c *= 1.06;
+            balance = ",colorbalance=rs=0.06:gs=0.02:bs=-0.05";
+        }
+        "cool_tech" => {
+            c *= 1.1;
+            s *= 0.92;
+            balance = ",colorbalance=rs=-0.04:gs=0.0:bs=0.06";
+        }
+        "vivid" => {
+            s *= 1.28;
+            c *= 1.08;
+        }
+        "bw" => {
+            s = 0.0;
+            c *= 1.15;
+        }
+        _ => {}
+    }
+    let eq_changed = b.abs() > 0.005 || (c - 1.0).abs() > 0.005 || (s - 1.0).abs() > 0.005;
+    if !eq_changed && balance.is_empty() {
+        String::new()
+    } else {
+        format!(",eq=brightness={b:.3}:contrast={c:.3}:saturation={s:.3}{balance}")
+    }
+}
+
 /// 生成多轨 NLE FFmpeg `filter_complex` 与预期成片总时长。
 pub fn build_nle_filter_graph(
     req: &NleRenderRequest,
@@ -1094,6 +1261,7 @@ pub fn build_nle_filter_graph(
         } else {
             format!("crop={width}:{height}")
         };
+        let eq_chain = clip_color_filter_chain(clip);
 
         if is_img {
             let frames = ((out_dur * fps as f64).round() as u32).max(1);
@@ -1113,11 +1281,11 @@ pub fn build_nle_filter_graph(
                     ),
                 };
                 parts.push(format!(
-                    "[{input_idx}:v]scale={width}:{height}:force_original_aspect_ratio={ratio_mode}:flags=lanczos,{fit_chain},{motion_filter},setsar=1,settb=1/90000,format=yuv420p[v{idx}]"
+                    "[{input_idx}:v]scale={width}:{height}:force_original_aspect_ratio={ratio_mode}:flags=lanczos,{fit_chain},{motion_filter}{eq_chain},setsar=1,settb=1/90000,format=yuv420p[v{idx}]"
                 ));
             } else {
                 parts.push(format!(
-                    "[{input_idx}:v]scale={width}:{height}:force_original_aspect_ratio={ratio_mode}:flags=lanczos,{fit_chain},setsar=1,fps={fps},settb=1/90000,format=yuv420p[v{idx}]"
+                    "[{input_idx}:v]scale={width}:{height}:force_original_aspect_ratio={ratio_mode}:flags=lanczos,{fit_chain}{eq_chain},setsar=1,fps={fps},settb=1/90000,format=yuv420p[v{idx}]"
                 ));
             }
             parts.push(format!(
@@ -1125,7 +1293,7 @@ pub fn build_nle_filter_graph(
             ));
         } else {
             parts.push(format!(
-                "[{input_idx}:v]trim=start={:.3}:end={:.3},setpts=(PTS-STARTPTS)/{speed:.4},scale={width}:{height}:force_original_aspect_ratio={ratio_mode}:flags=lanczos,{fit_chain},setsar=1,fps={fps},settb=1/90000,format=yuv420p[v{idx}]",
+                "[{input_idx}:v]trim=start={:.3}:end={:.3},setpts=(PTS-STARTPTS)/{speed:.4},scale={width}:{height}:force_original_aspect_ratio={ratio_mode}:flags=lanczos,{fit_chain}{eq_chain},setsar=1,fps={fps},settb=1/90000,format=yuv420p[v{idx}]",
                 clip.source_start.max(0.0),
                 clip.source_end.max(clip.source_start + 0.1),
             ));
@@ -1289,9 +1457,12 @@ pub fn build_nle_filter_graph(
         "[aout]".to_owned()
     };
 
-    // V2 贴纸 / 画中画叠加层（置于 T1 字幕烧录下方）
+    // V2 贴纸 / 画中画叠加层（置于 T1 字幕与花字 ASS 烧录下方；text 类型走 ASS 渲染不占 -i）
     let mut video_after_overlays = prev_v;
     for (m, ov) in req.overlays.iter().enumerate() {
+        if ov.media_type == "text" {
+            continue;
+        }
         let st = ov.timeline_start.max(0.0);
         let dur = ov.duration_sec.max(0.2);
         let en = st + dur;
@@ -1392,6 +1563,9 @@ pub fn nle_render_video(
         }
     }
     for (idx, ov) in req.overlays.iter().enumerate() {
+        if ov.media_type == "text" {
+            continue;
+        }
         if !Path::new(ov.source_path.trim()).is_file() {
             return Err(format!("第 {} 个叠加层找不到素材文件：{}", idx + 1, ov.source_path));
         }
@@ -1427,13 +1601,19 @@ pub fn nle_render_video(
     let mut subtitle_sidecar: Option<PathBuf> = None;
     let mut temp_ass: Option<PathBuf> = None;
 
-    if req.subtitle_mode == "burn" {
-        if let Some(ass_content) = build_nle_ass_subtitles(&req.subtitles, &req.subtitle_preset, width, height) {
-            let ass_file = videos_dir.join(format!("{stem}-{uid}.ass"));
-            std::fs::write(&ass_file, ass_content).map_err(|e| format!("写 ASS 字幕失败：{e}"))?;
-            temp_ass = Some(ass_file);
-        }
-    } else if req.subtitle_mode == "sidecar" && !req.subtitles.is_empty() {
+    if let Some(ass_content) = build_nle_ass_subtitles_and_texts(
+        &req.subtitles,
+        req.subtitle_mode == "burn",
+        &req.subtitle_preset,
+        &req.overlays,
+        width,
+        height,
+    ) {
+        let ass_file = videos_dir.join(format!("{stem}-{uid}.ass"));
+        std::fs::write(&ass_file, ass_content).map_err(|e| format!("写 ASS 字幕失败：{e}"))?;
+        temp_ass = Some(ass_file);
+    }
+    if req.subtitle_mode == "sidecar" && !req.subtitles.is_empty() {
         let srt = build_srt_text(&req.subtitles);
         if !srt.trim().is_empty() {
             let srt_file = videos_dir.join(format!("{stem}-{uid}.srt"));
@@ -1497,6 +1677,9 @@ pub fn nle_render_video(
         cmd.arg("-i").arg(bgm.source_path.trim());
     }
     for ov in &req.overlays {
+        if ov.media_type == "text" {
+            continue;
+        }
         let dur = ov.duration_sec.max(0.2);
         if ov.media_type == "image" {
             cmd.args([
@@ -1847,6 +2030,7 @@ mod tests {
                     motion_preset: None,
                     transition_after: "fade".to_owned(),
                     transition_duration: 0.5,
+                    ..Default::default()
                 },
                 NleVideoClipInput {
                     source_path: "b.png".to_owned(),
@@ -1859,6 +2043,7 @@ mod tests {
                     motion_preset: Some("zoom_in".to_owned()),
                     transition_after: "none".to_owned(),
                     transition_duration: 0.0,
+                    ..Default::default()
                 },
             ],
             subtitles: vec![],
@@ -1948,6 +2133,7 @@ mod tests {
                     motion_preset: None,
                     transition_after: "fade".to_owned(),
                     transition_duration: 0.4,
+                    ..Default::default()
                 },
                 NleVideoClipInput {
                     source_path: clip2.to_string_lossy().to_string(),
@@ -1960,6 +2146,7 @@ mod tests {
                     motion_preset: None,
                     transition_after: "none".to_owned(),
                     transition_duration: 0.0,
+                    ..Default::default()
                 },
             ],
             subtitles: vec![NleSubtitleCueInput {
@@ -2027,6 +2214,9 @@ mod tests {
         assert!(Path::new(&bgm.source_path).is_file());
         assert!(!bgm.waveform_peaks.is_empty());
 
+        let sfx = generate_bgm_preset(&tmp, "sfx_whoosh", Some(0.8)).expect("sfx preset ok");
+        assert!(Path::new(&sfx.source_path).is_file());
+
         let peaks = extract_audio_peaks(&tmp, &bgm.source_path, Some(48)).expect("peaks ok");
         assert_eq!(peaks.len(), 48);
         assert!(peaks.iter().all(|v| *v >= 0.08 && *v <= 1.0));
@@ -2044,6 +2234,8 @@ mod tests {
                     motion_preset: Some("zoom_in".to_owned()),
                     transition_after: "slide".to_owned(),
                     transition_duration: 0.4,
+                    color_preset: Some("warm_film".to_owned()),
+                    ..Default::default()
                 },
                 NleVideoClipInput {
                     source_path: bg_img.to_string_lossy().to_string(),
@@ -2056,6 +2248,7 @@ mod tests {
                     motion_preset: None,
                     transition_after: "none".to_owned(),
                     transition_duration: 0.0,
+                    ..Default::default()
                 },
             ],
             subtitles: vec![],
@@ -2072,16 +2265,34 @@ mod tests {
                 fade_out: 0.2,
                 duck_on_speech: false,
             }],
-            overlays: vec![NleOverlayInput {
-                source_path: ov_img.to_string_lossy().to_string(),
-                media_type: "image".to_owned(),
-                timeline_start: 0.2,
-                duration_sec: 1.8,
-                x: 0.72,
-                y: 0.24,
-                scale: 0.3,
-                opacity: 0.9,
-            }],
+            overlays: vec![
+                NleOverlayInput {
+                    source_path: ov_img.to_string_lossy().to_string(),
+                    media_type: "image".to_owned(),
+                    timeline_start: 0.2,
+                    duration_sec: 1.8,
+                    x: 0.72,
+                    y: 0.24,
+                    scale: 0.3,
+                    opacity: 0.9,
+                    ..Default::default()
+                },
+                NleOverlayInput {
+                    media_type: "text".to_owned(),
+                    timeline_start: 0.4,
+                    duration_sec: 2.5,
+                    x: 0.5,
+                    y: 0.16,
+                    scale: 0.8,
+                    opacity: 0.95,
+                    text: Some("顶部重点花字测试".to_owned()),
+                    text_style: Some("headline".to_owned()),
+                    text_color: Some("#FFFFFF".to_owned()),
+                    bg_color: Some("#FF7545".to_owned()),
+                    font_size: Some(32.0),
+                    ..Default::default()
+                },
+            ],
             ratio: "9:16".to_owned(),
             fps: Some(24),
             output_name: Some("test-p2-overlay".to_owned()),

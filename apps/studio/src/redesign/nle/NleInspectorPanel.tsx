@@ -5,19 +5,23 @@ import { motion } from "motion/react";
 import {
   CheckCircle2,
   FolderOpen,
+  Mic,
   Music2,
+  RotateCcw,
   Send,
   SlidersHorizontal,
   Sparkles,
   Trash2,
 } from "lucide-react";
 import { formatBytes } from "../../saios/saios-api";
-import { formatNleTimecode } from "./nle-engine";
+import { formatNleTimecode, resyncSubtitleCueWords } from "./nle-engine";
 import {
+  NLE_COLOR_PRESETS,
   NLE_MOTION_PRESETS,
   NLE_SUBTITLE_PRESETS,
   NLE_TRANSITIONS,
   type NleAudioClip,
+  type NleColorPreset,
   type NleMotionPreset,
   type NleOverlayClip,
   type NleProjectState,
@@ -55,6 +59,7 @@ interface Props {
   onUpdateOverlayClip: (id: string, patch: Partial<NleOverlayClip>) => void;
   onUpdateAudioClip: (kind: "voiceover" | "bgm", id: string, patch: Partial<NleAudioClip>) => void;
   onUpdateSubtitleCue: (id: string, patch: Partial<NleSubtitleCue>) => void;
+  onExtractAudioFromVideo: (videoClipId: string) => void;
   onDeleteSelected: () => void;
   onRevealOutput: (path: string) => void;
   onSendToBrowser?: (path: string) => void;
@@ -69,6 +74,7 @@ export function NleInspectorPanel({
   onUpdateOverlayClip,
   onUpdateAudioClip,
   onUpdateSubtitleCue,
+  onExtractAudioFromVideo,
   onDeleteSelected,
   onRevealOutput,
   onSendToBrowser,
@@ -226,8 +232,120 @@ export function NleInspectorPanel({
                     className="w-full accent-[#17191D]"
                   />
                 </label>
+
+                {selectedVideo.hasAudio && selectedVideo.volume > 0.01 && (
+                  <button
+                    type="button"
+                    onClick={() => onExtractAudioFromVideo(selectedVideo.id)}
+                    className="tactile-press flex w-full items-center justify-center gap-1.5 rounded-xl bg-paper-2 py-1.5 text-[11px] font-medium text-ink hover:bg-paper-3/80"
+                  >
+                    <Mic className="h-3.5 w-3.5 text-jade" aria-hidden />
+                    分离原声至 A1 轨（J/L Cut）
+                  </button>
+                )}
               </>
             )}
+
+            <div className="space-y-2 rounded-2xl bg-paper-2 p-2.5">
+              <div className="flex items-center justify-between text-ink-2">
+                <span>滤镜预设与调色</span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onUpdateVideoClip(selectedVideo.id, {
+                      colorPreset: "none",
+                      brightness: 0,
+                      contrast: 1,
+                      saturation: 1,
+                    })
+                  }
+                  className="inline-flex items-center gap-0.5 text-[10px] text-ink-3 hover:text-ink"
+                >
+                  <RotateCcw className="h-2.5 w-2.5" aria-hidden />
+                  还原
+                </button>
+              </div>
+              <div className="grid grid-cols-5 gap-1">
+                {NLE_COLOR_PRESETS.map((cp) => (
+                  <button
+                    key={cp.value}
+                    type="button"
+                    onClick={() =>
+                      onUpdateVideoClip(selectedVideo.id, {
+                        colorPreset: cp.value as NleColorPreset,
+                      })
+                    }
+                    className={`tactile-press rounded-lg py-1 text-[10px] ${
+                      (selectedVideo.colorPreset ?? "none") === cp.value
+                        ? "bg-[#17191D] font-medium text-white"
+                        : "bg-white text-ink-2 hover:text-ink"
+                    }`}
+                  >
+                    {cp.label}
+                  </button>
+                ))}
+              </div>
+              <div className="space-y-1.5 pt-0.5 text-[10.5px]">
+                <label className="block">
+                  <div className="flex justify-between text-ink-3">
+                    <span>亮度</span>
+                    <span className="font-mono tabular-nums-strict">
+                      {(selectedVideo.brightness ?? 0) >= 0 ? "+" : ""}
+                      {Math.round((selectedVideo.brightness ?? 0) * 100)}
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min="-0.3"
+                    max="0.3"
+                    step="0.02"
+                    value={selectedVideo.brightness ?? 0}
+                    onChange={(e) =>
+                      onUpdateVideoClip(selectedVideo.id, { brightness: Number(e.target.value) })
+                    }
+                    className="w-full accent-[#17191D]"
+                  />
+                </label>
+                <label className="block">
+                  <div className="flex justify-between text-ink-3">
+                    <span>对比度</span>
+                    <span className="font-mono tabular-nums-strict">
+                      {Math.round((selectedVideo.contrast ?? 1) * 100)}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min="0.7"
+                    max="1.4"
+                    step="0.02"
+                    value={selectedVideo.contrast ?? 1}
+                    onChange={(e) =>
+                      onUpdateVideoClip(selectedVideo.id, { contrast: Number(e.target.value) })
+                    }
+                    className="w-full accent-[#17191D]"
+                  />
+                </label>
+                <label className="block">
+                  <div className="flex justify-between text-ink-3">
+                    <span>饱和度</span>
+                    <span className="font-mono tabular-nums-strict">
+                      {Math.round((selectedVideo.saturation ?? 1) * 100)}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min="0"
+                    max="1.8"
+                    step="0.05"
+                    value={selectedVideo.saturation ?? 1}
+                    onChange={(e) =>
+                      onUpdateVideoClip(selectedVideo.id, { saturation: Number(e.target.value) })
+                    }
+                    className="w-full accent-[#FF7545]"
+                  />
+                </label>
+              </div>
+            </div>
 
             <div className="space-y-1">
               <span className="text-ink-2">画面适配</span>
@@ -344,6 +462,67 @@ export function NleInspectorPanel({
                 可在中央监视器画面内直接拖动调整位置
               </div>
             </div>
+
+            {selectedOverlay.mediaType === "text" && (
+              <div className="space-y-2 rounded-2xl bg-paper-2 p-2.5">
+                <label className="block space-y-1">
+                  <span className="text-ink-2">花字内容</span>
+                  <textarea
+                    rows={2}
+                    value={selectedOverlay.text ?? ""}
+                    onChange={(e) =>
+                      onUpdateOverlayClip(selectedOverlay.id, {
+                        text: e.target.value,
+                        label: e.target.value.slice(0, 14) || "文字花字",
+                      })
+                    }
+                    className="tactile-input w-full resize-none rounded-xl bg-white p-2 text-[12px] text-ink"
+                  />
+                </label>
+                <label className="block space-y-1">
+                  <div className="flex justify-between text-ink-3">
+                    <span>字号大小</span>
+                    <span className="font-mono tabular-nums-strict">
+                      {selectedOverlay.fontSize ?? 28}px
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min="16"
+                    max="48"
+                    step="2"
+                    value={selectedOverlay.fontSize ?? 28}
+                    onChange={(e) =>
+                      onUpdateOverlayClip(selectedOverlay.id, { fontSize: Number(e.target.value) })
+                    }
+                    className="w-full accent-[#17191D]"
+                  />
+                </label>
+                <div className="grid grid-cols-4 gap-1">
+                  {[
+                    { name: "墨黑", tc: "#FFFFFF", bg: "#17191D" },
+                    { name: "暖橘", tc: "#FFFFFF", bg: "#FF7545" },
+                    { name: "暖纸", tc: "#17191D", bg: "#FBF9F5" },
+                    { name: "翡翠", tc: "#FFFFFF", bg: "#1E5E4B" },
+                  ].map((sw) => (
+                    <button
+                      key={sw.name}
+                      type="button"
+                      onClick={() =>
+                        onUpdateOverlayClip(selectedOverlay.id, {
+                          textColor: sw.tc,
+                          bgColor: sw.bg,
+                        })
+                      }
+                      style={{ backgroundColor: sw.bg, color: sw.tc }}
+                      className="tactile-press rounded-lg border border-black/10 py-1 text-[10px] font-semibold"
+                    >
+                      {sw.name}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
 
             <div className="grid grid-cols-2 gap-2">
               <label className="space-y-1">
@@ -571,9 +750,13 @@ export function NleInspectorPanel({
               <textarea
                 rows={3}
                 value={selectedCue.text}
-                onChange={(e) =>
-                  onUpdateSubtitleCue(selectedCue.id, { text: e.target.value })
-                }
+                onChange={(e) => {
+                  const synced = resyncSubtitleCueWords(selectedCue, e.target.value);
+                  onUpdateSubtitleCue(selectedCue.id, {
+                    text: synced.text,
+                    words: synced.words,
+                  });
+                }}
                 className="tactile-input w-full resize-none rounded-xl bg-paper-2 p-2.5 text-[12px] text-ink"
               />
             </label>
@@ -623,7 +806,7 @@ export function NleInspectorPanel({
         )}
 
         {/* 情况 4：工程默认参数、字幕风格与最近成片 */}
-        {!selectedVideo && !selectedAudio && !selectedCue && (
+        {!selectedVideo && !selectedOverlay && !selectedAudio && !selectedCue && (
           <div className="space-y-3.5">
             <div className="space-y-1.5">
               <div className="text-ink-2">画幅比例</div>

@@ -4,16 +4,24 @@ import { buildFallbackAiDirectorPlan, planAiDirectorAssembly } from "./nle-api";
 import {
   appendAssetToState,
   applyNleSnapshot,
+  computeAudioEnvelopeGain,
   computeTotalProjectDuration,
   computeV1TimelineLayout,
   createEmptyNleProject,
+  createTextOverlayClip,
+  duplicateSelectionInProject,
+  extractAudioFromVideoClip,
   hydrateNleProjectFromVideoRecord,
   pushNleHistory,
   resolveCompositeFrameAt,
+  resyncSubtitleCueWords,
   rippleDeleteTimelineRange,
   rippleDeleteV1Clip,
   serializeNleProjectToVideoRecord,
   snapTimeToTargets,
+  splitAudioClipAtTimelineTime,
+  splitOverlayClipAtTimelineTime,
+  splitSubtitleCueAtTimelineTime,
   splitV1ClipAtTimelineTime,
 } from "./nle-engine";
 import type { NleMediaAsset, NleVideoClip } from "./nle-types";
@@ -210,5 +218,54 @@ describe("nle-engine multi-track & transcript-coupled editing", () => {
 
     const restored = applyNleSnapshot(st, history.past[0]);
     expect(restored.overlayTrack).toHaveLength(0);
+  });
+
+  it("computes real-time transition overlap, audio fade gain, multi-track splits, J/L cut extraction, text overlays & cue word resync", () => {
+    let st = createEmptyNleProject("高阶编辑测试");
+    st.videoTrack = [
+      makeClip({ id: "v1", sourceStart: 0, sourceEnd: 4, transitionAfter: "slide", transitionDuration: 1.0 }),
+      makeClip({ id: "v2", sourceStart: 0, sourceEnd: 4, colorPreset: "warm_film" }),
+    ];
+
+    // Overlap spans [3.0, 4.0]; midpoint 3.5 should resolve activeSlot=v2 with progress=0.5 & outgoing=v1
+    const frameAtOverlap = resolveCompositeFrameAt(st, 3.5);
+    expect(frameAtOverlap.activeSlot?.clip.id).toBe("v2");
+    expect(frameAtOverlap.transition?.kind).toBe("slide");
+    expect(frameAtOverlap.transition?.outgoingSlot.clip.id).toBe("v1");
+    expect(frameAtOverlap.transition?.progress).toBeCloseTo(0.5, 2);
+
+    // Extract video original audio -> A1 + mute V1
+    const extracted = extractAudioFromVideoClip(st, "v1");
+    expect(extracted).not.toBeNull();
+    st = extracted!;
+    expect(st.videoTrack[0].volume).toBe(0);
+    expect(st.voiceoverTrack).toHaveLength(1);
+    expect(computeAudioEnvelopeGain({ ...st.voiceoverTrack[0], fadeIn: 1.0, fadeOut: 1.0 }, 0.5)).toBeCloseTo(0.5, 2);
+
+    // Split A1 voiceover & duplicate
+    const splitVo = splitAudioClipAtTimelineTime(st.voiceoverTrack, 2.0);
+    expect(splitVo).toHaveLength(2);
+    st.voiceoverTrack = splitVo!;
+    const dupRes = duplicateSelectionInProject(st, { kind: "voiceover", id: splitVo![0].id });
+    expect(dupRes).not.toBeNull();
+    expect(dupRes!.nextState.voiceoverTrack).toHaveLength(3);
+
+    // Add V2 text overlay & split it
+    const txtOv = createTextOverlayClip("headline", 0.5, 3.0);
+    st.overlayTrack = [txtOv];
+    const splitOv = splitOverlayClipAtTimelineTime(st.overlayTrack, 2.0);
+    expect(splitOv).toHaveLength(2);
+    expect(splitOv![0].mediaType).toBe("text");
+
+    // Edit T1 subtitle text -> resync word tokens & split cue
+    const syncedCue = resyncSubtitleCueWords(
+      { id: "sub1", start: 0, end: 4, text: "旧文案" },
+      "新版标题AI高亮",
+    );
+    expect(syncedCue.words?.length).toBeGreaterThanOrEqual(5);
+    expect(syncedCue.words?.map((w) => w.word).join("")).toBe("新版标题AI高亮");
+    const splitSubs = splitSubtitleCueAtTimelineTime([syncedCue], 2.0);
+    expect(splitSubs).toHaveLength(2);
+    expect(splitSubs![0].text.length + splitSubs![1].text.length).toBe(syncedCue.text.length);
   });
 });

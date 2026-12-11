@@ -28,12 +28,15 @@ import type {
   AutoProduceVisualMode,
 } from "./nle-auto-producer";
 import type {
+  NleAudioGenPreset,
   NleMediaAsset,
   NleProjectState,
   NleRatio,
   NleSubtitleCue,
   NleSubtitlePreset,
+  NleTextOverlayStyle,
 } from "./nle-types";
+import { NLE_TEXT_OVERLAY_TEMPLATES } from "./nle-types";
 import { saiosAssetUrl } from "../../saios/saios-api";
 import type { VideoEntry } from "../../lib/api-video";
 import { TACTILE_SPRING, TOP_DRAWER_TRANSITION } from "../utils/tactile-motion";
@@ -47,7 +50,8 @@ interface Props {
   libraryVideos: VideoEntry[];
   importingMedia: boolean;
   bgmGenerating: boolean;
-  onGenerateBgmPreset: (preset: "warm_piano" | "rain_ambient" | "lofi_pulse" | "tense_pad") => void;
+  onGenerateBgmPreset: (preset: NleAudioGenPreset) => void;
+  onAddTextOverlay: (style: NleTextOverlayStyle) => void;
   onPickAndImportMedia: (kind: "all" | "video" | "image" | "audio") => void;
   onImportPath: (path: string) => void;
   onAddAssetToTrack: (asset: NleMediaAsset, target?: "video" | "voiceover" | "bgm" | "overlay") => void;
@@ -99,6 +103,7 @@ export function NleMediaBinPanel({
   importingMedia,
   bgmGenerating,
   onGenerateBgmPreset,
+  onAddTextOverlay,
   onPickAndImportMedia,
   onImportPath,
   onAddAssetToTrack,
@@ -249,6 +254,49 @@ export function NleMediaBinPanel({
                     className="tactile-press rounded-lg bg-white py-1 text-[10px] font-medium text-ink-2 shadow-xs hover:text-ink disabled:opacity-45"
                   >
                     {preset.label}
+                  </button>
+                ))}
+              </div>
+              <div className="pt-1 text-[10px] text-ink-3">转场短音效 SFX（插入当前播放头）</div>
+              <div className="grid grid-cols-4 gap-1">
+                {(
+                  [
+                    { id: "sfx_whoosh", label: "嗖 · 切镜" },
+                    { id: "sfx_pop", label: "气泡弹窗" },
+                    { id: "sfx_ding", label: "清脆提示" },
+                    { id: "sfx_boom", label: "低音重击" },
+                  ] as const
+                ).map((sfx) => (
+                  <button
+                    key={sfx.id}
+                    type="button"
+                    disabled={bgmGenerating}
+                    onClick={() => onGenerateBgmPreset(sfx.id)}
+                    className="tactile-press rounded-lg bg-white py-1 text-[10px] font-medium text-ink-2 shadow-xs hover:text-ink disabled:opacity-45"
+                  >
+                    {sfx.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* 独立文字花字 / 标题贴片快捷入 V2 */}
+            <div className="space-y-1 rounded-2xl bg-paper-2/85 p-2">
+              <div className="flex items-center justify-between text-[10.5px] font-medium text-ink-2">
+                <span className="flex items-center gap-1">
+                  <Sparkles className="h-3 w-3 text-[#FF7545]" aria-hidden />
+                  + 独立文字花字（入 V2 可拖位置）
+                </span>
+              </div>
+              <div className="grid grid-cols-2 gap-1">
+                {NLE_TEXT_OVERLAY_TEMPLATES.map((tpl) => (
+                  <button
+                    key={tpl.style}
+                    type="button"
+                    onClick={() => onAddTextOverlay(tpl.style)}
+                    className="tactile-press rounded-lg bg-white px-2 py-1 text-left text-[10.5px] font-medium text-ink-2 shadow-xs hover:text-ink"
+                  >
+                    + {tpl.label}
                   </button>
                 ))}
               </div>

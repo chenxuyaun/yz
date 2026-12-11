@@ -5,11 +5,101 @@ import { useEffect, useRef, useState } from "react";
 import { Film, Pause, Play, SkipBack, SkipForward } from "lucide-react";
 import { saiosAssetUrl } from "../../saios/saios-api";
 import {
+  computeAudioEnvelopeGain,
   computeTotalProjectDuration,
   formatNleTimecode,
   resolveCompositeFrameAt,
 } from "./nle-engine";
-import type { NleOverlayClip, NleProjectState, NleSelection } from "./nle-types";
+import type {
+  NleOverlayClip,
+  NleProjectState,
+  NleSelection,
+  NleTransitionKind,
+  NleVideoClip,
+} from "./nle-types";
+
+function buildClipCssFilter(clip: NleVideoClip | null): string | undefined {
+  if (!clip) return undefined;
+  let b = 1 + (clip.brightness ?? 0);
+  let c = clip.contrast ?? 1;
+  let s = clip.saturation ?? 1;
+  let extra = "";
+  switch (clip.colorPreset) {
+    case "warm_film":
+      s *= 1.1;
+      c *= 1.06;
+      extra = " sepia(0.18)";
+      break;
+    case "cool_tech":
+      c *= 1.1;
+      s *= 0.92;
+      extra = " hue-rotate(-8deg)";
+      break;
+    case "vivid":
+      s *= 1.28;
+      c *= 1.08;
+      break;
+    case "bw":
+      s = 0;
+      c *= 1.15;
+      break;
+    default:
+      break;
+  }
+  const nearDefault =
+    Math.abs(b - 1) < 0.01 &&
+    Math.abs(c - 1) < 0.01 &&
+    Math.abs(s - 1) < 0.01 &&
+    !extra;
+  if (nearDefault) return undefined;
+  return `brightness(${b.toFixed(2)}) contrast(${c.toFixed(2)}) saturate(${s.toFixed(2)})${extra}`;
+}
+
+function buildMotionTransform(
+  clip: NleVideoClip | null,
+  timelineStart: number,
+  effectiveDuration: number,
+  currentTime: number,
+): string | undefined {
+  if (!clip || clip.mediaType !== "image") return undefined;
+  const mp = clip.motionPreset ?? "none";
+  if (mp === "none") return undefined;
+  const dur = Math.max(0.2, effectiveDuration);
+  const p = Math.min(1, Math.max(0, (currentTime - timelineStart) / dur));
+  if (mp === "zoom_in") return `scale(${(1 + 0.16 * p).toFixed(4)})`;
+  if (mp === "zoom_out") return `scale(${(1.16 - 0.16 * p).toFixed(4)})`;
+  if (mp === "pan_left") return `scale(1.12) translateX(${(4 - 8 * p).toFixed(2)}%)`;
+  if (mp === "pan_right") return `scale(1.12) translateX(${(-4 + 8 * p).toFixed(2)}%)`;
+  return undefined;
+}
+
+function buildIncomingTransitionStyle(
+  kind: NleTransitionKind,
+  progress: number,
+): React.CSSProperties {
+  const p = Math.min(1, Math.max(0, progress));
+  // 平滑缓出避免线性机械感
+  const eased = 1 - Math.pow(1 - p, 2);
+  switch (kind) {
+    case "slide":
+      return { transform: `translate3d(${((1 - eased) * 100).toFixed(2)}%, 0, 0)` };
+    case "up":
+      return { transform: `translate3d(0, ${((1 - eased) * 100).toFixed(2)}%, 0)` };
+    case "wipe":
+      return { clipPath: `inset(0 ${((1 - eased) * 100).toFixed(2)}% 0 0)` };
+    case "zoom":
+      return {
+        opacity: eased,
+        transform: `scale(${(1.14 - 0.14 * eased).toFixed(4)})`,
+      };
+    case "flash":
+      return { opacity: p < 0.5 ? 0 : (p - 0.5) * 2 };
+    case "fade":
+    case "dissolve":
+    default:
+      return { opacity: eased };
+  }
+}
 
 interface Props {
   state: NleProjectState;
@@ -79,19 +169,27 @@ export function NleMonitorPlayer({
     };
   }, [draggingOverlayId, onPreviewUpdateOverlay]);
 
-  // 计算静态图运镜 CSS 实时预览变换
-  const imageMotionStyle = (() => {
-    if (!activeClip || activeClip.mediaType !== "image" || !frame.activeSlot) return undefined;
-    const mp = activeClip.motionPreset ?? "none";
-    if (mp === "none") return undefined;
-    const dur = Math.max(0.2, frame.activeSlot.effectiveDuration);
-    const p = Math.min(1, Math.max(0, (currentTime - frame.activeSlot.timelineStart) / dur));
-    if (mp === "zoom_in") return { transform: `scale(${(1 + 0.16 * p).toFixed(4)})` };
-    if (mp === "zoom_out") return { transform: `scale(${(1.16 - 0.16 * p).toFixed(4)})` };
-    if (mp === "pan_left") return { transform: `scale(1.12) translateX(${(4 - 8 * p).toFixed(2)}%)` };
-    if (mp === "pan_right") return { transform: `scale(1.12) translateX(${(-4 + 8 * p).toFixed(2)}%)` };
-    return undefined;
-  })();
+  // 计算静态图运镜 + 调色滤镜 CSS 实时预览样式
+  const activeMotionTransform = frame.activeSlot
+    ? buildMotionTransform(
+        activeClip,
+        frame.activeSlot.timelineStart,
+        frame.activeSlot.effectiveDuration,
+        currentTime,
+      )
+    : undefined;
+  const activeCssFilter = buildClipCssFilter(activeClip);
+  const outgoingClip = frame.transition?.outgoingSlot.clip ?? null;
+  const outgoingSrc = outgoingClip ? saiosAssetUrl(outgoingClip.sourcePath) : "";
+  const outgoingMotionTransform = frame.transition
+    ? buildMotionTransform(
+        outgoingClip,
+        frame.transition.outgoingSlot.timelineStart,
+        frame.transition.outgoingSlot.effectiveDuration,
+        currentTime,
+      )
+    : undefined;
+  const outgoingCssFilter = buildClipCssFilter(outgoingClip);
 
   // 驱动视频与独立音频实时贴合 timeline currentTime
   useEffect(() => {
@@ -129,7 +227,8 @@ export function NleMonitorPlayer({
         return;
       }
       const targetSec = clip.sourceStart + Math.max(0, currentTime - clip.timelineStart);
-      el.volume = Math.min(1, Math.max(0, duckedVolume ?? clip.volume));
+      const envGain = computeAudioEnvelopeGain(clip, currentTime);
+      el.volume = Math.min(1, Math.max(0, (duckedVolume ?? clip.volume) * envGain));
       if (Math.abs(el.currentTime - targetSec) > 0.24) {
         try {
           el.currentTime = Math.max(0, targetSec);
@@ -199,35 +298,131 @@ export function NleMonitorPlayer({
             ref={stageRef}
             className={`relative flex items-center justify-center overflow-hidden rounded-xl bg-black shadow-2xl ${frameAspectClass}`}
           >
+            {/* 若处于转场重叠区，底层先渲染渐出的上一镜 */}
+            {frame.transition && outgoingClip && (
+              <div className="pointer-events-none absolute inset-0">
+                {outgoingClip.mediaType === "image" ? (
+                  <img
+                    src={outgoingSrc}
+                    alt={outgoingClip.label}
+                    style={{
+                      ...(outgoingMotionTransform ? { transform: outgoingMotionTransform } : {}),
+                      ...(outgoingCssFilter ? { filter: outgoingCssFilter } : {}),
+                    }}
+                    className={`h-full w-full ${
+                      outgoingClip.fit === "contain" ? "object-contain" : "object-cover"
+                    }`}
+                  />
+                ) : (
+                  <img
+                    src={outgoingClip.thumbs[0] ? saiosAssetUrl(outgoingClip.thumbs[0]) : outgoingSrc}
+                    alt={outgoingClip.label}
+                    style={outgoingCssFilter ? { filter: outgoingCssFilter } : undefined}
+                    className={`h-full w-full ${
+                      outgoingClip.fit === "contain" ? "object-contain" : "object-cover"
+                    }`}
+                  />
+                )}
+              </div>
+            )}
+
             {activeClip ? (
-              activeClip.mediaType === "image" ? (
-                <img
-                  src={activeSrc}
-                  alt={activeClip.label}
-                  style={imageMotionStyle}
-                  className={`h-full w-full transition-transform duration-75 ${
-                    activeClip.fit === "contain" ? "object-contain" : "object-cover"
-                  }`}
-                />
-              ) : (
-                <video
-                  ref={videoRef}
-                  src={activeSrc}
-                  playsInline
-                  preload="auto"
-                  className={`h-full w-full ${
-                    activeClip.fit === "contain" ? "object-contain" : "object-cover"
-                  }`}
-                />
-              )
+              <div
+                style={
+                  frame.transition
+                    ? buildIncomingTransitionStyle(
+                        frame.transition.kind,
+                        frame.transition.progress,
+                      )
+                    : undefined
+                }
+                className="relative h-full w-full"
+              >
+                {activeClip.mediaType === "image" ? (
+                  <img
+                    src={activeSrc}
+                    alt={activeClip.label}
+                    style={{
+                      ...(activeMotionTransform ? { transform: activeMotionTransform } : {}),
+                      ...(activeCssFilter ? { filter: activeCssFilter } : {}),
+                    }}
+                    className={`h-full w-full transition-transform duration-75 ${
+                      activeClip.fit === "contain" ? "object-contain" : "object-cover"
+                    }`}
+                  />
+                ) : (
+                  <video
+                    ref={videoRef}
+                    src={activeSrc}
+                    playsInline
+                    preload="auto"
+                    style={activeCssFilter ? { filter: activeCssFilter } : undefined}
+                    className={`h-full w-full ${
+                      activeClip.fit === "contain" ? "object-contain" : "object-cover"
+                    }`}
+                  />
+                )}
+              </div>
             ) : (
               <div className="text-[12px] text-white/40">空白帧（播放头超出片段末尾）</div>
             )}
 
-            {/* V2 画中画 / 贴纸叠加层（可直接在监视器中拖放定位） */}
+            {/* 闪白转场实时闪烁叠加层 */}
+            {frame.transition?.kind === "flash" && (
+              <div
+                style={{
+                  opacity: Math.max(
+                    0,
+                    1 - Math.abs(frame.transition.progress - 0.5) * 2.4,
+                  ),
+                }}
+                className="pointer-events-none absolute inset-0 bg-white"
+              />
+            )}
+
+            {/* V2 画中画 / 贴纸 / 独立花字叠加层（可直接在监视器中拖放定位） */}
             {activeOverlays.map((ov) => {
               const isSelected = selection?.kind === "overlay" && selection.id === ov.id;
-              const ovSrc = saiosAssetUrl(ov.sourcePath);
+              const ovSrc = ov.sourcePath ? saiosAssetUrl(ov.sourcePath) : "";
+              if (ov.mediaType === "text") {
+                const fontPx = Math.max(12, Math.round((ov.fontSize ?? 28) * 0.58));
+                const isHeadline = ov.textStyle === "headline";
+                const isBadge = ov.textStyle === "badge";
+                const isQuote = ov.textStyle === "quote_bar";
+                return (
+                  <div
+                    key={ov.id}
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      onSelect({ kind: "overlay", id: ov.id });
+                      onBeginDragHistory();
+                      setDraggingOverlayId(ov.id);
+                    }}
+                    style={{
+                      left: `${ov.x * 100}%`,
+                      top: `${ov.y * 100}%`,
+                      maxWidth: `${Math.round(ov.scale * 100)}%`,
+                      opacity: ov.opacity,
+                      transform: "translate(-50%, -50%)",
+                      color: ov.textColor || "#FFFFFF",
+                      backgroundColor: ov.bgColor || "#17191D",
+                      fontSize: `${fontPx}px`,
+                    }}
+                    title="拖动调整花字位置"
+                    className={`absolute cursor-move select-none whitespace-pre-wrap text-center font-bold leading-snug shadow-lg ${
+                      isBadge
+                        ? "rounded-full px-3 py-1"
+                        : isQuote
+                          ? "rounded-xl border-l-4 border-[#FF7545] px-3.5 py-2 shadow-md"
+                          : isHeadline
+                            ? "rounded-xl px-4 py-1.5 tracking-wide"
+                            : "rounded-lg border-l-4 border-[#FF7545] px-3 py-1 text-left"
+                    } ${isSelected ? "ring-2 ring-[#FF7545]" : "hover:ring-1 hover:ring-white/60"}`}
+                  >
+                    {ov.text || ov.label}
+                  </div>
+                );
+              }
               return (
                 <div
                   key={ov.id}
@@ -311,8 +506,8 @@ export function NleMonitorPlayer({
           <button
             type="button"
             disabled={totalDuration <= 0}
-            onClick={() => onSeekTo(Math.max(0, currentTime - 0.1))}
-            title="后退 0.1s"
+            onClick={() => onSeekTo(Math.max(0, currentTime - 1 / Math.max(15, state.fps || 30)))}
+            title="后退 1 帧 (←)"
             className="tactile-press rounded-xl bg-paper-2 p-1.5 text-ink-2 hover:text-ink disabled:opacity-35"
           >
             <SkipBack className="h-3.5 w-3.5" aria-hidden />
@@ -333,8 +528,8 @@ export function NleMonitorPlayer({
           <button
             type="button"
             disabled={totalDuration <= 0}
-            onClick={() => onSeekTo(Math.min(totalDuration, currentTime + 0.1))}
-            title="前进 0.1s"
+            onClick={() => onSeekTo(Math.min(totalDuration, currentTime + 1 / Math.max(15, state.fps || 30)))}
+            title="前进 1 帧 (→)"
             className="tactile-press rounded-xl bg-paper-2 p-1.5 text-ink-2 hover:text-ink disabled:opacity-35"
           >
             <SkipForward className="h-3.5 w-3.5" aria-hidden />

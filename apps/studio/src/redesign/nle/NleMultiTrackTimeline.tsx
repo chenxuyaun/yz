@@ -7,6 +7,7 @@ import {
   ArrowLeft,
   ArrowRight,
   Captions,
+  Copy,
   Film,
   Layers,
   Magnet,
@@ -78,6 +79,7 @@ interface Props {
   onSeekTo: (sec: number) => void;
   onToggleSnap: () => void;
   onSplitAtPlayhead: () => void;
+  onDuplicateSelected: () => void;
   onDeleteSelected: () => void;
   onUndo: () => void;
   onRedo: () => void;
@@ -136,6 +138,7 @@ export function NleMultiTrackTimeline({
   onSeekTo,
   onToggleSnap,
   onSplitAtPlayhead,
+  onDuplicateSelected,
   onDeleteSelected,
   onUndo,
   onRedo,
@@ -278,13 +281,29 @@ export function NleMultiTrackTimeline({
         <div className="flex items-center gap-1.5">
           <button
             type="button"
-            disabled={state.videoTrack.length === 0}
+            disabled={
+              state.videoTrack.length === 0 &&
+              state.voiceoverTrack.length === 0 &&
+              state.bgmTrack.length === 0 &&
+              (state.overlayTrack?.length ?? 0) === 0 &&
+              state.subtitleTrack.length === 0
+            }
             onClick={onSplitAtPlayhead}
-            title="在当前播放头处一分为二 (B)"
+            title="在当前播放头切分选中轨（未选中时切分 V1/A1/T1）(B)"
             className="tactile-press inline-flex items-center gap-1 rounded-xl bg-white px-2.5 py-1 text-[11.5px] font-medium text-ink shadow-sm ring-1 ring-black/6 disabled:opacity-40"
           >
             <Scissors className="h-3.5 w-3.5" aria-hidden />
             切分
+          </button>
+          <button
+            type="button"
+            disabled={!selection}
+            onClick={onDuplicateSelected}
+            title="克隆复制选中片段向后放置 (Ctrl+D)"
+            className="tactile-press inline-flex items-center gap-1 rounded-xl bg-white px-2.5 py-1 text-[11.5px] font-medium text-ink shadow-sm ring-1 ring-black/6 disabled:opacity-35"
+          >
+            <Copy className="h-3.5 w-3.5" aria-hidden />
+            复制
           </button>
           <button
             type="button"

@@ -12,6 +12,7 @@ import {
   serializeNleProjectToVideoRecord,
 } from "./nle-engine";
 import type {
+  NleAudioGenPreset,
   NleMediaAsset,
   NleProjectState,
   NleRatio,
@@ -87,7 +88,7 @@ export async function extractNleAudioPeaks(
 }
 
 export async function generateNleBgmPreset(
-  preset: "warm_piano" | "rain_ambient" | "lofi_pulse" | "tense_pad",
+  preset: NleAudioGenPreset,
   durationSec = 24,
 ): Promise<NleBgmPresetResult> {
   return saiosRpc<NleBgmPresetResult>("nle_generate_bgm_preset", {
@@ -140,6 +141,10 @@ export async function renderNleProject(
         volume: c.volume,
         fit: c.fit,
         motionPreset: c.motionPreset ?? "none",
+        colorPreset: c.colorPreset ?? "none",
+        brightness: c.brightness ?? 0,
+        contrast: c.contrast ?? 1,
+        saturation: c.saturation ?? 1,
         transitionAfter: c.transitionAfter,
         transitionDuration: c.transitionDuration,
       })),
@@ -181,6 +186,11 @@ export async function renderNleProject(
         y: ov.y,
         scale: ov.scale,
         opacity: ov.opacity,
+        ...(ov.text !== undefined ? { text: ov.text } : {}),
+        ...(ov.textStyle ? { textStyle: ov.textStyle } : {}),
+        ...(ov.textColor ? { textColor: ov.textColor } : {}),
+        ...(ov.bgColor ? { bgColor: ov.bgColor } : {}),
+        ...(ov.fontSize !== undefined ? { fontSize: ov.fontSize } : {}),
       })),
       ratio: state.ratio,
       fps: state.fps,
