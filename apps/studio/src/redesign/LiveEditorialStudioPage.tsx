@@ -457,10 +457,10 @@ export function LiveEditorialStudioPage({
   const crossPlatformSimilarity = useMemo(
     () =>
       computeRewriteSimilarity(
-        wechatRichText.plainText,
+        wechatRichText.cardPagesPlainText || wechatRichText.plainText,
         [deck.postTitle, deck.postBody].filter(Boolean).join("\n"),
       ),
-    [wechatRichText.plainText, deck.postTitle, deck.postBody],
+    [wechatRichText.cardPagesPlainText, wechatRichText.plainText, deck.postTitle, deck.postBody],
   );
 
   const handleRewriteOriginality = async () => {
@@ -469,7 +469,7 @@ export function LiveEditorialStudioPage({
     showToast("正在对照公众号长文重构小红书叙事结构，降低双平台重合度…");
     try {
       const res = await rewriteXhsPostForOriginality({
-        wechatReferenceText: wechatRichText.plainText,
+        wechatReferenceText: wechatRichText.cardPagesPlainText || wechatRichText.plainText,
         currentXhsTitle: deck.postTitle,
         currentXhsBody: deck.postBody,
         topic: deck.topic || deck.angleTitle,

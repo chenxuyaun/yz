@@ -27,6 +27,8 @@ export interface WechatRichTextResult {
   title: string;
   html: string;
   plainText: string;
+  /** 仅卡片页正文（不含 postTitle/postBody），用于对比小红书文案防重复度 */
+  cardPagesPlainText: string;
   charCount: number;
   footnoteCount: number;
 }
@@ -390,12 +392,12 @@ function renderPageSection(
   return blocks.join("\n");
 }
 
-function buildPlainTextFromDeck(deck: EditorialDeck): string {
+function buildPlainTextFromDeck(deck: EditorialDeck, includePostHeader = true): string {
   const lines: string[] = [];
-  if (deck.postTitle?.trim()) {
+  if (includePostHeader && deck.postTitle?.trim()) {
     lines.push(deck.postTitle.trim(), "");
   }
-  if (deck.postBody?.trim()) {
+  if (includePostHeader && deck.postBody?.trim()) {
     lines.push(deck.postBody.trim(), "");
   }
   deck.pages.forEach((p, i) => {
@@ -485,11 +487,13 @@ export function buildWechatRichTextFromDeck(
     `</section>`;
   const html = postProcessWechatHtml(rawHtml);
 
-  const plainText = buildPlainTextFromDeck(deck);
+  const plainText = buildPlainTextFromDeck(deck, true);
+  const cardPagesPlainText = buildPlainTextFromDeck(deck, false);
   return {
     title: (deck.postTitle || deck.topic || "未命名图文").trim(),
     html,
     plainText,
+    cardPagesPlainText,
     charCount: plainText.replace(/\s+/g, "").length,
     footnoteCount: footnotes.length,
   };

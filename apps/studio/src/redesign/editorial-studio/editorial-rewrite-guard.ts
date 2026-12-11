@@ -231,31 +231,54 @@ export async function rewriteXhsPostForOriginality(params: {
   ].join("\n");
 
   try {
-    const reply = await chatComplete(userPrompt, systemPrompt, {
-      tier: "balanced",
-      temperature: 0.45,
-      maxTokens: 1400,
-    });
-    const parsed = reply?.text ? parseJsonObjectLoose(reply.text) : null;
-    const nextTitle =
-      typeof parsed?.title === "string" && parsed.title.trim().length > 0
-        ? parsed.title.trim()
-        : params.currentXhsTitle;
-    const nextBody =
-      typeof parsed?.body === "string" && parsed.body.trim().length >= 30
-        ? parsed.body.trim()
-        : "";
-    if (nextBody) {
-      const afterReport = computeRewriteSimilarity(
+    let bestTitle = params.currentXhsTitle;
+    let bestBody = "";
+    let bestReport = beforeReport;
+
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const attemptPrompt =
+        attempt === 0
+          ? userPrompt
+          : [
+              userPrompt,
+              "",
+              `上一轮改写后重合度仍为 ${Math.round(bestReport.maxSimilarity * 100)}%，请彻底换用不同短句与叙事人称（例如先讲结论再倒叙清单），严格低于 ${Math.round(threshold * 100)}%。`,
+            ].join("\n");
+      const reply = await chatComplete(attemptPrompt, systemPrompt, {
+        tier: "balanced",
+        temperature: attempt === 0 ? 0.45 : 0.65,
+        maxTokens: 1400,
+      });
+      const parsed = reply?.text ? parseJsonObjectLoose(reply.text) : null;
+      const nextTitle =
+        typeof parsed?.title === "string" && parsed.title.trim().length > 0
+          ? parsed.title.trim()
+          : params.currentXhsTitle;
+      const nextBody =
+        typeof parsed?.body === "string" && parsed.body.trim().length >= 30
+          ? parsed.body.trim()
+          : "";
+      if (!nextBody) break;
+
+      const report = computeRewriteSimilarity(
         params.wechatReferenceText,
         [nextTitle, nextBody].join("\n"),
         threshold,
       );
+      if (!bestBody || report.maxSimilarity < bestReport.maxSimilarity) {
+        bestTitle = nextTitle;
+        bestBody = nextBody;
+        bestReport = report;
+      }
+      if (!report.needsRewrite) break;
+    }
+
+    if (bestBody) {
       return {
-        title: nextTitle,
-        body: nextBody,
+        title: bestTitle,
+        body: bestBody,
         beforeReport,
-        afterReport,
+        afterReport: bestReport,
         engine: "llm",
       };
     }
