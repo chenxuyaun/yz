@@ -8,6 +8,7 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
+  Clapperboard,
   Copy,
   Download,
   ExternalLink,
@@ -40,6 +41,8 @@ import {
 } from "../saios/pages/toolkit/handraw/handraw-resources";
 import { browserApi } from "./browser/browser-api";
 import type { BrowserHandoffPayload } from "./browser/browser-types";
+import { buildNleProjectFromEditorialDeck } from "./nle/nle-auto-producer";
+import type { NleProjectState } from "./nle/nle-types";
 import { EditorialCardPoster } from "./editorial-studio/EditorialCardPoster";
 import { exportEditorialDeckToPngs } from "./editorial-studio/editorial-canvas-renderer";
 import {
@@ -111,6 +114,7 @@ interface LiveEditorialStudioPageProps {
   incomingTopic?: TopicHandoffContext | null;
   incomingDeckId?: { id: string; nonce: string } | null;
   onSendToBrowser?: (payload: BrowserHandoffPayload) => void;
+  onSendToNleProject?: (project: NleProjectState) => void;
   onSwitchToLegacyVideo?: () => void;
   onDecksChanged?: () => void;
 }
@@ -126,6 +130,7 @@ export function LiveEditorialStudioPage({
   incomingTopic,
   incomingDeckId,
   onSendToBrowser,
+  onSendToNleProject,
   onSwitchToLegacyVideo,
   onDecksChanged,
 }: LiveEditorialStudioPageProps) {
@@ -143,6 +148,7 @@ export function LiveEditorialStudioPage({
   const [wechatIncludeImageHints, setWechatIncludeImageHints] = useState(true);
   const [wechatShowPreview, setWechatShowPreview] = useState(false);
   const [copiedWechatRich, setCopiedWechatRich] = useState(false);
+  const [convertingVideo, setConvertingVideo] = useState(false);
   const [batchImgProgress, setBatchImgProgress] = useState<{ done: number; total: number } | null>(null);
   const batchAbortRef = useRef<AbortController | null>(null);
 
@@ -755,6 +761,51 @@ export function LiveEditorialStudioPage({
     });
   };
 
+  const handleConvertToNleVideo = async () => {
+    if (!onSendToNleProject || convertingVideo) return;
+    setConvertingVideo(true);
+    try {
+      let files =
+        deck.lastExportedFiles && deck.lastExportedFiles.length >= deck.pages.length
+          ? deck.lastExportedFiles
+          : [];
+      if (files.length === 0) {
+        const res = await exportEditorialDeckToPngs(deck);
+        files = res.filePaths.filter((p): p is string => Boolean(p));
+        if (files.length > 0) {
+          const updatedDeck: EditorialDeck = {
+            ...deck,
+            lastExportDir: res.folderPath,
+            lastExportedFiles: files,
+            updatedAt: Date.now(),
+          };
+          setDeck(updatedDeck);
+          const saved = await saveEditorialDeck(updatedDeck);
+          setSavedDecks(saved);
+          onDecksChangedRef.current?.();
+        }
+      }
+      if (!inTauri || files.length === 0) {
+        showToast("「转为多轨视频」需要在云章桌面端导出卡片 PNG 后导入剪辑时间线。");
+        return;
+      }
+      showToast("正在为图文卡片自动合成逐页配音与字幕…");
+      const { project, warnings } = await buildNleProjectFromEditorialDeck(deck, files, {
+        withVoiceover: true,
+        ratio: "9:16",
+        subtitlePreset: "xhs",
+      });
+      if (warnings.length > 0) {
+        showToast(warnings[0]);
+      }
+      onSendToNleProject(project);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "图文转多轨视频失败");
+    } finally {
+      setConvertingVideo(false);
+    }
+  };
+
   const handleSendToPublish = async () => {
     if (!onSendToBrowser) return;
     let files = deck.lastExportedFiles ?? [];
@@ -910,6 +961,23 @@ export function LiveEditorialStudioPage({
             {exporting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
             <span>{exporting ? "导出中…" : "导出高清套图"}</span>
           </button>
+
+          {onSendToNleProject && (
+            <button
+              type="button"
+              disabled={convertingVideo}
+              onClick={() => { void handleConvertToNleVideo(); }}
+              title="将当前图文卡片 PNG 自动配音并转为 4 轨可编辑视频工程"
+              className="tactile-press inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#FF7545] px-3 text-[12px] font-semibold text-white shadow-xs hover:opacity-92 disabled:opacity-50"
+            >
+              {convertingVideo ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Clapperboard className="h-3.5 w-3.5" />
+              )}
+              <span>{convertingVideo ? "转视频中…" : "转为多轨视频"}</span>
+            </button>
+          )}
 
           {onSwitchToLegacyVideo && (
             <button
@@ -1430,6 +1498,21 @@ export function LiveEditorialStudioPage({
                       <ExternalLink className="h-3.5 w-3.5" />
                       <span>系统浏览器发布</span>
                     </button>
+                    {onSendToNleProject && (
+                      <button
+                        type="button"
+                        disabled={convertingVideo}
+                        onClick={() => { void handleConvertToNleVideo(); }}
+                        className="tactile-press inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#FF7545] px-3 text-[12px] font-semibold text-white hover:opacity-92 disabled:opacity-50"
+                      >
+                        {convertingVideo ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Clapperboard className="h-3.5 w-3.5" />
+                        )}
+                        <span>{convertingVideo ? "合成中…" : "转为多轨视频"}</span>
+                      </button>
+                    )}
                     {onSendToBrowser && (
                       <button
                         type="button"
@@ -1612,7 +1695,22 @@ export function LiveEditorialStudioPage({
                         <ExternalLink className="h-3.5 w-3.5" />
                         <span>打开公众号后台</span>
                       </button>
-                      {onSendToBrowser && (
+                      {onSendToNleProject && (
+                      <button
+                        type="button"
+                        disabled={convertingVideo}
+                        onClick={() => { void handleConvertToNleVideo(); }}
+                        className="tactile-press inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#FF7545] px-3 text-[12px] font-semibold text-white hover:opacity-92 disabled:opacity-50"
+                      >
+                        {convertingVideo ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Clapperboard className="h-3.5 w-3.5" />
+                        )}
+                        <span>{convertingVideo ? "合成中…" : "转为多轨视频"}</span>
+                      </button>
+                    )}
+                    {onSendToBrowser && (
                         <button
                           type="button"
                           onClick={() => { void handleSendWechatToBrowser(); }}

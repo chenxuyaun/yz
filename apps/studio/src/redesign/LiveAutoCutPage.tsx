@@ -53,6 +53,14 @@ import {
   type AiDirectorPlanPreview,
 } from "./nle/nle-api";
 import {
+  alignVideoTrackToVoiceoverPacing,
+  planFullAutoVideoScript,
+  produceFullAutoNleProject,
+  type AutoProducePlan,
+  type AutoProduceProgress,
+  type AutoProduceVisualMode,
+} from "./nle/nle-auto-producer";
+import {
   appendAssetToState,
   applyNleSnapshot,
   computeTotalProjectDuration,
@@ -80,6 +88,7 @@ interface Props {
   active?: boolean;
   incomingProjectId?: { id: string; nonce: string } | null;
   incomingVideoPath?: { path: string; title?: string; nonce: string } | null;
+  incomingNleProject?: { project: NleProjectState; nonce: string } | null;
   onProjectsChanged?: () => void;
   onSendToBrowser?: (handoff: Omit<BrowserHandoffPayload, "nonce">) => void;
 }
@@ -88,6 +97,7 @@ export function LiveAutoCutPage({
   active = true,
   incomingProjectId,
   incomingVideoPath,
+  incomingNleProject,
   onProjectsChanged,
   onSendToBrowser,
 }: Props) {
@@ -109,6 +119,10 @@ export function LiveAutoCutPage({
   const [directorPrompt, setDirectorPrompt] = useState("");
   const [directorPlanning, setDirectorPlanning] = useState(false);
   const [directorPreview, setDirectorPreview] = useState<AiDirectorPlanPreview | null>(null);
+  const [autoProducePlanning, setAutoProducePlanning] = useState(false);
+  const [autoProduceBusy, setAutoProduceBusy] = useState(false);
+  const [autoProduceProgress, setAutoProduceProgress] = useState<AutoProduceProgress | null>(null);
+  const [autoProducePlan, setAutoProducePlan] = useState<AutoProducePlan | null>(null);
   const [silencingBusy, setSilencingBusy] = useState(false);
   const [transcribing, setTranscribing] = useState(false);
   const [narrating, setNarrating] = useState(false);
@@ -120,8 +134,10 @@ export function LiveAutoCutPage({
   const [errorMsg, setErrorMsg] = useState("");
 
   const renderIdRef = useRef<string | null>(null);
+  const autoProduceAbortRef = useRef<AbortController | null>(null);
   const lastIncomingProjectRef = useRef("");
   const lastIncomingVideoRef = useRef("");
+  const lastIncomingNleRef = useRef("");
   const lastRafTsRef = useRef(0);
   const rafIdRef = useRef(0);
   const stateRef = useRef(state);
@@ -426,6 +442,32 @@ export function LiveAutoCutPage({
     void importPathsIntoBin([incomingVideoPath.path], true);
   }, [importPathsIntoBin, incomingVideoPath]);
 
+  // 外部工作台（图文工坊 / 剧集）直接送入四轨工程
+  useEffect(() => {
+    if (!incomingNleProject?.project) return;
+    const key = `${incomingNleProject.project.title}:${incomingNleProject.nonce}`;
+    if (lastIncomingNleRef.current === key) return;
+    lastIncomingNleRef.current = key;
+    const nextProj = incomingNleProject.project;
+    setPlaying(false);
+    setCurrentTime(0);
+    setSelection(null);
+    setState(nextProj);
+    setHistory({ past: [], future: [] });
+    setDirty(true);
+    setErrorMsg("");
+    setNotice(
+      `已载入「${nextProj.title}」（${nextProj.videoTrack.length} 镜画面 · ${nextProj.voiceoverTrack.length} 段口播 · ${nextProj.subtitleTrack.length} 条字幕）`,
+    );
+  }, [incomingNleProject]);
+
+  // 卸载时清理未完成的全自动任务
+  useEffect(() => {
+    return () => {
+      autoProduceAbortRef.current?.abort();
+    };
+  }, []);
+
   const handlePickAndImport = async (kind: "all" | "video" | "image" | "audio") => {
     const picked = await pickNleMediaFiles(kind);
     if (picked.length > 0) {
@@ -462,6 +504,120 @@ export function LiveAutoCutPage({
     setDirectorPreview(null);
     setCurrentTime(0);
     setNotice(`AI 导演已编排 ${directorPreview.clips.length} 段镜头写入主轨 V1`);
+  };
+
+  const handlePlanAutoProduce = async (
+    topicOrScript: string,
+    ratio: NleProjectState["ratio"],
+    subtitlePreset: NleProjectState["subtitlePreset"],
+  ) => {
+    if (!topicOrScript.trim()) return;
+    setAutoProducePlanning(true);
+    setErrorMsg("");
+    try {
+      const plan = await planFullAutoVideoScript(topicOrScript, {
+        ratio,
+        subtitlePreset,
+      });
+      setAutoProducePlan(plan);
+      setNotice(
+        plan.usedFallback
+          ? `已拆出 ${plan.shots.length} 镜草稿脚本，可微调台词后点「按此脚本入轨」`
+          : `AI 编导已生成 ${plan.shots.length} 镜脚本预览，可修改后入轨`,
+      );
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+    } finally {
+      setAutoProducePlanning(false);
+    }
+  };
+
+  const handleRunAutoProduce = async (opts: {
+    topicOrScript: string;
+    editedPlan?: AutoProducePlan;
+    ratio: NleProjectState["ratio"];
+    subtitlePreset: NleProjectState["subtitlePreset"];
+    voice: string;
+    visualMode: AutoProduceVisualMode;
+    includeBgm: boolean;
+  }) => {
+    autoProduceAbortRef.current?.abort();
+    const controller = new AbortController();
+    autoProduceAbortRef.current = controller;
+
+    setAutoProduceBusy(true);
+    setErrorMsg("");
+    setAutoProduceProgress({
+      stage: "planning",
+      current: 0,
+      total: 1,
+      message: "准备启动全自动多轨制片…",
+    });
+
+    try {
+      const firstAudio = opts.includeBgm
+        ? state.assets.find((a) => a.mediaType === "audio") ?? null
+        : null;
+      const result = await produceFullAutoNleProject(
+        {
+          topicOrScript: opts.topicOrScript,
+          editedPlan: opts.editedPlan,
+          ratio: opts.ratio,
+          subtitlePreset: opts.subtitlePreset,
+          voice: opts.voice,
+          visualMode: opts.visualMode,
+          existingAssets: state.assets,
+          bgmAsset: firstAudio,
+        },
+        (progress) => {
+          if (!controller.signal.aborted) {
+            setAutoProduceProgress(progress);
+          }
+        },
+        controller.signal,
+      );
+      if (controller.signal.aborted) return;
+
+      setPlaying(false);
+      setCurrentTime(0);
+      setSelection(null);
+      commitChange(() => result.project);
+      setAutoProducePlan(result.plan);
+
+      if (result.project.videoTrack.length === 0 && result.warnings.length > 0) {
+        setErrorMsg(result.warnings[0]);
+      } else if (result.warnings.length > 0) {
+        setNotice(
+          `已合成 4 轨工程（${result.project.voiceoverTrack.length} 段配音 · ${result.project.subtitleTrack.length} 条字幕）；提示：${result.warnings[0]}`,
+        );
+      } else {
+        setNotice(
+          `全自动制片完成：${result.project.videoTrack.length} 镜画面 · ${result.project.voiceoverTrack.length} 段配音 · ${result.project.subtitleTrack.length} 条字幕已对齐入轨`,
+        );
+      }
+    } catch (err) {
+      if (!controller.signal.aborted) {
+        setErrorMsg(err instanceof Error ? err.message : String(err));
+      }
+    } finally {
+      if (autoProduceAbortRef.current === controller) {
+        autoProduceAbortRef.current = null;
+      }
+      setAutoProduceBusy(false);
+    }
+  };
+
+  const handleCancelAutoProduce = () => {
+    autoProduceAbortRef.current?.abort();
+    setAutoProduceBusy(false);
+    setAutoProduceProgress(null);
+    setNotice("已取消全自动制片");
+  };
+
+  const handleAlignV1ToVoiceover = () => {
+    commitChange((prev) => alignVideoTrackToVoiceoverPacing(prev));
+    setCurrentTime(0);
+    setNotice("已按 A1 配音/字幕边界对齐 V1 镜头时长与转场重叠");
   };
 
   const handleQuickSilenceTrim = async () => {
@@ -873,6 +1029,15 @@ export function LiveAutoCutPage({
           onDismissDirectorPreview={() => setDirectorPreview(null)}
           silencingBusy={silencingBusy}
           onQuickSilenceTrimSelected={() => void handleQuickSilenceTrim()}
+          onAlignV1ToVoiceover={handleAlignV1ToVoiceover}
+          autoProducePlanning={autoProducePlanning}
+          autoProduceBusy={autoProduceBusy}
+          autoProduceProgress={autoProduceProgress}
+          autoProducePlan={autoProducePlan}
+          onUpdateAutoProducePlan={setAutoProducePlan}
+          onPlanAutoProduce={(topic, ratio, preset) => void handlePlanAutoProduce(topic, ratio, preset)}
+          onRunAutoProduce={(opts) => void handleRunAutoProduce(opts)}
+          onCancelAutoProduce={handleCancelAutoProduce}
           currentTime={currentTime}
           transcribing={transcribing}
           narrating={narrating}

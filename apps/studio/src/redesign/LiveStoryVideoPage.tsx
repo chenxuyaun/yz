@@ -24,6 +24,8 @@ import {
   Wrench,
 } from "lucide-react";
 import { saiosAssetUrl } from "../saios/saios-api";
+import { buildNleProjectFromStoryDetail } from "./nle/nle-auto-producer";
+import type { NleProjectState } from "./nle/nle-types";
 import { StoryExperiencePanel } from "./components/StoryExperiencePanel";
 import { StoryNkgPanel } from "./components/StoryNkgPanel";
 import { StoryReferencePackEditor } from "./components/StoryReferencePackEditor";
@@ -77,6 +79,7 @@ interface Props {
     goal?: string;
     sourceLabel?: string;
   }) => void;
+  onSendToNleProject?: (project: NleProjectState) => void;
 }
 
 export function LiveStoryVideoPage({
@@ -85,6 +88,7 @@ export function LiveStoryVideoPage({
   incomingStylePreset,
   openCheckupNonce,
   onSendToBrowser,
+  onSendToNleProject,
 }: Props) {
   const [stories, setStories] = useState<StorySummaryItem[]>([]);
   const [providers, setProviders] = useState<StoryVideoProvidersRuntime | null>(null);
@@ -549,6 +553,22 @@ export function LiveStoryVideoPage({
     });
   };
 
+  const handleSendToNleProject = () => {
+    if (!detail || !onSendToNleProject) return;
+    return runAction("正在将分镜画面、对白与字幕转入多轨剪辑台…", async () => {
+      const { project, warnings } = await buildNleProjectFromStoryDetail(detail, {
+        synthMissingVoiceover: true,
+        subtitlePreset: "cinema",
+      });
+      setNotice(
+        warnings.length > 0
+          ? `已送入多轨剪辑台（提示：${warnings[0]}）`
+          : `已将 ${project.videoTrack.length} 镜分镜送入多轨剪辑台`,
+      );
+      onSendToNleProject(project);
+    });
+  };
+
   const handleDeepReviewShot = () => {
     if (!detail || !currentShot) return;
     return runAction("正在执行三层 JEV 深度质检（L1+L2+L3）…", async () => {
@@ -964,6 +984,18 @@ export function LiveStoryVideoPage({
                   <option value="tense_cello">BGM：低沉大提琴</option>
                   <option value="warm_piano">BGM：温暖钢琴铺垫</option>
                 </select>
+
+                {onSendToNleProject && (
+                  <button
+                    type="button"
+                    disabled={Boolean(busyAction) || detail.shots.length === 0}
+                    onClick={() => void handleSendToNleProject()}
+                    className="tactile-press inline-flex items-center gap-1.5 rounded-full bg-cinnabar px-3.5 py-1.5 text-[12px] font-medium text-white transition hover:opacity-90 disabled:opacity-50"
+                  >
+                    <Clapperboard className="h-3.5 w-3.5" aria-hidden="true" />
+                    送入多轨剪辑
+                  </button>
+                )}
 
                 <button
                   type="button"

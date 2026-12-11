@@ -38,6 +38,7 @@ import { modelSelectionForThread, reconcileChatModelSelection, type ChatModelSel
 import { buildPendingImageApplyPrompt, buildPendingImageJobWorkspaceNav, hasActivePendingImageJobs } from "./pending-image-jobs";
 import { resolveThreadCoverPreview } from "./thread-preview";
 import type { Msg, Project, ViewKey } from "./types";
+import type { NleProjectState } from "./nle/nle-types";
 import { canLeaveCurrentPage } from "../lib/navigation-guard";
 import {
   type DialogueApprovalTicket,
@@ -312,6 +313,7 @@ export default function LiveDialoguePage({ initialBotId }: { initialBotId?: stri
   const [autoCutMounted, setAutoCutMounted] = useState(false);
   const [autoCutIncomingProject, setAutoCutIncomingProject] = useState<{ id: string; nonce: string } | null>(null);
   const [autoCutIncomingVideo] = useState<{ path: string; title?: string; nonce: string } | null>(null);
+  const [autoCutIncomingNle, setAutoCutIncomingNle] = useState<{ project: NleProjectState; nonce: string } | null>(null);
   const [studioMode, setStudioMode] = useState<"editorial" | "legacy-video">("editorial");
   const [editorialIncomingDeck, setEditorialIncomingDeck] = useState<{ id: string; nonce: string } | null>(null);
   const [creatorIncomingTopic, setCreatorIncomingTopic] = useState<TopicHandoffContext | null>(null);
@@ -445,6 +447,12 @@ export default function LiveDialoguePage({ initialBotId }: { initialBotId?: stri
     setHandrawMounted(true);
     setHandrawFocus({ ...focus, nonce: crypto.randomUUID() });
     void changeView("handraw");
+  }, [changeView]);
+
+  const sendProjectToNle = useCallback((project: NleProjectState) => {
+    setAutoCutMounted(true);
+    setAutoCutIncomingNle({ project, nonce: crypto.randomUUID() });
+    void changeView("autocut");
   }, [changeView]);
 
   const applyHandrawStyleToStory = useCallback((styleText: string, label: string) => {
@@ -1615,6 +1623,7 @@ export default function LiveDialoguePage({ initialBotId }: { initialBotId?: stri
                 incomingTopic={creatorIncomingTopic}
                 incomingDeckId={editorialIncomingDeck}
                 onSendToBrowser={openInBrowser}
+                onSendToNleProject={sendProjectToNle}
                 onSwitchToLegacyVideo={() => setStudioMode("legacy-video")}
                 onDecksChanged={() => setCreatorDraftsNonce((n) => n + 1)}
               />
@@ -1650,12 +1659,13 @@ export default function LiveDialoguePage({ initialBotId }: { initialBotId?: stri
               active={activeView === "autocut"}
               incomingProjectId={autoCutIncomingProject}
               incomingVideoPath={autoCutIncomingVideo}
+              incomingNleProject={autoCutIncomingNle}
               onProjectsChanged={() => setCreatorDraftsNonce((n) => n + 1)}
               onSendToBrowser={openInBrowser}
             />
           </div>
         )}
-        {storyVideoMounted && <div className={`h-full min-h-0 min-w-0 flex-1 ${activeView === "story-video" ? "flex" : "hidden"}`}><LiveStoryVideoPage active={activeView === "story-video"} onOpenSettings={openSystemSettings} incomingStylePreset={storyStylePreset} openCheckupNonce={checkupRequestNonce} onSendToBrowser={openInBrowser} /></div>}
+        {storyVideoMounted && <div className={`h-full min-h-0 min-w-0 flex-1 ${activeView === "story-video" ? "flex" : "hidden"}`}><LiveStoryVideoPage active={activeView === "story-video"} onOpenSettings={openSystemSettings} incomingStylePreset={storyStylePreset} openCheckupNonce={checkupRequestNonce} onSendToBrowser={openInBrowser} onSendToNleProject={sendProjectToNle} /></div>}
         {handrawMounted && <div className={`h-full min-h-0 min-w-0 flex-1 ${activeView === "handraw" ? "flex" : "hidden"}`}><LiveHandrawPage incomingFocus={handrawFocus} worksSyncNonce={handrawWorksSyncNonce} onOpenQuickShot={() => { setQuickShotTheme(""); setQuickShotOpen(true); }} onOpenPalette={() => setPaletteOpen(true)} onUsePromptInChat={usePromptInChat} onApplyStoryStyle={applyHandrawStyleToStory} onSendToBrowser={openInBrowser} onQueueUpdated={handleBrowserQueueUpdated} /></div>}
         {browserMounted && <div className={`h-full min-h-0 min-w-0 flex-1 ${activeView === "browser" ? "flex" : "hidden"}`}><LiveBrowserPage active={activeView === "browser"} obscured={paletteOpen || quickShotOpen || drawerOpen || Boolean(previewPath)} incomingHandoff={browserHandoff} queueSyncNonce={browserQueueSyncNonce} onSendSummaryToChat={(summary) => {
           setCreatorFlowMounted(true);
