@@ -24,13 +24,19 @@ import {
   Wand2,
   X,
 } from "lucide-react";
+import type { VideoEntry } from "../../lib/api-video";
 import { chatComplete } from "../../lib/api-chat";
 import {
   creativeRuntime,
   type AssetCollectionRecord,
 } from "../../runtime/contracts/creative-runtime";
 import { saiosAssetUrl } from "../../saios/saios-api";
-import { importNleMediaFile, pickNleMediaFiles } from "../nle/nle-api";
+import { listLibraryVideoFiles } from "../autocut/autocut-api";
+import {
+  importNleMediaFile,
+  pickNleMediaFiles,
+  scanNleVisionHighlights,
+} from "../nle/nle-api";
 import { generateShotImageViaJobs } from "../nle/nle-auto-producer";
 import {
   appendAssetToState,
@@ -99,6 +105,11 @@ export function VideoOsAssetsGenerateView({ ctx, viewMode }: Props) {
     texture: "35mm 胶片颗粒与自然肤色",
   });
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [libraryOpen, setLibraryOpen] = useState(false);
+  const [libraryVideos, setLibraryVideos] = useState<VideoEntry[]>([]);
+  const [libraryLoading, setLibraryLoading] = useState(false);
+  const [scanningHighlights, setScanningHighlights] = useState(false);
+  const [refAssetIds, setRefAssetIds] = useState<string[]>([]);
 
   const loadCollections = async () => {
     try {
@@ -185,6 +196,88 @@ export function VideoOsAssetsGenerateView({ ctx, viewMode }: Props) {
     ctx.onNotify(`已将「${asset.name}」加入多轨时间线`);
   };
 
+  const handleOpenLibrary = async () => {
+    setLibraryOpen(true);
+    setLibraryLoading(true);
+    try {
+      const list = await listLibraryVideoFiles();
+      setLibraryVideos(list);
+    } catch {
+      setLibraryVideos([]);
+    } finally {
+      setLibraryLoading(false);
+    }
+  };
+
+  const handleImportLibraryVideo = async (entry: VideoEntry) => {
+    setImporting(true);
+    try {
+      const imported = await importNleMediaFile(entry.path);
+      ctx.onCommitState((prev) => {
+        const exists = prev.assets.some((x) => x.sourcePath === imported.sourcePath);
+        const withAsset = exists ? prev : { ...prev, assets: [...prev.assets, imported] };
+        return appendAssetToState(withAsset, imported);
+      }, `从作品库直导「${imported.name}」`);
+      setSelectedAssetId(imported.id);
+      setLibraryOpen(false);
+      ctx.onNotify(`已将作品库视频「${imported.name}」导入并加入时间线`);
+    } catch (err) {
+      ctx.onError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setImporting(false);
+    }
+  };
+
+  const handleVisionHighlightCut = async (asset: NleMediaAsset) => {
+    if (asset.mediaType !== "video" || scanningHighlights) return;
+    setScanningHighlights(true);
+    try {
+      const goal =
+        meta.creationIntent ||
+        (meta.projectType?.includes("动漫")
+          ? "提取情绪张力高光名场面与快速卡点镜头"
+          : "抽取画面高光与主体核心动作片段");
+      const res = await scanNleVisionHighlights([asset.sourcePath], goal);
+      const list = res.highlights ?? [];
+      if (list.length === 0) {
+        ctx.onNotify("未检测到独立高光区间，已保留完整素材供手工裁剪");
+        return;
+      }
+      ctx.onCommitState((prev) => {
+        const addedClips = list.map((h, idx) => {
+          const inSec = Math.max(0, h.inSec);
+          const outSec = Math.max(inSec + 0.8, Math.min(asset.durationSec || h.outSec, h.outSec));
+          return {
+            id: makeNleId("vclip"),
+            assetId: asset.id,
+            sourcePath: asset.sourcePath,
+            mediaType: "video" as const,
+            label: h.label || `${asset.name} 高光 #${idx + 1}`,
+            sourceStart: inSec,
+            sourceEnd: outSec,
+            sourceDuration: asset.durationSec || outSec,
+            speed: 1,
+            volume: asset.hasAudio ? 0.8 : 0,
+            fit: recommendedFitForAsset(prev.ratio, asset.width, asset.height),
+            transitionAfter: (idx === list.length - 1 ? "none" : idx % 2 === 0 ? "flash" : "zoom") as
+              | "none"
+              | "flash"
+              | "zoom",
+            transitionDuration: 0.35,
+            hasAudio: asset.hasAudio,
+            thumbs: asset.thumbs,
+          };
+        });
+        return { ...prev, videoTrack: [...prev.videoTrack, ...addedClips] };
+      }, `高光混剪抽取 ${list.length} 镜`);
+      ctx.onNotify(`已从「${asset.name}」自动抽取出 ${list.length} 个高光快剪镜头`);
+    } catch (err) {
+      ctx.onError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setScanningHighlights(false);
+    }
+  };
+
   const handleDeleteAsset = (assetId: string) => {
     ctx.onCommitState(
       (prev) => ({
@@ -221,7 +314,11 @@ export function VideoOsAssetsGenerateView({ ctx, viewMode }: Props) {
     if (!genPrompt.trim() || generating) return;
     setGenerating(true);
     try {
-      const fullPrompt = `${genStyle}, ${genFraming}, ${genLens} lens, ${genPrompt.trim()}, no text, no watermark`;
+      const refNotes = state.assets
+        .filter((a) => refAssetIds.includes(a.id))
+        .map((a) => a.name.replace(/\.[^.]+$/, ""))
+        .join(", ");
+      const fullPrompt = `${genStyle}, ${genFraming}, ${genLens} lens, ${refNotes ? `reference: ${refNotes}, ` : ""}${genPrompt.trim()}, no text, no watermark`;
       const result = await generateShotImageViaJobs(fullPrompt, state.ratio);
       if (!result.ok || !result.path) {
         ctx.onError(result.error || "生成任务未返回文件路径");
@@ -335,6 +432,14 @@ export function VideoOsAssetsGenerateView({ ctx, viewMode }: Props) {
               );
             })}
           </div>
+          <button
+            type="button"
+            onClick={() => void handleOpenLibrary()}
+            className="tactile-press flex items-center gap-1.5 rounded-xl bg-paper-2 px-3 py-1.5 text-[12px] font-medium text-ink hover:text-[#FF7545]"
+          >
+            <Film className="h-3.5 w-3.5" />
+            作品库直导
+          </button>
           <button
             type="button"
             onClick={() => setHistoryOpen(true)}
@@ -593,23 +698,61 @@ export function VideoOsAssetsGenerateView({ ctx, viewMode }: Props) {
                     </span>
                   </div>
                 </div>
-                <div className="mt-auto flex gap-2">
-                  <button
-                    type="button"
-                    onClick={() => handleAddAssetToTimeline(selectedAsset)}
-                    className="tactile-press flex flex-1 items-center justify-center gap-1 rounded-xl bg-[#FF7545] py-2 text-[12px] font-semibold text-white"
-                  >
-                    <Plus className="h-3.5 w-3.5" />
-                    排入多轨时间线
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleDeleteAsset(selectedAsset.id)}
-                    className="tactile-press rounded-xl bg-rose-50 px-3 py-2 text-rose-600"
-                    title="从工程移除"
-                  >
-                    <Trash2 className="h-4 w-4" />
-                  </button>
+                <div className="mt-auto space-y-2">
+                  {selectedAsset.mediaType === "video" && (
+                    <button
+                      type="button"
+                      disabled={scanningHighlights}
+                      onClick={() => void handleVisionHighlightCut(selectedAsset)}
+                      className="tactile-press flex w-full items-center justify-center gap-1.5 rounded-xl bg-[#7959F5] py-2 text-[12px] font-semibold text-white disabled:opacity-50"
+                    >
+                      {scanningHighlights ? (
+                        <LoaderCircle className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Sparkles className="h-3.5 w-3.5" />
+                      )}
+                      {scanningHighlights ? "正在视觉扫描高光镜头..." : "视觉高光智能混剪入 V1"}
+                    </button>
+                  )}
+                  {selectedAsset.mediaType !== "audio" && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRefAssetIds((prev) =>
+                          prev.includes(selectedAsset.id)
+                            ? prev.filter((x) => x !== selectedAsset.id)
+                            : [...prev, selectedAsset.id],
+                        );
+                      }}
+                      className={`tactile-press w-full rounded-xl py-1.5 text-[11.5px] font-medium ring-1 ${
+                        refAssetIds.includes(selectedAsset.id)
+                          ? "bg-[#FFF4EE] text-[#D95525] ring-[#FF7545]/35"
+                          : "bg-paper-2 text-ink-2 ring-black/6"
+                      }`}
+                    >
+                      {refAssetIds.includes(selectedAsset.id)
+                        ? "✓ 已作为生成参考图锚定"
+                        : "+ 设为镜头生成参考图"}
+                    </button>
+                  )}
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => handleAddAssetToTimeline(selectedAsset)}
+                      className="tactile-press flex flex-1 items-center justify-center gap-1 rounded-xl bg-[#FF7545] py-2 text-[12px] font-semibold text-white"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      排入多轨时间线
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteAsset(selectedAsset.id)}
+                      className="tactile-press rounded-xl bg-rose-50 px-3 py-2 text-rose-600"
+                      title="从工程移除"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  </div>
                 </div>
               </>
             )}
@@ -668,19 +811,38 @@ export function VideoOsAssetsGenerateView({ ctx, viewMode }: Props) {
                     </button>
                   </div>
                 </div>
-                <button
-                  type="button"
-                  disabled={expandingPrompt}
-                  onClick={() => void handleAiExpandPrompt()}
-                  className="tactile-press inline-flex items-center gap-1 rounded-lg bg-[#7959F5]/12 px-2 py-1 text-[11px] font-medium text-[#7959F5]"
-                >
-                  {expandingPrompt ? (
-                    <LoaderCircle className="h-3 w-3 animate-spin" />
-                  ) : (
-                    <Wand2 className="h-3 w-3" />
+                <div className="flex items-center gap-1.5">
+                  {state.videoTrack[shotIndex] && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const clip = state.videoTrack[shotIndex]!;
+                        setPromptMode("free");
+                        setGenPrompt(
+                          clip.styleNote ||
+                            `${clip.label}，${clip.framing || "中景"}，${clip.lens || "35mm"}，${meta.visualStyle || "电影质感"}`,
+                        );
+                        ctx.onNotify(`已从第 ${shotIndex + 1} 镜反推提示词`);
+                      }}
+                      className="tactile-press rounded-lg bg-paper-2 px-2 py-1 text-[11px] font-medium text-ink-2 hover:text-ink"
+                    >
+                      从当前镜反推
+                    </button>
                   )}
-                  AI 扩写摄影词
-                </button>
+                  <button
+                    type="button"
+                    disabled={expandingPrompt}
+                    onClick={() => void handleAiExpandPrompt()}
+                    className="tactile-press inline-flex items-center gap-1 rounded-lg bg-[#7959F5]/12 px-2 py-1 text-[11px] font-medium text-[#7959F5]"
+                  >
+                    {expandingPrompt ? (
+                      <LoaderCircle className="h-3 w-3 animate-spin" />
+                    ) : (
+                      <Wand2 className="h-3 w-3" />
+                    )}
+                    AI 扩写摄影词
+                  </button>
+                </div>
               </div>
               {promptMode === "structured" ? (
                 <div className="grid grid-cols-2 gap-2 rounded-2xl bg-paper-2/75 p-2.5 ring-1 ring-black/5">
@@ -851,6 +1013,76 @@ export function VideoOsAssetsGenerateView({ ctx, viewMode }: Props) {
           </section>
         </div>
       )}
+
+      {/* 作品库直导视频弹窗 */}
+      <AnimatePresence>
+        {libraryOpen && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/35 p-4 backdrop-blur-xs"
+            onClick={() => setLibraryOpen(false)}
+          >
+            <motion.div
+              initial={{ opacity: 0, y: 12, scale: 0.98 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 8, scale: 0.98 }}
+              transition={TOP_DRAWER_TRANSITION}
+              onClick={(e) => e.stopPropagation()}
+              className="tactile-card flex max-h-[82vh] w-full max-w-xl flex-col overflow-hidden rounded-[24px] bg-white p-5 shadow-xl"
+            >
+              <div className="mb-3 flex items-center justify-between border-b border-black/6 pb-3">
+                <div className="flex items-center gap-2">
+                  <Film className="h-4 w-4 text-[#FF7545]" />
+                  <h3 className="text-[15px] font-semibold text-ink">从云章作品库直导视频</h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setLibraryOpen(false)}
+                  className="rounded-lg p-1 text-ink-3 hover:bg-paper-2 hover:text-ink"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              <div className="flex-1 space-y-2 overflow-y-auto pr-1">
+                {libraryLoading ? (
+                  <div className="flex items-center justify-center gap-2 p-8 text-[12px] text-ink-3">
+                    <LoaderCircle className="h-4 w-4 animate-spin" />
+                    正在读取作品库视频列表...
+                  </div>
+                ) : libraryVideos.length === 0 ? (
+                  <div className="rounded-2xl bg-paper-2 p-8 text-center text-[12px] text-ink-3">
+                    作品库暂无已生成视频，您可直接点击「导入本地素材」选择磁盘里的番剧/实拍文件。
+                  </div>
+                ) : (
+                  libraryVideos.map((v) => (
+                    <div
+                      key={v.path}
+                      className="flex items-center justify-between gap-3 rounded-2xl bg-paper-2/75 p-3 ring-1 ring-black/6"
+                    >
+                      <div className="min-w-0">
+                        <div className="truncate text-[12px] font-semibold text-ink">{v.name}</div>
+                        <div className="mt-0.5 truncate text-[11px] text-ink-3 tabular-nums-strict">
+                          {(v.size / (1024 * 1024)).toFixed(1)} MB · {v.path}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={importing}
+                        onClick={() => void handleImportLibraryVideo(v)}
+                        className="tactile-press shrink-0 rounded-xl bg-[#FF7545] px-3 py-1.5 text-[11px] font-semibold text-white"
+                      >
+                        导入入轨
+                      </button>
+                    </div>
+                  ))
+                )}
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* 生成历史抽屉/弹窗 */}
       <AnimatePresence>

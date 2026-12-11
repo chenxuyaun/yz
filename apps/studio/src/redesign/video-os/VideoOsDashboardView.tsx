@@ -26,6 +26,7 @@ import { saiosAssetUrl } from "../../saios/saios-api";
 import { computeVideoOsWorldStatus, formatNleTimecode } from "../nle/nle-engine";
 import type { NleProjectState } from "../nle/nle-types";
 import { TACTILE_SPRING } from "../utils/tactile-motion";
+import { createMaedaAnimeFlashProject } from "./video-os-presets";
 import type { VideoOsRoute } from "./video-os-types";
 
 interface Props {
@@ -33,6 +34,7 @@ interface Props {
   projects: NleProjectState[];
   globalQuery: string;
   onOpenProject: (project: NleProjectState) => void;
+  onCreateProject?: (project: NleProjectState) => void;
   onNavigate: (route: VideoOsRoute) => void;
 }
 
@@ -48,6 +50,7 @@ export function VideoOsDashboardView({
   projects,
   globalQuery,
   onOpenProject,
+  onCreateProject,
   onNavigate,
 }: Props) {
   const [filter, setFilter] = useState<"全部" | "制作中" | "已审核" | "已成片">("全部");
@@ -126,14 +129,26 @@ export function VideoOsDashboardView({
               </div>
             </div>
 
-            <button
-              type="button"
-              onClick={() => onNavigate("director")}
-              className="tactile-press inline-flex items-center gap-2 rounded-2xl bg-[#17191D] px-4 py-2.5 text-[12.5px] font-semibold text-white shadow-sm hover:opacity-92"
-            >
-              <Play className="h-4 w-4 fill-current text-[#FF7545]" aria-hidden />
-              进入 AI 导演台
-            </button>
+            <div className="flex flex-wrap gap-2">
+              {onCreateProject && (
+                <button
+                  type="button"
+                  onClick={() => onCreateProject(createMaedaAnimeFlashProject())}
+                  className="tactile-press inline-flex items-center gap-1.5 rounded-2xl bg-[#FFF4EE] px-3.5 py-2.5 text-[12px] font-semibold text-[#D95525] ring-1 ring-[#FF7545]/25 hover:bg-[#FFEBE1]"
+                >
+                  <Sparkles className="h-3.5 w-3.5" aria-hidden />
+                  麻枝准纯爱快闪模板
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => onNavigate("director")}
+                className="tactile-press inline-flex items-center gap-2 rounded-2xl bg-[#17191D] px-4 py-2.5 text-[12.5px] font-semibold text-white shadow-sm hover:opacity-92"
+              >
+                <Play className="h-4 w-4 fill-current text-[#FF7545]" aria-hidden />
+                进入 AI 导演台
+              </button>
+            </div>
           </div>
         </section>
 

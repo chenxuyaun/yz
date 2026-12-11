@@ -655,6 +655,7 @@ export function VideoOsWorkspace({
               projects={projects}
               globalQuery={globalQuery}
               onOpenProject={(p) => void handleOpenProject(p)}
+              onCreateProject={(p) => void handleCreateNewProject(p)}
               onNavigate={setRoute}
             />
           )}

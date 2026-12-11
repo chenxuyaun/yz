@@ -11,9 +11,14 @@ import {
   LoaderCircle,
   Sparkles,
 } from "lucide-react";
-import { planFullAutoVideoScript } from "../nle/nle-auto-producer";
+import {
+  planFullAutoVideoScript,
+  produceFullAutoNleProject,
+  type AutoProduceProgress,
+} from "../nle/nle-auto-producer";
 import { createEmptyNleProject, makeNleId } from "../nle/nle-engine";
 import type { NleProjectState, NleRatio } from "../nle/nle-types";
+import { createMaedaAnimeFlashProject } from "./video-os-presets";
 import { DEFAULT_VIDEO_OS_DRAFT, type VideoOsCreationDraft } from "./video-os-types";
 
 interface Props {
@@ -28,12 +33,60 @@ export function VideoOsNewProjectWizard({ onCancel, onCreateProject, onError }: 
   const [step, setStep] = useState(0);
   const [draft, setDraft] = useState<VideoOsCreationDraft>(DEFAULT_VIDEO_OS_DRAFT);
   const [creating, setCreating] = useState(false);
+  const [autoProduceFull, setAutoProduceFull] = useState(false);
+  const [autoProgress, setAutoProgress] = useState<AutoProduceProgress | null>(null);
 
   const handleConfirm = async () => {
     const cleanName = draft.name.trim() || "未命名 AI 视频工程";
     const cleanIntent = draft.intent.trim() || cleanName;
     setCreating(true);
+    setAutoProgress(null);
     try {
+      if (autoProduceFull) {
+        const autoRes = await produceFullAutoNleProject(
+          {
+            topicOrScript: `${cleanName}：${cleanIntent}`,
+            ratio: draft.ratio,
+            subtitlePreset: draft.projectType.includes("动漫") ? "cinema" : "douyin",
+            visualMode: "ai_images",
+          },
+          (p) => setAutoProgress(p),
+        );
+        const fullProj = autoRes.project;
+        fullProj.videoOsMeta = {
+          projectType: draft.projectType,
+          visualStyle: draft.visualStyle,
+          mood: draft.mood,
+          creationIntent: cleanIntent,
+          scenes: autoRes.plan.shots.map((s, idx) => ({
+            id: makeNleId("scene"),
+            title: s.label || `场次 ${idx + 1}`,
+            goal: s.imagePrompt.slice(0, 60),
+            location: "AI 自动策划场景",
+            timeOfDay: idx === 0 ? "开篇" : idx === autoRes.plan.shots.length - 1 ? "尾声" : "推进",
+            mood: draft.mood,
+            scriptText: s.narrationText,
+          })),
+          versions: [
+            {
+              id: makeNleId("ver"),
+              name: "v1.0",
+              text: `全自动成片完成（${fullProj.videoTrack.length} 镜 · ${fullProj.voiceoverTrack.length} 口播）`,
+              time: "刚刚",
+            },
+          ],
+          comments: [],
+          jobs: [],
+          generated: [],
+          approved: false,
+          resolvedFindingIds: [],
+          lockedTracks: {},
+          hiddenTracks: {},
+        };
+        await onCreateProject(fullProj);
+        return;
+      }
+
       let scenes = [
         {
           id: makeNleId("scene"),
@@ -144,6 +197,24 @@ export function VideoOsNewProjectWizard({ onCancel, onCreateProject, onError }: 
 
           {step === 0 && (
             <div className="space-y-3.5 text-[12px]">
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-gradient-to-r from-[#FFF4EE] to-[#F3EFFC] p-3 ring-1 ring-black/6">
+                <div>
+                  <div className="font-semibold text-ink">想做日漫纯爱 / 致敬快闪？</div>
+                  <div className="text-[11px] text-ink-2">
+                    一键载入「麻枝准纯爱快闪 8 幕卡点结构」（含花字角标与台词时间轴）
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={creating}
+                  onClick={() => void onCreateProject(createMaedaAnimeFlashProject())}
+                  className="tactile-press inline-flex items-center gap-1 rounded-xl bg-[#FF7545] px-3 py-1.5 text-[11.5px] font-semibold text-white shadow-xs"
+                >
+                  <Sparkles className="h-3.5 w-3.5" aria-hidden />
+                  立即使用致敬快闪模板
+                </button>
+              </div>
+
               <label className="block space-y-1">
                 <span className="font-medium text-ink">项目名称 *</span>
                 <input
@@ -157,7 +228,7 @@ export function VideoOsNewProjectWizard({ onCancel, onCreateProject, onError }: 
               <div className="space-y-1">
                 <span className="font-medium text-ink">项目类型</span>
                 <div className="flex flex-wrap gap-1.5">
-                  {["剧情短片", "广告片", "品牌宣传片", "产品视频", "纪录片"].map((t) => (
+                  {["剧情短片", "动漫快闪 / AMV", "广告片", "品牌宣传片", "产品视频", "纪录片"].map((t) => (
                     <button
                       key={t}
                       type="button"
@@ -318,19 +389,49 @@ export function VideoOsNewProjectWizard({ onCancel, onCreateProject, onError }: 
           )}
 
           {step === 4 && (
-            <div className="space-y-2 rounded-2xl bg-paper-2 p-3.5 text-[12px]">
-              {[
-                ["项目名称", draft.name.trim() || "未命名 AI 视频工程"],
-                ["项目类型", draft.projectType],
-                ["视觉风格", `${draft.visualStyle} · ${draft.mood}`],
-                ["画幅比例", draft.ratio],
-                ["AI 自动拆场", draft.plan[0] ? "开启（创建时生成初始剧本）" : "关闭"],
-              ].map(([k, v]) => (
-                <div key={k} className="flex justify-between border-b border-black/5 pb-1.5 last:border-0 last:pb-0">
-                  <span className="text-ink-3">{k}</span>
-                  <span className="font-medium text-ink">{v}</span>
+            <div className="space-y-3">
+              <div className="space-y-2 rounded-2xl bg-paper-2 p-3.5 text-[12px]">
+                {[
+                  ["项目名称", draft.name.trim() || "未命名 AI 视频工程"],
+                  ["项目类型", draft.projectType],
+                  ["视觉风格", `${draft.visualStyle} · ${draft.mood}`],
+                  ["画幅比例", draft.ratio],
+                  ["AI 自动拆场", draft.plan[0] ? "开启（创建时生成初始剧本）" : "关闭"],
+                ].map(([k, v]) => (
+                  <div key={k} className="flex justify-between border-b border-black/5 pb-1.5 last:border-0 last:pb-0">
+                    <span className="text-ink-3">{k}</span>
+                    <span className="font-medium text-ink">{v}</span>
+                  </div>
+                ))}
+              </div>
+
+              <label className="flex cursor-pointer items-start gap-2.5 rounded-2xl bg-[#FFF6F2] p-3 ring-1 ring-[#FF7545]/25 text-[12px]">
+                <input
+                  type="checkbox"
+                  checked={autoProduceFull}
+                  onChange={(e) => setAutoProduceFull(e.target.checked)}
+                  className="mt-0.5 accent-[#FF7545]"
+                />
+                <div>
+                  <div className="font-semibold text-ink">
+                    ✨ 创建并一键全自动出片（Edge-TTS 配音 + AI 生图 + 自动对齐字幕与 V1）
+                  </div>
+                  <div className="mt-0.5 text-[11px] text-ink-2">
+                    勾选后将直接调用 `produceFullAutoNleProject` 生成可播放成片轨道；若只想先建骨架再自己导入番剧片段，保持不勾选即可。
+                  </div>
                 </div>
-              ))}
+              </label>
+
+              {autoProgress && (
+                <div className="rounded-xl bg-white p-2.5 text-[11.5px] text-ink ring-1 ring-black/8">
+                  <div className="flex justify-between font-medium">
+                    <span>{autoProgress.message}</span>
+                    <span className="tabular-nums-strict">
+                      {autoProgress.current}/{autoProgress.total}
+                    </span>
+                  </div>
+                </div>
+              )}
             </div>
           )}
 

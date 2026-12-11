@@ -3,13 +3,16 @@ import {
   applyNleSnapshot,
   computeVideoOsWorldStatus,
   createEmptyNleProject,
+  createTextOverlayClip,
   ensureVideoOsMeta,
   pushNleHistory,
   reorderVideoClips,
+  splitSubtitleCueAtTimelineTime,
   splitV1ClipAtTimelineTime,
   takeNleSnapshot,
   withVideoOsVersion,
 } from "../nle/nle-engine";
+import { createMaedaAnimeFlashProject, MAEDA_TRIBUTE_BEATS } from "./video-os-presets";
 import { DEFAULT_VIDEO_OS_DRAFT, VIDEO_OS_NAV_ITEMS } from "./video-os-types";
 
 describe("AI Video OS v2.2 导航契约与 WorldState 状态计算", () => {
@@ -112,5 +115,19 @@ describe("AI Video OS v2.2 导航契约与 WorldState 状态计算", () => {
 
     const redone = applyNleSnapshot(restored, futureSnap);
     expect(redone.videoTrack).toHaveLength(2);
+  });
+
+  it("麻枝准纯爱快闪模板初始化 8 幕场次、16 条花字角标/金句与 8 条卡点字幕", () => {
+    const tribute = createMaedaAnimeFlashProject();
+    expect(tribute.title).toContain("麻枝准");
+    expect(tribute.ratio).toBe("16:9");
+    expect(tribute.videoOsMeta?.scenes).toHaveLength(MAEDA_TRIBUTE_BEATS.length);
+    expect(tribute.overlayTrack).toHaveLength(MAEDA_TRIBUTE_BEATS.length * 2);
+    expect(tribute.subtitleTrack).toHaveLength(MAEDA_TRIBUTE_BEATS.length);
+
+    const badge = createTextOverlayClip("badge", 1.5, 2.0);
+    expect(badge.mediaType).toBe("text");
+    const splitSubs = splitSubtitleCueAtTimelineTime(tribute.subtitleTrack, 1.2);
+    expect(splitSubs?.length).toBe(MAEDA_TRIBUTE_BEATS.length + 1);
   });
 });

@@ -563,7 +563,7 @@ export function VideoOsRenderReviewView({ ctx, viewMode }: Props) {
             {/* 多格式交付 */}
             <div className="mt-auto border-t border-black/6 pt-3">
               <div className="mb-2 text-[12px] font-semibold text-ink">成片与专业交换格式交付</div>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-3 gap-2">
                 <button
                   type="button"
                   disabled={batchBusy}
@@ -571,7 +571,7 @@ export function VideoOsRenderReviewView({ ctx, viewMode }: Props) {
                   className="tactile-press flex items-center justify-center gap-1 rounded-xl bg-[#17191D] py-2 text-[11px] font-semibold text-white"
                 >
                   <Download className="h-3.5 w-3.5 text-[#FF7545]" />
-                  {batchBusy ? "批量导出中..." : "三比例 MP4 批产"}
+                  {batchBusy ? "批产中..." : "三比例 MP4"}
                 </button>
                 <button
                   type="button"
@@ -579,9 +579,40 @@ export function VideoOsRenderReviewView({ ctx, viewMode }: Props) {
                   className="tactile-press flex items-center justify-center gap-1 rounded-xl bg-paper-2 py-2 text-[11px] font-medium text-ink"
                 >
                   <FileCode2 className="h-3.5 w-3.5" />
-                  导出 .otio / XML
+                  导出 .otio
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleExportPackage("premiere_xml")}
+                  className="tactile-press flex items-center justify-center gap-1 rounded-xl bg-paper-2 py-2 text-[11px] font-medium text-ink"
+                >
+                  <FileCode2 className="h-3.5 w-3.5" />
+                  Premiere XML
                 </button>
               </div>
+
+              {meta.jobs.filter((j) => j.status === "已完成" && j.outputPath).length > 0 && (
+                <div className="mt-2.5 space-y-1">
+                  {meta.jobs
+                    .filter((j) => j.status === "已完成" && j.outputPath)
+                    .slice(0, 4)
+                    .map((j) => (
+                      <div
+                        key={j.id}
+                        className="flex items-center justify-between rounded-xl bg-paper-2/75 px-2.5 py-1.5 text-[11px]"
+                      >
+                        <span className="truncate font-medium text-ink">{j.name}</span>
+                        <button
+                          type="button"
+                          onClick={() => void revealAutoCutOutput(j.outputPath!)}
+                          className="shrink-0 font-semibold text-[#FF7545] hover:underline"
+                        >
+                          打开位置 →
+                        </button>
+                      </div>
+                    ))}
+                </div>
+              )}
             </div>
           </section>
 

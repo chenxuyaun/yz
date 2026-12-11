@@ -159,27 +159,42 @@ export function VideoOsMonitorBox({
               />
             )}
 
-            {activeClip.mediaType === "image" ? (
-              <img
-                src={activeSrc}
-                alt={activeClip.label}
-                className={`relative h-full w-full ${
-                  activeClip.fit === "cover" ? "object-cover" : "object-contain"
-                }`}
-              />
-            ) : (
-              <video
-                ref={videoRef}
-                src={activeSrc}
-                playsInline
-                preload="auto"
-                onLoadedMetadata={syncVideo}
-                onCanPlay={syncVideo}
-                className={`relative h-full w-full ${
-                  activeClip.fit === "cover" ? "object-cover" : "object-contain"
-                }`}
-              />
-            )}
+            {(() => {
+              const colorFilter =
+                activeClip.colorPreset === "warm_film"
+                  ? "sepia(0.18) saturate(1.12)"
+                  : activeClip.colorPreset === "cool_tech"
+                    ? "hue-rotate(-8deg) saturate(0.95) contrast(1.06)"
+                    : activeClip.colorPreset === "vivid"
+                      ? "saturate(1.28) contrast(1.06)"
+                      : activeClip.colorPreset === "bw"
+                        ? "grayscale(1) contrast(1.08)"
+                        : "";
+              const b = 1 + (activeClip.brightness ?? 0);
+              const c = activeClip.contrast ?? 1;
+              const s = activeClip.saturation ?? 1;
+              const styleObj = {
+                transform: `scale(${activeClip.scale ?? 1}) translate(${(activeClip.offsetX ?? 0) * 100}%, ${(activeClip.offsetY ?? 0) * 100}%)`,
+                filter: `brightness(${b}) contrast(${c}) saturate(${s}) ${colorFilter}`.trim(),
+              };
+              const mediaCls = `relative h-full w-full transition-transform ${
+                activeClip.fit === "cover" ? "object-cover" : "object-contain"
+              }`;
+              return activeClip.mediaType === "image" ? (
+                <img src={activeSrc} alt={activeClip.label} style={styleObj} className={mediaCls} />
+              ) : (
+                <video
+                  ref={videoRef}
+                  src={activeSrc}
+                  playsInline
+                  preload="auto"
+                  onLoadedMetadata={syncVideo}
+                  onCanPlay={syncVideo}
+                  style={styleObj}
+                  className={mediaCls}
+                />
+              );
+            })()}
 
             {/* 闪白转场 */}
             {frame.transition?.kind === "flash" && (
@@ -188,6 +203,46 @@ export function VideoOsMonitorBox({
                 className="pointer-events-none absolute inset-0 bg-white"
               />
             )}
+
+            {/* V2 花字 / 贴片叠层实时预览 */}
+            {(state.overlayTrack ?? [])
+              .filter(
+                (ov) =>
+                  currentTime >= ov.timelineStart &&
+                  currentTime <= ov.timelineStart + ov.durationSec,
+              )
+              .map((ov) =>
+                ov.mediaType === "text" ? (
+                  <div
+                    key={ov.id}
+                    style={{
+                      left: `${(ov.x ?? 0.5) * 100}%`,
+                      top: `${(ov.y ?? 0.2) * 100}%`,
+                      transform: `translate(-50%, -50%) scale(${ov.scale ?? 1})`,
+                      color: ov.textColor || "#FFFFFF",
+                      backgroundColor: ov.bgColor || "rgba(23,25,29,0.85)",
+                      opacity: ov.opacity ?? 1,
+                    }}
+                    className="pointer-events-none absolute max-w-[88%] rounded-xl px-3 py-1 text-center text-[13px] font-bold shadow-md backdrop-blur-xs"
+                  >
+                    {ov.text || ov.label}
+                  </div>
+                ) : (
+                  <img
+                    key={ov.id}
+                    src={saiosAssetUrl(ov.sourcePath)}
+                    alt={ov.label}
+                    style={{
+                      left: `${(ov.x ?? 0.7) * 100}%`,
+                      top: `${(ov.y ?? 0.25) * 100}%`,
+                      width: `${(ov.scale ?? 0.3) * 100}%`,
+                      transform: "translate(-50%, -50%)",
+                      opacity: ov.opacity ?? 1,
+                    }}
+                    className="pointer-events-none absolute rounded-lg object-contain shadow"
+                  />
+                ),
+              )}
 
             {/* 实时字幕 */}
             {state.subtitleMode !== "none" && frame.activeSubtitle && (

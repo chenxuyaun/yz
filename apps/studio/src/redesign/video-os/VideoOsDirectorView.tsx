@@ -23,6 +23,10 @@ import {
   Wand2,
 } from "lucide-react";
 import {
+  produceFullAutoNleProject,
+  type AutoProduceProgress,
+} from "../nle/nle-auto-producer";
+import {
   computeTotalProjectDuration,
   computeV1TimelineLayout,
   computeVideoOsWorldStatus,
@@ -33,6 +37,7 @@ import {
 import { runAiDirectorTurn } from "../nle/nle-director-tools";
 import type {
   NleDirectorChatMessage,
+  NleDirectorContextAnchor,
   NleEditableSnapshot,
   NleFitMode,
   NleTransitionKind,
@@ -91,6 +96,13 @@ export function VideoOsDirectorView({
 
   const [promptInput, setPromptInput] = useState("");
   const [sending, setSending] = useState(false);
+  const [autoPanelOpen, setAutoPanelOpen] = useState(false);
+  const [autoTopic, setAutoTopic] = useState(
+    () => meta.creationIntent || state.title || "致敬麻枝准 · 从初雪到夏天的纯爱动漫快闪",
+  );
+  const [autoBusy, setAutoBusy] = useState(false);
+  const [autoProg, setAutoProg] = useState<AutoProduceProgress | null>(null);
+  const [customAnchors, setCustomAnchors] = useState<NleDirectorContextAnchor[]>([]);
   const [messages, setMessages] = useState<NleDirectorChatMessage[]>(() => [
     {
       id: "welcome-director",
@@ -116,24 +128,23 @@ export function VideoOsDirectorView({
     setPromptInput("");
 
     try {
-      const anchors = activeSlot
-        ? [
-            {
-              id: makeNleId("anc"),
-              kind: "video" as const,
-              targetId: activeSlot.clip.id,
-              label: activeSlot.clip.label,
-              startSec: activeSlot.timelineStart,
-              endSec: activeSlot.timelineEnd,
-              summary: `第 ${shotIndex + 1} 镜`,
-            },
-          ]
-        : undefined;
+      const anchors: NleDirectorContextAnchor[] = [...customAnchors];
+      if (activeSlot && !anchors.some((a) => a.targetId === activeSlot.clip.id)) {
+        anchors.push({
+          id: makeNleId("anc"),
+          kind: "video",
+          targetId: activeSlot.clip.id,
+          label: activeSlot.clip.label,
+          startSec: activeSlot.timelineStart,
+          endSec: activeSlot.timelineEnd,
+          summary: `第 ${shotIndex + 1} 镜`,
+        });
+      }
 
       const res = await runAiDirectorTurn({
         userPrompt: clean,
         state,
-        anchors,
+        anchors: anchors.length > 0 ? anchors : undefined,
         history: messages,
       });
 
@@ -155,6 +166,44 @@ export function VideoOsDirectorView({
       ctx.onError(err instanceof Error ? err.message : String(err));
     } finally {
       setSending(false);
+    }
+  };
+
+  const handleRunAutoProduceHere = async () => {
+    const topic = autoTopic.trim();
+    if (!topic || autoBusy) return;
+    setAutoBusy(true);
+    setAutoProg(null);
+    try {
+      const res = await produceFullAutoNleProject(
+        {
+          topicOrScript: topic,
+          ratio: state.ratio,
+          subtitlePreset: state.subtitlePreset,
+          existingAssets: state.assets,
+          visualMode: "ai_images",
+        },
+        (p) => setAutoProg(p),
+      );
+      ctx.onCommitState(
+        (prev) => ({
+          ...res.project,
+          projectId: prev.projectId,
+          videoOsMeta: {
+            ...meta,
+            creationIntent: topic,
+          },
+        }),
+        `AI 全自动一键成片 (${res.project.videoTrack.length} 镜)`,
+      );
+      setAutoPanelOpen(false);
+      ctx.onNotify(
+        `已完成一键全自动成片：${res.project.videoTrack.length} 镜画面、${res.project.voiceoverTrack.length} 段配音、${res.project.subtitleTrack.length} 条字幕`,
+      );
+    } catch (err) {
+      ctx.onError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setAutoBusy(false);
     }
   };
 
@@ -249,6 +298,14 @@ export function VideoOsDirectorView({
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
+              onClick={() => setAutoPanelOpen((v) => !v)}
+              className="tactile-press flex items-center gap-1 rounded-xl bg-[#FFF4EE] px-3 py-1.5 text-[12px] font-semibold text-[#D95525] ring-1 ring-[#FF7545]/25"
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              一键 AI 成片
+            </button>
+            <button
+              type="button"
               onClick={() => ctx.onNavigate("world")}
               className="tactile-press rounded-xl bg-paper-2 px-3 py-1.5 text-[12px] font-medium text-ink-2 hover:text-ink"
             >
@@ -271,6 +328,37 @@ export function VideoOsDirectorView({
             </button>
           </div>
         </div>
+
+        {autoPanelOpen && (
+          <div className="mt-3 rounded-2xl bg-[#FBF9F5] p-3 ring-1 ring-[#FF7545]/25">
+            <div className="mb-1.5 flex items-center justify-between text-[12px] font-semibold text-ink">
+              <span>✨ 主题/文案一键全自动成片（策划分镜 → Edge-TTS 配音 → AI 补镜 → 同步 4 轨）</span>
+              {autoProg && (
+                <span className="text-[11px] font-normal text-[#FF7545]">
+                  {autoProg.message} ({autoProg.current}/{autoProg.total})
+                </span>
+              )}
+            </div>
+            <div className="flex flex-col gap-2 sm:flex-row">
+              <input
+                type="text"
+                value={autoTopic}
+                onChange={(e) => setAutoTopic(e.target.value)}
+                placeholder="输入成片主题、致敬快闪文案或拆镜要求..."
+                className="tactile-input flex-1 rounded-xl bg-white px-3 py-1.5 text-[12px]"
+              />
+              <button
+                type="button"
+                disabled={autoBusy || !autoTopic.trim()}
+                onClick={() => void handleRunAutoProduceHere()}
+                className="tactile-press flex items-center justify-center gap-1 rounded-xl bg-[#FF7545] px-4 py-1.5 text-[12px] font-semibold text-white disabled:opacity-50"
+              >
+                {autoBusy ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" /> : <Wand2 className="h-3.5 w-3.5" />}
+                {autoBusy ? "全自动制作中..." : "立即生成多轨工程"}
+              </button>
+            </div>
+          </div>
+        )}
 
         <div className="mt-3 grid grid-cols-2 gap-2.5 md:grid-cols-4">
           {[
@@ -335,6 +423,43 @@ export function VideoOsDirectorView({
                 锚定 #{shotIndex + 1}
               </span>
             )}
+          </div>
+
+          <div className="mb-2 flex flex-wrap items-center gap-1.5">
+            {slots.slice(0, 6).map((s, idx) => {
+              const pinned = customAnchors.some((a) => a.targetId === s.clip.id);
+              return (
+                <button
+                  key={s.clip.id}
+                  type="button"
+                  onClick={() => {
+                    setCustomAnchors((prev) =>
+                      pinned
+                        ? prev.filter((a) => a.targetId !== s.clip.id)
+                        : [
+                            ...prev,
+                            {
+                              id: makeNleId("anc"),
+                              kind: "video",
+                              targetId: s.clip.id,
+                              label: s.clip.label,
+                              startSec: s.timelineStart,
+                              endSec: s.timelineEnd,
+                              summary: `#${idx + 1}`,
+                            },
+                          ],
+                    );
+                  }}
+                  className={`rounded-md px-1.5 py-0.5 text-[10px] font-medium transition-colors ${
+                    pinned
+                      ? "bg-[#7959F5] text-white"
+                      : "bg-paper-2 text-ink-3 hover:text-ink"
+                  }`}
+                >
+                  @{idx + 1} {s.clip.label.slice(0, 6)}
+                </button>
+              );
+            })}
           </div>
 
           <div className="mb-2.5 flex flex-wrap gap-1.5">

@@ -7,25 +7,45 @@ import { useState } from "react";
 import { motion } from "motion/react";
 import {
   Captions,
+  FileAudio,
+  Layers,
   LoaderCircle,
   Mic,
   Music2,
+  Plus,
+  Scissors,
   Sliders,
   Sparkles,
   Trash2,
+  Upload,
   Volume2,
   VolumeX,
 } from "lucide-react";
-import { generateNleBgmPreset, narrateNleTts } from "../nle/nle-api";
+import { computeRetainedSegments, parseSubtitleText } from "../../core/video/autocut-engine";
+import {
+  analyzeAutoCutMedia,
+  pickAutoCutSubtitleFile,
+  transcribeAutoCutMedia,
+} from "../autocut/autocut-api";
+import {
+  generateNleBgmPreset,
+  importNleMediaFile,
+  narrateNleTts,
+  pickNleMediaFiles,
+} from "../nle/nle-api";
 import {
   computeV1TimelineLayout,
+  createTextOverlayClip,
+  extractAudioFromVideoClip,
   formatNleTimecode,
   makeNleId,
+  splitSubtitleCueAtTimelineTime,
 } from "../nle/nle-engine";
 import {
   NLE_COLOR_PRESETS,
   NLE_MOTION_PRESETS,
   NLE_SUBTITLE_PRESETS,
+  NLE_TEXT_OVERLAY_TEMPLATES,
   type NleAudioGenPreset,
   type NleColorPreset,
   type NleEditableSnapshot,
@@ -33,6 +53,7 @@ import {
   type NleMotionPreset,
   type NleSubtitleMode,
   type NleSubtitlePreset,
+  type NleTextOverlayStyle,
 } from "../nle/nle-types";
 import { TACTILE_SPRING } from "../utils/tactile-motion";
 import { VideoOsMonitorBox } from "./VideoOsMonitorBox";
@@ -89,7 +110,163 @@ export function VideoOsTimelineAudioView({
   );
   const [ttsGenerating, setTtsGenerating] = useState(false);
   const [bgmGenerating, setBgmGenerating] = useState(false);
-  const [leftTab, setLeftTab] = useState<"clips" | "subs">("clips");
+  const [audioOpBusy, setAudioOpBusy] = useState(false);
+  const [leftTab, setLeftTab] = useState<"clips" | "subs" | "overlays">("clips");
+
+  const handleImportSubtitleFile = async () => {
+    try {
+      const picked = await pickAutoCutSubtitleFile();
+      if (!picked?.content) return;
+      const cues = parseSubtitleText(picked.content);
+      if (cues.length === 0) {
+        ctx.onError("未能从字幕文件解析出有效时间码条目");
+        return;
+      }
+      ctx.onCommitState((prev) => ({
+        ...prev,
+        subtitleTrack: cues.map((c) => ({
+          id: c.id || makeNleId("sub"),
+          start: c.start,
+          end: c.end,
+          text: c.text,
+          speaker: c.speaker,
+        })),
+      }), `导入字幕文件「${picked.name}」`);
+      ctx.onNotify(`已导入 ${cues.length} 条外部字幕（${picked.name}）`);
+    } catch (err) {
+      ctx.onError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleSplitSubtitleAtPlayhead = () => {
+    ctx.onCommitState((prev) => {
+      const nextSubs = splitSubtitleCueAtTimelineTime(prev.subtitleTrack, currentTime);
+      return nextSubs ? { ...prev, subtitleTrack: nextSubs } : prev;
+    }, `在 ${currentTime.toFixed(1)}s 切分字幕`);
+  };
+
+  const handleAddTextOverlay = (style: NleTextOverlayStyle) => {
+    const clip = createTextOverlayClip(style, currentTime, 2.5);
+    ctx.onCommitState((prev) => ({
+      ...prev,
+      overlayTrack: [...(prev.overlayTrack ?? []), clip],
+    }), `添加花字「${clip.label}」`);
+    setLeftTab("overlays");
+    ctx.onNotify(`已在 ${formatNleTimecode(currentTime)} 插入「${clip.label}」`);
+  };
+
+  const handleImportExternalBgm = async () => {
+    try {
+      const paths = await pickNleMediaFiles("audio");
+      if (paths.length === 0) return;
+      const imported = await importNleMediaFile(paths[0]);
+      ctx.onCommitState((prev) => ({
+        ...prev,
+        assets: prev.assets.some((x) => x.sourcePath === imported.sourcePath)
+          ? prev.assets
+          : [...prev.assets, imported],
+        bgmTrack: [
+          ...prev.bgmTrack,
+          {
+            id: makeNleId("bgm"),
+            assetId: imported.id,
+            sourcePath: imported.sourcePath,
+            label: imported.name.replace(/\.[^.]+$/, ""),
+            timelineStart: 0,
+            sourceStart: 0,
+            sourceEnd: imported.durationSec || Math.max(12, totalDurationSec),
+            sourceDuration: imported.durationSec || 180,
+            volume: 0.55,
+            fadeIn: 0.5,
+            fadeOut: 1.0,
+            duckOnSpeech: true,
+            waveformPeaks: imported.waveformPeaks,
+          },
+        ],
+      }), `导入外部配乐「${imported.name}」`);
+      ctx.onNotify(`已导入外部音乐「${imported.name}」到 A2 配乐轨`);
+    } catch (err) {
+      ctx.onError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleTranscribeActiveVideo = async () => {
+    const vid = activeClip?.mediaType === "video" ? activeClip : state.videoTrack.find((v) => v.mediaType === "video");
+    if (!vid) {
+      ctx.onError("当前时间线暂无实拍视频片段可提取语音");
+      return;
+    }
+    setAudioOpBusy(true);
+    try {
+      const res = await transcribeAutoCutMedia(vid.sourcePath);
+      if (res.cues.length === 0) {
+        ctx.onNotify("未识别到人声台词");
+        return;
+      }
+      ctx.onCommitState((prev) => ({
+        ...prev,
+        subtitleTrack: [
+          ...prev.subtitleTrack,
+          ...res.cues.map((c) => ({
+            id: c.id || makeNleId("sub"),
+            start: c.start,
+            end: c.end,
+            text: c.text,
+            speaker: c.speaker,
+          })),
+        ],
+      }), `提取 ${res.cues.length} 条语音字幕`);
+      ctx.onNotify(`已从「${vid.label}」提取 ${res.cues.length} 条时间轴字幕`);
+    } catch (err) {
+      ctx.onError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setAudioOpBusy(false);
+    }
+  };
+
+  const handleTrimSilencesActiveVideo = async () => {
+    const vid = activeClip?.mediaType === "video" ? activeClip : state.videoTrack.find((v) => v.mediaType === "video");
+    if (!vid) {
+      ctx.onError("当前时间线暂无视频片段可供静音切分");
+      return;
+    }
+    setAudioOpBusy(true);
+    try {
+      const res = await analyzeAutoCutMedia({ sourcePath: vid.sourcePath });
+      const accepted = res.suggestions.map((s) => s.id);
+      const retained = computeRetainedSegments(res.probe.durationSec, res.suggestions, accepted);
+      if (retained.length <= 1) {
+        ctx.onNotify("未检测到明显停顿静音区间，画面保持紧凑");
+        return;
+      }
+      ctx.onCommitState((prev) => {
+        const asset = prev.assets.find((a) => a.sourcePath === vid.sourcePath);
+        const newClips = retained.map((seg, idx) => ({
+          ...vid,
+          id: makeNleId("vclip"),
+          label: `${vid.label} #${idx + 1}`,
+          sourceStart: seg.start,
+          sourceEnd: seg.end,
+          sourceDuration: res.probe.durationSec,
+          thumbs: asset?.thumbs ?? vid.thumbs,
+        }));
+        const idx = prev.videoTrack.findIndex((c) => c.id === vid.id);
+        return {
+          ...prev,
+          videoTrack: [
+            ...prev.videoTrack.slice(0, idx),
+            ...newClips,
+            ...prev.videoTrack.slice(idx + 1),
+          ],
+        };
+      }, `智能剔除静音气口拆为 ${retained.length} 段`);
+      ctx.onNotify(`已自动剔除静音停顿，原片段拆分为 ${retained.length} 个紧凑镜头`);
+    } catch (err) {
+      ctx.onError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setAudioOpBusy(false);
+    }
+  };
 
   const updateClip = (patch: Partial<NonNullable<typeof activeClip>>, note?: string) => {
     if (!activeClip) return;
@@ -234,22 +411,29 @@ export function VideoOsTimelineAudioView({
 
       {viewMode === "timeline" ? (
         <div className="grid grid-cols-1 gap-3 xl:grid-cols-12">
-          {/* 左：镜头与字幕列表 */}
+          {/* 左：镜头 / 字幕 / 花字贴片导航 */}
           <section className="tactile-card flex flex-col gap-2.5 rounded-[20px] bg-white p-3.5 xl:col-span-3">
-            <div className="flex gap-1.5 text-[12px] font-semibold">
+            <div className="flex flex-wrap gap-1 text-[11.5px] font-semibold">
               <button
                 type="button"
                 onClick={() => setLeftTab("clips")}
-                className={`rounded-lg px-2.5 py-1 ${leftTab === "clips" ? "bg-paper-2 text-ink" : "text-ink-3"}`}
+                className={`rounded-lg px-2 py-1 ${leftTab === "clips" ? "bg-paper-2 text-ink" : "text-ink-3"}`}
               >
                 镜头 ({slots.length})
               </button>
               <button
                 type="button"
                 onClick={() => setLeftTab("subs")}
-                className={`rounded-lg px-2.5 py-1 ${leftTab === "subs" ? "bg-paper-2 text-ink" : "text-ink-3"}`}
+                className={`rounded-lg px-2 py-1 ${leftTab === "subs" ? "bg-paper-2 text-ink" : "text-ink-3"}`}
               >
                 字幕 ({state.subtitleTrack.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setLeftTab("overlays")}
+                className={`rounded-lg px-2 py-1 ${leftTab === "overlays" ? "bg-paper-2 text-ink" : "text-ink-3"}`}
+              >
+                花字 ({(state.overlayTrack ?? []).length})
               </button>
             </div>
 
@@ -276,39 +460,185 @@ export function VideoOsTimelineAudioView({
                   </button>
                 ))}
               </div>
-            ) : (
-              <div className="max-h-[360px] space-y-1.5 overflow-y-auto pr-0.5">
-                {state.subtitleTrack.length === 0 ? (
-                  <div className="rounded-xl bg-paper-2 p-3 text-[11px] text-ink-3">
-                    暂无字幕，可在「声音制作」一键合成配音与字幕。
-                  </div>
-                ) : (
-                  state.subtitleTrack.map((cue) => (
-                    <div key={cue.id} className="rounded-xl bg-paper-2/75 p-2 ring-1 ring-black/5">
-                      <button
-                        type="button"
-                        onClick={() => ctx.onSeekTo(cue.start)}
-                        className="mb-1 text-[10px] font-medium text-[#FF7545] tabular-nums-strict"
-                      >
-                        {formatNleTimecode(cue.start)} → {formatNleTimecode(cue.end)}
-                      </button>
-                      <input
-                        type="text"
-                        value={cue.text}
-                        onChange={(e) => {
-                          const val = e.target.value;
-                          ctx.onCommitState((prev) => ({
-                            ...prev,
-                            subtitleTrack: prev.subtitleTrack.map((x) =>
-                              x.id === cue.id ? { ...x, text: val } : x,
-                            ),
-                          }));
-                        }}
-                        className="tactile-input w-full rounded-lg bg-white px-2 py-1 text-[11px] text-ink"
-                      />
+            ) : leftTab === "subs" ? (
+              <div className="flex flex-col gap-2">
+                <div className="flex gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => void handleImportSubtitleFile()}
+                    className="tactile-press inline-flex flex-1 items-center justify-center gap-1 rounded-lg bg-paper-2 py-1.5 text-[11px] font-medium text-ink"
+                  >
+                    <Upload className="h-3 w-3" />
+                    导入 .srt/.vtt
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleSplitSubtitleAtPlayhead}
+                    className="tactile-press inline-flex flex-1 items-center justify-center gap-1 rounded-lg bg-paper-2 py-1.5 text-[11px] font-medium text-ink"
+                  >
+                    <Scissors className="h-3 w-3" />
+                    播放头拆条
+                  </button>
+                </div>
+                <div className="max-h-[320px] space-y-1.5 overflow-y-auto pr-0.5">
+                  {state.subtitleTrack.length === 0 ? (
+                    <div className="rounded-xl bg-paper-2 p-3 text-[11px] text-ink-3">
+                      暂无字幕，可点击上方导入 `.srt` 或在「声音制作」合成/提取对白。
                     </div>
-                  ))
-                )}
+                  ) : (
+                    state.subtitleTrack.map((cue) => (
+                      <div key={cue.id} className="rounded-xl bg-paper-2/75 p-2 ring-1 ring-black/5">
+                        <button
+                          type="button"
+                          onClick={() => ctx.onSeekTo(cue.start)}
+                          className="mb-1 text-[10px] font-medium text-[#FF7545] tabular-nums-strict"
+                        >
+                          {formatNleTimecode(cue.start)} → {formatNleTimecode(cue.end)}
+                        </button>
+                        <input
+                          type="text"
+                          value={cue.text}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            ctx.onCommitState((prev) => ({
+                              ...prev,
+                              subtitleTrack: prev.subtitleTrack.map((x) =>
+                                x.id === cue.id ? { ...x, text: val } : x,
+                              ),
+                            }));
+                          }}
+                          className="tactile-input w-full rounded-lg bg-white px-2 py-1 text-[11px] text-ink"
+                        />
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+            ) : (
+              /* V2 花字 / 贴片管理 */
+              <div className="flex flex-col gap-2">
+                <div className="grid grid-cols-2 gap-1">
+                  {NLE_TEXT_OVERLAY_TEMPLATES.map((tpl) => (
+                    <button
+                      key={tpl.style}
+                      type="button"
+                      onClick={() => handleAddTextOverlay(tpl.style)}
+                      className="tactile-press flex items-center justify-center gap-1 rounded-lg bg-[#FFF4EE] py-1.5 text-[10.5px] font-medium text-[#D95525]"
+                    >
+                      <Plus className="h-3 w-3" />
+                      {tpl.label}
+                    </button>
+                  ))}
+                </div>
+                <div className="max-h-[300px] space-y-1.5 overflow-y-auto pr-0.5">
+                  {(state.overlayTrack ?? []).length === 0 ? (
+                    <div className="rounded-xl bg-paper-2 p-3 text-[11px] text-ink-3">
+                      点击上方按钮即可在当前时间码插入快闪标题、角标或金句条。
+                    </div>
+                  ) : (
+                    (state.overlayTrack ?? []).map((ov) => (
+                      <div key={ov.id} className="space-y-1 rounded-xl bg-paper-2/75 p-2 ring-1 ring-black/5">
+                        <div className="flex items-center justify-between text-[10px]">
+                          <button
+                            type="button"
+                            onClick={() => ctx.onSeekTo(ov.timelineStart)}
+                            className="font-medium text-[#FF7545] tabular-nums-strict"
+                          >
+                            {formatNleTimecode(ov.timelineStart)} · {ov.durationSec.toFixed(1)}s
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              ctx.onCommitState((prev) => ({
+                                ...prev,
+                                overlayTrack: (prev.overlayTrack ?? []).filter((x) => x.id !== ov.id),
+                              }), "移除花字贴片")
+                            }
+                            className="text-rose-500"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                          </button>
+                        </div>
+                        <input
+                          type="text"
+                          value={ov.text || ov.label}
+                          onChange={(e) => {
+                            const txt = e.target.value;
+                            ctx.onCommitState((prev) => ({
+                              ...prev,
+                              overlayTrack: (prev.overlayTrack ?? []).map((x) =>
+                                x.id === ov.id ? { ...x, text: txt, label: txt.slice(0, 14) || x.label } : x,
+                              ),
+                            }));
+                          }}
+                          className="tactile-input w-full rounded-lg bg-white px-2 py-1 text-[11px] text-ink"
+                        />
+                        <div className="grid grid-cols-3 gap-1 text-[10px] text-ink-3">
+                          <label className="flex items-center gap-1">
+                            <span>X</span>
+                            <input
+                              type="range"
+                              min={0.1}
+                              max={0.9}
+                              step={0.02}
+                              value={ov.x}
+                              onChange={(e) => {
+                                const nx = Number(e.target.value);
+                                ctx.onCommitState((prev) => ({
+                                  ...prev,
+                                  overlayTrack: (prev.overlayTrack ?? []).map((x) =>
+                                    x.id === ov.id ? { ...x, x: nx } : x,
+                                  ),
+                                }));
+                              }}
+                              className="w-full accent-[#FF7545]"
+                            />
+                          </label>
+                          <label className="flex items-center gap-1">
+                            <span>Y</span>
+                            <input
+                              type="range"
+                              min={0.1}
+                              max={0.9}
+                              step={0.02}
+                              value={ov.y}
+                              onChange={(e) => {
+                                const ny = Number(e.target.value);
+                                ctx.onCommitState((prev) => ({
+                                  ...prev,
+                                  overlayTrack: (prev.overlayTrack ?? []).map((x) =>
+                                    x.id === ov.id ? { ...x, y: ny } : x,
+                                  ),
+                                }));
+                              }}
+                              className="w-full accent-[#FF7545]"
+                            />
+                          </label>
+                          <label className="flex items-center gap-1">
+                            <span>时长</span>
+                            <input
+                              type="number"
+                              min={0.5}
+                              max={15}
+                              step={0.2}
+                              value={ov.durationSec}
+                              onChange={(e) => {
+                                const d = Math.max(0.5, Number(e.target.value) || 2);
+                                ctx.onCommitState((prev) => ({
+                                  ...prev,
+                                  overlayTrack: (prev.overlayTrack ?? []).map((x) =>
+                                    x.id === ov.id ? { ...x, durationSec: d } : x,
+                                  ),
+                                }));
+                              }}
+                              className="tactile-input w-full rounded bg-white px-1 py-0.5 text-[10px] tabular-nums-strict"
+                            />
+                          </label>
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
               </div>
             )}
           </section>
@@ -338,6 +668,89 @@ export function VideoOsTimelineAudioView({
 
             {activeClip ? (
               <div className="space-y-2.5 text-[12px]">
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <div className="flex justify-between text-[11px] text-ink-2">
+                      <span>播放倍速</span>
+                      <span className="tabular-nums-strict">{(activeClip.speed || 1).toFixed(2)}×</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0.5}
+                      max={2}
+                      step={0.05}
+                      value={activeClip.speed || 1}
+                      onChange={(e) => updateClip({ speed: Number(e.target.value) })}
+                      className="w-full accent-[#FF7545]"
+                    />
+                  </div>
+                  <div>
+                    <div className="flex justify-between text-[11px] text-ink-2">
+                      <span>饱和度</span>
+                      <span className="tabular-nums-strict">{(activeClip.saturation ?? 1).toFixed(2)}</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={1.8}
+                      step={0.05}
+                      value={activeClip.saturation ?? 1}
+                      onChange={(e) => updateClip({ saturation: Number(e.target.value) })}
+                      className="w-full accent-[#FF7545]"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="mb-0.5 block text-[10.5px] text-ink-2">素材入点 (s)</label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={Math.max(0, activeClip.sourceEnd - 0.5)}
+                      step={0.1}
+                      value={activeClip.sourceStart}
+                      onChange={(e) => {
+                        const v = Math.max(0, Math.min(activeClip.sourceEnd - 0.5, Number(e.target.value) || 0));
+                        updateClip({ sourceStart: v });
+                      }}
+                      className="tactile-input w-full rounded-lg bg-paper-2 px-2 py-1 text-[11.5px] tabular-nums-strict"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-0.5 block text-[10.5px] text-ink-2">素材出点 (s)</label>
+                    <input
+                      type="number"
+                      min={activeClip.sourceStart + 0.5}
+                      max={Math.max(activeClip.sourceDuration || 60, activeClip.sourceEnd + 10)}
+                      step={0.1}
+                      value={activeClip.sourceEnd}
+                      onChange={(e) => {
+                        const v = Math.max(activeClip.sourceStart + 0.5, Number(e.target.value) || activeClip.sourceEnd);
+                        updateClip({ sourceEnd: v });
+                      }}
+                      className="tactile-input w-full rounded-lg bg-paper-2 px-2 py-1 text-[11.5px] tabular-nums-strict"
+                    />
+                  </div>
+                </div>
+
+                {activeClip.mediaType === "video" && activeClip.hasAudio && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      ctx.onCommitState((prev) => {
+                        const detached = extractAudioFromVideoClip(prev, activeClip.id);
+                        return detached ?? prev;
+                      }, `分离「${activeClip.label}」原声到 A1`);
+                      ctx.onNotify("已分离视频原声至 A1 音轨");
+                    }}
+                    className="tactile-press flex w-full items-center justify-center gap-1 rounded-xl bg-paper-2 py-1.5 text-[11px] font-medium text-ink hover:text-[#FF7545]"
+                  >
+                    <Layers className="h-3.5 w-3.5" />
+                    分离原声至 A1（方便做 J/L Cut）
+                  </button>
+                )}
+
                 <div className="grid grid-cols-2 gap-2">
                   <div>
                     <label className="mb-1 block text-[11px] text-ink-2">运镜效果</label>
@@ -380,6 +793,89 @@ export function VideoOsTimelineAudioView({
                     className="w-full accent-[#FF7545]"
                   />
                 </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <div className="flex justify-between text-[11px] text-ink-2">
+                      <span>播放倍速</span>
+                      <span className="tabular-nums-strict">{(activeClip.speed || 1).toFixed(2)}×</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0.5}
+                      max={2}
+                      step={0.05}
+                      value={activeClip.speed || 1}
+                      onChange={(e) => updateClip({ speed: Number(e.target.value) })}
+                      className="w-full accent-[#FF7545]"
+                    />
+                  </div>
+                  <div>
+                    <div className="flex justify-between text-[11px] text-ink-2">
+                      <span>饱和度</span>
+                      <span className="tabular-nums-strict">{(activeClip.saturation ?? 1).toFixed(2)}</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={1.8}
+                      step={0.05}
+                      value={activeClip.saturation ?? 1}
+                      onChange={(e) => updateClip({ saturation: Number(e.target.value) })}
+                      className="w-full accent-[#FF7545]"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="mb-0.5 block text-[10.5px] text-ink-2">素材入点 (s)</label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={Math.max(0, activeClip.sourceEnd - 0.5)}
+                      step={0.1}
+                      value={activeClip.sourceStart}
+                      onChange={(e) => {
+                        const v = Math.max(0, Math.min(activeClip.sourceEnd - 0.5, Number(e.target.value) || 0));
+                        updateClip({ sourceStart: v });
+                      }}
+                      className="tactile-input w-full rounded-lg bg-paper-2 px-2 py-1 text-[11.5px] tabular-nums-strict"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-0.5 block text-[10.5px] text-ink-2">素材出点 (s)</label>
+                    <input
+                      type="number"
+                      min={activeClip.sourceStart + 0.5}
+                      max={Math.max(activeClip.sourceDuration || 60, activeClip.sourceEnd + 10)}
+                      step={0.1}
+                      value={activeClip.sourceEnd}
+                      onChange={(e) => {
+                        const v = Math.max(activeClip.sourceStart + 0.5, Number(e.target.value) || activeClip.sourceEnd);
+                        updateClip({ sourceEnd: v });
+                      }}
+                      className="tactile-input w-full rounded-lg bg-paper-2 px-2 py-1 text-[11.5px] tabular-nums-strict"
+                    />
+                  </div>
+                </div>
+
+                {activeClip.mediaType === "video" && activeClip.hasAudio && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      ctx.onCommitState((prev) => {
+                        const detached = extractAudioFromVideoClip(prev, activeClip.id);
+                        return detached ?? prev;
+                      }, `分离「${activeClip.label}」原声到 A1`);
+                      ctx.onNotify("已分离视频原声至 A1 音轨");
+                    }}
+                    className="tactile-press flex w-full items-center justify-center gap-1 rounded-xl bg-paper-2 py-1.5 text-[11px] font-medium text-ink hover:text-[#FF7545]"
+                  >
+                    <Layers className="h-3.5 w-3.5" />
+                    分离原声至 A1（方便做 J/L Cut）
+                  </button>
+                )}
 
                 <div className="grid grid-cols-2 gap-2">
                   <div>
@@ -483,9 +979,19 @@ export function VideoOsTimelineAudioView({
             </button>
 
             <div className="border-t border-black/6 pt-3">
-              <div className="mb-1.5 flex items-center gap-1.5 text-[12px] font-semibold text-ink">
-                <Music2 className="h-3.5 w-3.5 text-[#7959F5]" />
-                一键合成氛围配乐 & 转场音效
+              <div className="mb-1.5 flex items-center justify-between text-[12px] font-semibold text-ink">
+                <span className="flex items-center gap-1.5">
+                  <Music2 className="h-3.5 w-3.5 text-[#7959F5]" />
+                  配乐导入 & 合成音效
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void handleImportExternalBgm()}
+                  className="tactile-press inline-flex items-center gap-1 rounded-lg bg-[#FFF4EE] px-2 py-1 text-[11px] font-medium text-[#D95525]"
+                >
+                  <FileAudio className="h-3 w-3" />
+                  导入 MP3/WAV 配乐
+                </button>
               </div>
               <div className="grid grid-cols-2 gap-1.5">
                 {BGM_PRESETS.map((p) => (
@@ -510,6 +1016,28 @@ export function VideoOsTimelineAudioView({
                     SFX · {p.label}
                   </button>
                 ))}
+              </div>
+            </div>
+
+            <div className="border-t border-black/6 pt-3">
+              <div className="mb-1.5 text-[12px] font-semibold text-ink">实拍视频人声提取 & 静音剔除</div>
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  disabled={audioOpBusy}
+                  onClick={() => void handleTranscribeActiveVideo()}
+                  className="tactile-press rounded-xl bg-[#17191D] py-1.5 text-[11px] font-medium text-white disabled:opacity-50"
+                >
+                  提取视频语音字幕
+                </button>
+                <button
+                  type="button"
+                  disabled={audioOpBusy}
+                  onClick={() => void handleTrimSilencesActiveVideo()}
+                  className="tactile-press rounded-xl bg-paper-2 py-1.5 text-[11px] font-medium text-ink disabled:opacity-50"
+                >
+                  自动删静音气口
+                </button>
               </div>
             </div>
           </section>
