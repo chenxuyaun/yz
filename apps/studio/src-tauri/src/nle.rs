@@ -254,6 +254,14 @@ fn is_image_ext(path: &Path) -> bool {
         })
 }
 
+fn has_image_motion(clip: &NleVideoClipInput) -> bool {
+    clip.media_type == "image"
+        && matches!(
+            clip.motion_preset.as_deref(),
+            Some("zoom_in" | "zoom_out" | "pan_left" | "pan_right")
+        )
+}
+
 pub fn nle_xfade_name(transition: &str) -> Option<&'static str> {
     match transition.trim() {
         "fade" => Some("fade"),
@@ -1035,30 +1043,35 @@ pub fn build_nle_filter_graph(
 
         if is_img {
             let frames = ((out_dur * fps as f64).round() as u32).max(1);
-            let motion_filter = match clip.motion_preset.as_deref().unwrap_or("none") {
-                "zoom_in" => format!(
-                    ",zoompan=z='min(1.16,1+0.16*in/{frames})':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s={width}x{height}:fps={fps}"
-                ),
-                "zoom_out" => format!(
-                    ",zoompan=z='max(1.0,1.16-0.16*in/{frames})':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s={width}x{height}:fps={fps}"
-                ),
-                "pan_left" => format!(
-                    ",zoompan=z='1.12':x='(iw-iw/zoom)*(1-min(1,in/{frames}))':y='ih/2-(ih/zoom/2)':d=1:s={width}x{height}:fps={fps}"
-                ),
-                "pan_right" => format!(
-                    ",zoompan=z='1.12':x='(iw-iw/zoom)*min(1,in/{frames})':y='ih/2-(ih/zoom/2)':d=1:s={width}x{height}:fps={fps}"
-                ),
-                _ => String::new(),
-            };
-            parts.push(format!(
-                "[{input_idx}:v]scale={width}:{height}:force_original_aspect_ratio={ratio_mode}:flags=lanczos,{fit_chain}{motion_filter},setsar=1,fps={fps},format=yuv420p[v{idx}]"
-            ));
+            if has_image_motion(clip) {
+                let motion_filter = match clip.motion_preset.as_deref().unwrap_or("none") {
+                    "zoom_in" => format!(
+                        "zoompan=z='min(1.16,1+0.16*on/{frames})':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames}:s={width}x{height}:fps={fps}"
+                    ),
+                    "zoom_out" => format!(
+                        "zoompan=z='max(1.0,1.16-0.16*on/{frames})':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames}:s={width}x{height}:fps={fps}"
+                    ),
+                    "pan_left" => format!(
+                        "zoompan=z='1.12':x='(iw-iw/zoom)*(1-min(1,on/{frames}))':y='ih/2-(ih/zoom/2)':d={frames}:s={width}x{height}:fps={fps}"
+                    ),
+                    _ => format!(
+                        "zoompan=z='1.12':x='(iw-iw/zoom)*min(1,on/{frames})':y='ih/2-(ih/zoom/2)':d={frames}:s={width}x{height}:fps={fps}"
+                    ),
+                };
+                parts.push(format!(
+                    "[{input_idx}:v]scale={width}:{height}:force_original_aspect_ratio={ratio_mode}:flags=lanczos,{fit_chain},{motion_filter},setsar=1,settb=1/90000,format=yuv420p[v{idx}]"
+                ));
+            } else {
+                parts.push(format!(
+                    "[{input_idx}:v]scale={width}:{height}:force_original_aspect_ratio={ratio_mode}:flags=lanczos,{fit_chain},setsar=1,fps={fps},settb=1/90000,format=yuv420p[v{idx}]"
+                ));
+            }
             parts.push(format!(
                 "anullsrc=channel_layout=stereo:sample_rate=48000,atrim=duration={out_dur:.3}[a{idx}]"
             ));
         } else {
             parts.push(format!(
-                "[{input_idx}:v]trim=start={:.3}:end={:.3},setpts=(PTS-STARTPTS)/{speed:.4},scale={width}:{height}:force_original_aspect_ratio={ratio_mode}:flags=lanczos,{fit_chain},setsar=1,fps={fps},format=yuv420p[v{idx}]",
+                "[{input_idx}:v]trim=start={:.3}:end={:.3},setpts=(PTS-STARTPTS)/{speed:.4},scale={width}:{height}:force_original_aspect_ratio={ratio_mode}:flags=lanczos,{fit_chain},setsar=1,fps={fps},settb=1/90000,format=yuv420p[v{idx}]",
                 clip.source_start.max(0.0),
                 clip.source_end.max(clip.source_start + 0.1),
             ));
@@ -1403,9 +1416,22 @@ pub fn nle_render_video(
     }
     for clip in &req.clips {
         if clip.media_type == "image" {
-            let dur = (clip.source_end - clip.source_start).max(0.2);
-            cmd.args(["-loop", "1", "-t", &format!("{dur:.3}"), "-i"])
+            if has_image_motion(clip) {
+                // 单帧输入直接由 zoompan d={frames} 精确生成所需帧数，避免 image2 默认 25fps 与 xfade 偏移错位
+                cmd.arg("-i").arg(clip.source_path.trim());
+            } else {
+                let dur = (clip.source_end - clip.source_start).max(0.2);
+                cmd.args([
+                    "-framerate",
+                    &fps.to_string(),
+                    "-loop",
+                    "1",
+                    "-t",
+                    &format!("{dur:.3}"),
+                    "-i",
+                ])
                 .arg(clip.source_path.trim());
+            }
         } else {
             cmd.arg("-i").arg(clip.source_path.trim());
         }
@@ -1419,8 +1445,16 @@ pub fn nle_render_video(
     for ov in &req.overlays {
         let dur = ov.duration_sec.max(0.2);
         if ov.media_type == "image" {
-            cmd.args(["-loop", "1", "-t", &format!("{dur:.3}"), "-i"])
-                .arg(ov.source_path.trim());
+            cmd.args([
+                "-framerate",
+                &fps.to_string(),
+                "-loop",
+                "1",
+                "-t",
+                &format!("{dur:.3}"),
+                "-i",
+            ])
+            .arg(ov.source_path.trim());
         } else {
             cmd.args(["-stream_loop", "-1", "-t", &format!("{dur:.3}"), "-i"])
                 .arg(ov.source_path.trim());
@@ -1921,18 +1955,32 @@ mod tests {
         assert!(peaks.iter().all(|v| *v >= 0.08 && *v <= 1.0));
 
         let req = NleRenderRequest {
-            clips: vec![NleVideoClipInput {
-                source_path: bg_img.to_string_lossy().to_string(),
-                media_type: "image".to_owned(),
-                source_start: 0.0,
-                source_end: 2.5,
-                speed: 1.0,
-                volume: 1.0,
-                fit: "contain".to_owned(),
-                motion_preset: Some("zoom_in".to_owned()),
-                transition_after: "none".to_owned(),
-                transition_duration: 0.0,
-            }],
+            clips: vec![
+                NleVideoClipInput {
+                    source_path: bg_img.to_string_lossy().to_string(),
+                    media_type: "image".to_owned(),
+                    source_start: 0.0,
+                    source_end: 2.5,
+                    speed: 1.0,
+                    volume: 1.0,
+                    fit: "contain".to_owned(),
+                    motion_preset: Some("zoom_in".to_owned()),
+                    transition_after: "slide".to_owned(),
+                    transition_duration: 0.4,
+                },
+                NleVideoClipInput {
+                    source_path: bg_img.to_string_lossy().to_string(),
+                    media_type: "image".to_owned(),
+                    source_start: 0.0,
+                    source_end: 2.0,
+                    speed: 1.0,
+                    volume: 1.0,
+                    fit: "contain".to_owned(),
+                    motion_preset: None,
+                    transition_after: "none".to_owned(),
+                    transition_duration: 0.0,
+                },
+            ],
             subtitles: vec![],
             subtitle_mode: "none".to_owned(),
             subtitle_preset: "xhs".to_owned(),
@@ -1941,7 +1989,7 @@ mod tests {
                 source_path: bgm.source_path,
                 timeline_start: 0.0,
                 source_start: 0.0,
-                source_end: 2.5,
+                source_end: 4.1,
                 volume: 0.4,
                 fade_in: 0.1,
                 fade_out: 0.2,
@@ -1966,7 +2014,18 @@ mod tests {
         assert!(result.verified);
         assert_eq!(result.width, 720);
         assert_eq!(result.height, 1280);
-        assert!((result.actual_duration_sec - 2.5).abs() < 0.35, "got {}", result.actual_duration_sec);
+        assert!((result.actual_duration_sec - 4.1).abs() < 0.35, "got {}", result.actual_duration_sec);
+        let ffprobe = ffprobe_path().expect("ffprobe available");
+        let v_out = run_hidden_cmd(&ffprobe)
+            .args([
+                "-v", "error", "-select_streams", "v:0",
+                "-show_entries", "stream=duration", "-of", "csv=p=0",
+            ])
+            .arg(&result.output_path)
+            .output()
+            .unwrap();
+        let v_dur: f64 = String::from_utf8_lossy(&v_out.stdout).trim().parse().unwrap_or(0.0);
+        assert!((v_dur - 4.1).abs() < 0.35, "video stream truncated! got {v_dur}s");
         assert!(tmp.join("nle.log").is_file());
 
         let _ = std::fs::remove_dir_all(&tmp);
