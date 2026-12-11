@@ -72,6 +72,7 @@ const QUICK_DIRECTOR_PROMPTS = [
 const FRAMING_OPTIONS = ["远景", "全景", "中景", "近景", "特写"];
 const LENS_OPTIONS = ["24mm", "35mm", "50mm", "85mm"];
 const DEPTH_OPTIONS = ["浅景深 f/1.8", "均衡 f/2.8", "深景深 f/5.6"];
+const nowEpochMs = () => Date.now();
 
 export function VideoOsDirectorView({
   ctx,
@@ -122,7 +123,7 @@ export function VideoOsDirectorView({
       id: makeNleId("msg"),
       role: "user",
       text: clean,
-      createdAt: Date.now(),
+      createdAt: nowEpochMs(),
     };
     setMessages((prev) => [...prev, userMsg]);
     setPromptInput("");
@@ -158,7 +159,7 @@ export function VideoOsDirectorView({
           impacts: res.impacts,
           undoSnapshot: res.undoSnapshot,
           usedFallback: res.usedFallback,
-          createdAt: Date.now(),
+          createdAt: nowEpochMs(),
         },
       ]);
       ctx.onNotify("AI 导演已完成时间线调度并同步全局状态");

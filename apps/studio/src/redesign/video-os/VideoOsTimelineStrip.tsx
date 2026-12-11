@@ -23,6 +23,7 @@ import {
   Unlock,
 } from "lucide-react";
 import { saiosAssetUrl } from "../../saios/saios-api";
+import { resolveProjectBeatMarkers } from "../nle/nle-beat-sync";
 import {
   computeTotalProjectDuration,
   computeV1TimelineLayout,
@@ -31,20 +32,36 @@ import {
 } from "../nle/nle-engine";
 import type { NleProjectState } from "../nle/nle-types";
 
-export function VideoOsWaveform({ seed, color }: { seed: number; color: string }) {
+export function VideoOsWaveform({
+  seed,
+  color,
+  peaks,
+}: {
+  seed: number;
+  color: string;
+  peaks?: readonly number[];
+}) {
   const count = 90;
+  const hasRealPeaks = Array.isArray(peaks) && peaks.length >= 4;
   return (
     <svg
       viewBox={`0 0 ${count * 4} 22`}
       preserveAspectRatio="none"
       aria-hidden="true"
-      className="pointer-events-none h-full w-full opacity-75"
+      className="pointer-events-none h-full w-full opacity-80"
     >
       <path d={`M0 11 H${count * 4}`} stroke={color} strokeOpacity="0.35" />
       {Array.from({ length: count }, (_, i) => {
-        const env = 0.28 + 0.38 * Math.abs(Math.sin(i * 0.14 + seed));
-        const jit = 0.35 + 0.65 * Math.abs(Math.sin(i * 1.93 + seed * 2));
-        const h = Math.max(2, Math.min(18, env * jit * 18));
+        let amp: number;
+        if (hasRealPeaks) {
+          const idx = Math.min(peaks.length - 1, Math.floor((i / count) * peaks.length));
+          amp = Math.min(1, Math.max(0.08, peaks[idx] ?? 0.15));
+        } else {
+          const env = 0.28 + 0.38 * Math.abs(Math.sin(i * 0.14 + seed));
+          const jit = 0.35 + 0.65 * Math.abs(Math.sin(i * 1.93 + seed * 2));
+          amp = env * jit;
+        }
+        const h = Math.max(2, Math.min(18, amp * 18));
         return (
           <rect
             key={i}
@@ -105,6 +122,7 @@ export function VideoOsTimelineStrip({
   const meta = ensureVideoOsMeta(state);
   const { slots } = computeV1TimelineLayout(state.videoTrack);
   const totalDur = Math.max(0.1, computeTotalProjectDuration(state));
+  const beatMarkers = resolveProjectBeatMarkers(state);
   const playheadLeftPct = Math.min(100, Math.max(0, (currentTime / totalDur) * 100));
   const v1Locked = Boolean(meta.lockedTracks["v1"]);
 
@@ -188,7 +206,10 @@ export function VideoOsTimelineStrip({
         </div>
 
         <div className="flex items-center gap-2.5 text-[11px] text-ink-3">
-          <span>可拖拽 V1 镜头调整顺序 · {state.videoTrack.length} 镜</span>
+          <span>
+            可拖拽 V1 镜头调顺序 · {state.videoTrack.length} 镜
+            {beatMarkers.length > 0 ? ` · ${beatMarkers.length} 鼓点` : ""}
+          </span>
           {mode === "full" && (
             <div className="flex items-center gap-1.5">
               <span>缩放</span>
@@ -272,6 +293,14 @@ export function VideoOsTimelineStrip({
             >
               {Array.from({ length: 7 }, (_, i) => (
                 <span key={i}>{formatNleTimecode((totalDur * i) / 6)}</span>
+              ))}
+              {beatMarkers.map((b, i) => (
+                <span
+                  key={i}
+                  style={{ left: `${Math.min(99, (b / totalDur) * 100)}%` }}
+                  title={`鼓点 ${formatNleTimecode(b)}`}
+                  className="pointer-events-none absolute bottom-0 h-2 w-[2px] rounded-t bg-[#7959F5]"
+                />
               ))}
             </div>
 
@@ -441,7 +470,14 @@ export function VideoOsTimelineStrip({
               return (
                 <div key={tr.key} className={rowClass}>
                   <div className="relative h-6 w-full overflow-hidden rounded-lg bg-white/85 pr-20 pl-1">
-                    <VideoOsWaveform seed={seed} color={waveColor} />
+                    <VideoOsWaveform seed={seed} color={waveColor} peaks={rowClips[0]?.waveformPeaks} />
+                    {beatMarkers.map((b, bi) => (
+                      <span
+                        key={bi}
+                        style={{ left: `${Math.min(99, (b / totalDur) * 100)}%` }}
+                        className="pointer-events-none absolute top-0 bottom-0 w-px bg-[#FF7545]/25"
+                      />
+                    ))}
                     {rowClips.map((ac) => {
                       const leftPct = Math.min(98, Math.max(0, (ac.timelineStart / totalDur) * 100));
                       const widthPct = Math.max(

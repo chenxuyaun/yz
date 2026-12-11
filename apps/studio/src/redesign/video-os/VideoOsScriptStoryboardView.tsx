@@ -18,6 +18,8 @@ import {
 } from "lucide-react";
 import { chatComplete } from "../../lib/api-chat";
 import { saiosAssetUrl } from "../../saios/saios-api";
+import { importNleMediaFile } from "../nle/nle-api";
+import { generateShotImageViaJobs } from "../nle/nle-auto-producer";
 import {
   computeTotalProjectDuration,
   computeV1TimelineLayout,
@@ -25,6 +27,7 @@ import {
   ensureVideoOsMeta,
   formatNleTimecode,
   makeNleId,
+  recommendedFitForAsset,
 } from "../nle/nle-engine";
 import { TACTILE_SPRING } from "../utils/tactile-motion";
 import type { VideoOsViewContext } from "./video-os-types";
@@ -44,9 +47,70 @@ export function VideoOsScriptStoryboardView({ ctx, viewMode }: Props) {
   const totalDur = computeTotalProjectDuration(state);
 
   const [rewriting, setRewriting] = useState(false);
+  const [batchFilling, setBatchFilling] = useState(false);
+  const [batchProgressText, setBatchProgressText] = useState("");
   const [innerTab, setInnerTab] = useState<"scenes" | "arcs">(
     "scenes",
   );
+
+  const handleBatchFillScenesToV1 = async () => {
+    if (batchFilling || scenes.length === 0) return;
+    setBatchFilling(true);
+    let added = 0;
+    try {
+      for (let i = 0; i < scenes.length; i++) {
+        const sc = scenes[i];
+        setBatchProgressText(`正在补齐第 ${i + 1}/${scenes.length} 幕：${sc.title}`);
+        const prompt = `${meta.visualStyle || "Japanese anime romance aesthetic"}, ${sc.title}, ${sc.goal}, ${sc.mood}, cinematic lighting, high quality, no text, no watermark`;
+        const res = await generateShotImageViaJobs(prompt, state.ratio);
+        if (!res.ok || !res.path) {
+          ctx.onError(res.error || `第 ${i + 1} 幕生成未就绪，已停止批量补齐`);
+          break;
+        }
+        const asset = await importNleMediaFile(res.path);
+        ctx.onCommitState((prev) => {
+          const exists = prev.assets.some((x) => x.sourcePath === asset.sourcePath);
+          const nextAssets = exists ? prev.assets : [...prev.assets, asset];
+          return {
+            ...prev,
+            assets: nextAssets,
+            videoTrack: [
+              ...prev.videoTrack,
+              {
+                id: makeNleId("vclip"),
+                assetId: asset.id,
+                sourcePath: asset.sourcePath,
+                mediaType: "image",
+                label: sc.title,
+                sceneIndex: i,
+                sourceStart: 0,
+                sourceEnd: 2.5,
+                sourceDuration: 2.5,
+                speed: 1,
+                volume: 0,
+                fit: recommendedFitForAsset(prev.ratio, asset.width, asset.height),
+                motionPreset: i % 2 === 0 ? "zoom_in" : "zoom_out",
+                colorPreset: meta.projectType?.includes("动漫") ? "vivid" : "none",
+                transitionAfter: i === scenes.length - 1 ? "none" : i % 2 === 0 ? "flash" : "dissolve",
+                transitionDuration: 0.35,
+                hasAudio: false,
+                thumbs: [asset.sourcePath],
+              },
+            ],
+          };
+        }, `批量补齐分镜「${sc.title}」`);
+        added += 1;
+      }
+      if (added > 0) {
+        ctx.onNotify(`已按剧本批量生成并排入 ${added} 个分镜镜头`);
+      }
+    } catch (err) {
+      ctx.onError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBatchFilling(false);
+      setBatchProgressText("");
+    }
+  };
 
   const scriptLines = (activeScene?.scriptText || "").split("\n");
 
@@ -439,7 +503,20 @@ ${activeScene.scriptText}`,
                 全片视觉故事板（共 {slots.length} 镜）
               </span>
             </div>
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                disabled={batchFilling}
+                onClick={() => void handleBatchFillScenesToV1()}
+                className="tactile-press flex items-center gap-1 rounded-xl bg-[#7959F5] px-3 py-1.5 text-[12px] font-semibold text-white disabled:opacity-50"
+              >
+                {batchFilling ? (
+                  <LoaderCircle className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Wand2 className="h-3.5 w-3.5" />
+                )}
+                {batchFilling ? batchProgressText || "批量生成中..." : "按分场剧本批量补齐画面"}
+              </button>
               <button
                 type="button"
                 onClick={() => ctx.onNavigate("generate")}

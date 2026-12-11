@@ -28,11 +28,16 @@ import {
   transcribeAutoCutMedia,
 } from "../autocut/autocut-api";
 import {
+  extractNleAudioPeaks,
   generateNleBgmPreset,
   importNleMediaFile,
   narrateNleTts,
   pickNleMediaFiles,
 } from "../nle/nle-api";
+import {
+  detectBeatTimestampsFromPeaks,
+  snapV1AndOverlaysToBeats,
+} from "../nle/nle-beat-sync";
 import {
   computeV1TimelineLayout,
   createTextOverlayClip,
@@ -277,6 +282,47 @@ export function VideoOsTimelineAudioView({
       }),
       note,
     );
+  };
+
+  const handleBeatSyncTimeline = async () => {
+    const leadClip = state.bgmTrack[0] ?? state.voiceoverTrack[0];
+    if (!leadClip) {
+      ctx.onError("请先在配乐或口播轨道导入/生成音频后再执行鼓点卡点");
+      return;
+    }
+    setAudioOpBusy(true);
+    try {
+      let peaks = leadClip.waveformPeaks ?? [];
+      if (peaks.length < 8) {
+        peaks = await extractNleAudioPeaks(leadClip.sourcePath, 96);
+      }
+      const clipSpan = Math.max(1, leadClip.sourceEnd - leadClip.sourceStart);
+      const beats = detectBeatTimestampsFromPeaks(peaks, clipSpan, { minGapSec: 0.55 });
+      if (beats.length === 0) {
+        ctx.onError("未能识别到足够鼓点，请确认音频包含有效节奏");
+        return;
+      }
+      const absBeats = beats.map((b) => leadClip.timelineStart + b);
+      ctx.onCommitState((prev) => {
+        const synced = snapV1AndOverlaysToBeats(prev, absBeats, { fastCutFlash: true });
+        return {
+          ...synced.nextState,
+          bgmTrack: synced.nextState.bgmTrack.map((c) =>
+            c.id === leadClip.id ? { ...c, waveformPeaks: peaks } : c,
+          ),
+          voiceoverTrack: synced.nextState.voiceoverTrack.map((c) =>
+            c.id === leadClip.id ? { ...c, waveformPeaks: peaks } : c,
+          ),
+        };
+      }, `音乐鼓点卡点 (${beats.length} 拍)`);
+      ctx.onNotify(
+        `已识别 ${beats.length} 个强鼓点并完成 V1 镜头快切（flash/zoom）与 V2 花字节拍对齐`,
+      );
+    } catch (err) {
+      ctx.onError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setAudioOpBusy(false);
+    }
   };
 
   const handleSynthesizeTts = async () => {
@@ -635,6 +681,58 @@ export function VideoOsTimelineAudioView({
                             />
                           </label>
                         </div>
+                        {ov.mediaType === "text" && (
+                          <div className="flex flex-wrap items-center justify-between gap-1 pt-0.5 text-[10px]">
+                            <div className="flex items-center gap-1">
+                              <span className="text-ink-3">底色:</span>
+                              {["#17191D", "#FF7545", "#7959F5", "#FBF9F5"].map((bg) => (
+                                <button
+                                  key={bg}
+                                  type="button"
+                                  title={`切换底色 ${bg}`}
+                                  onClick={() =>
+                                    ctx.onCommitState((prev) => ({
+                                      ...prev,
+                                      overlayTrack: (prev.overlayTrack ?? []).map((x) =>
+                                        x.id === ov.id
+                                          ? {
+                                              ...x,
+                                              bgColor: bg,
+                                              textColor: bg === "#FBF9F5" ? "#17191D" : "#FFFFFF",
+                                            }
+                                          : x,
+                                      ),
+                                    }))
+                                  }
+                                  style={{ backgroundColor: bg }}
+                                  className={`h-3.5 w-3.5 rounded-full ring-1 ${
+                                    ov.bgColor === bg ? "ring-[#FF7545] scale-110" : "ring-black/20"
+                                  }`}
+                                />
+                              ))}
+                            </div>
+                            <label className="flex items-center gap-1 text-ink-3">
+                              <span>大小</span>
+                              <input
+                                type="range"
+                                min={0.4}
+                                max={1.3}
+                                step={0.05}
+                                value={ov.scale}
+                                onChange={(e) => {
+                                  const sc = Number(e.target.value);
+                                  ctx.onCommitState((prev) => ({
+                                    ...prev,
+                                    overlayTrack: (prev.overlayTrack ?? []).map((x) =>
+                                      x.id === ov.id ? { ...x, scale: sc } : x,
+                                    ),
+                                  }));
+                                }}
+                                className="w-16 accent-[#7959F5]"
+                              />
+                            </label>
+                          </div>
+                        )}
                       </div>
                     ))
                   )}
@@ -1044,9 +1142,20 @@ export function VideoOsTimelineAudioView({
 
           {/* 右：音轨卡片调控 */}
           <section className="tactile-card flex flex-col gap-3 rounded-[20px] bg-white p-4 lg:col-span-7">
-            <h3 className="text-[13px] font-semibold text-ink">
-              工程音轨与闪避调控（口播 {state.voiceoverTrack.length} 段 · 配乐/音效 {state.bgmTrack.length} 段）
-            </h3>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-[13px] font-semibold text-ink">
+                工程音轨与闪避调控（口播 {state.voiceoverTrack.length} 段 · 配乐/音效 {state.bgmTrack.length} 段）
+              </h3>
+              <button
+                type="button"
+                disabled={audioOpBusy || (state.bgmTrack.length === 0 && state.voiceoverTrack.length === 0)}
+                onClick={() => void handleBeatSyncTimeline()}
+                className="tactile-press inline-flex items-center gap-1 rounded-xl bg-[#7959F5] px-3 py-1.5 text-[11.5px] font-semibold text-white disabled:opacity-45"
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                按音乐鼓点卡点排镜
+              </button>
+            </div>
             <div className="max-h-[310px] space-y-2 overflow-y-auto pr-1">
               {[
                 ...state.voiceoverTrack.map((c) => ({ track: "voiceoverTrack" as const, tag: "对白 A1", color: "#34d399", clip: c })),
@@ -1104,7 +1213,7 @@ export function VideoOsTimelineAudioView({
                     </div>
 
                     <div className="mt-2 h-6 overflow-hidden rounded-lg bg-white px-1 ring-1 ring-black/5">
-                      <VideoOsWaveform seed={idx + 1} color={color} />
+                      <VideoOsWaveform seed={idx + 1} color={color} peaks={clip.waveformPeaks} />
                     </div>
 
                     <div className="mt-2 flex flex-wrap items-center gap-4 text-[11px]">

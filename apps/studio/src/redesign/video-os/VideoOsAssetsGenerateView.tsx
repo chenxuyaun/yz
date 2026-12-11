@@ -715,25 +715,38 @@ export function VideoOsAssetsGenerateView({ ctx, viewMode }: Props) {
                     </button>
                   )}
                   {selectedAsset.mediaType !== "audio" && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setRefAssetIds((prev) =>
-                          prev.includes(selectedAsset.id)
-                            ? prev.filter((x) => x !== selectedAsset.id)
-                            : [...prev, selectedAsset.id],
-                        );
-                      }}
-                      className={`tactile-press w-full rounded-xl py-1.5 text-[11.5px] font-medium ring-1 ${
-                        refAssetIds.includes(selectedAsset.id)
-                          ? "bg-[#FFF4EE] text-[#D95525] ring-[#FF7545]/35"
-                          : "bg-paper-2 text-ink-2 ring-black/6"
-                      }`}
-                    >
-                      {refAssetIds.includes(selectedAsset.id)
-                        ? "✓ 已作为生成参考图锚定"
-                        : "+ 设为镜头生成参考图"}
-                    </button>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRefAssetIds((prev) =>
+                            prev.includes(selectedAsset.id)
+                              ? prev.filter((x) => x !== selectedAsset.id)
+                              : [...prev, selectedAsset.id],
+                          );
+                        }}
+                        className={`tactile-press rounded-xl py-1.5 text-[11px] font-medium ring-1 ${
+                          refAssetIds.includes(selectedAsset.id)
+                            ? "bg-[#FFF4EE] text-[#D95525] ring-[#FF7545]/35"
+                            : "bg-paper-2 text-ink-2 ring-black/6"
+                        }`}
+                      >
+                        {refAssetIds.includes(selectedAsset.id) ? "✓ 已设参考图" : "+ 设为参考图"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          ctx.onCommitState(
+                            (prev) => appendAssetToState(prev, selectedAsset, "overlay"),
+                            `将「${selectedAsset.name}」作为 V2 贴片`,
+                          );
+                          ctx.onNotify(`已加入 V2 画中画/贴片轨`);
+                        }}
+                        className="tactile-press rounded-xl bg-paper-2 py-1.5 text-[11px] font-medium text-ink ring-1 ring-black/6 hover:text-[#7959F5]"
+                      >
+                        + 作为 V2 贴片/画中画
+                      </button>
+                    </div>
                   )}
                   <div className="flex gap-2">
                     <button
