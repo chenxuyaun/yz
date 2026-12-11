@@ -14,9 +14,12 @@ import {
 import { formatBytes } from "../../saios/saios-api";
 import { formatNleTimecode } from "./nle-engine";
 import {
+  NLE_MOTION_PRESETS,
   NLE_SUBTITLE_PRESETS,
   NLE_TRANSITIONS,
   type NleAudioClip,
+  type NleMotionPreset,
+  type NleOverlayClip,
   type NleProjectState,
   type NleRatio,
   type NleSelection,
@@ -49,6 +52,7 @@ interface Props {
     patch: Partial<Pick<NleProjectState, "ratio" | "fps" | "subtitleMode" | "subtitlePreset">>,
   ) => void;
   onUpdateVideoClip: (id: string, patch: Partial<NleVideoClip>) => void;
+  onUpdateOverlayClip: (id: string, patch: Partial<NleOverlayClip>) => void;
   onUpdateAudioClip: (kind: "voiceover" | "bgm", id: string, patch: Partial<NleAudioClip>) => void;
   onUpdateSubtitleCue: (id: string, patch: Partial<NleSubtitleCue>) => void;
   onDeleteSelected: () => void;
@@ -62,6 +66,7 @@ export function NleInspectorPanel({
   onClearSelection,
   onUpdateProjectSettings,
   onUpdateVideoClip,
+  onUpdateOverlayClip,
   onUpdateAudioClip,
   onUpdateSubtitleCue,
   onDeleteSelected,
@@ -71,6 +76,10 @@ export function NleInspectorPanel({
   const selectedVideo =
     selection?.kind === "video"
       ? state.videoTrack.find((c) => c.id === selection.id) ?? null
+      : null;
+  const selectedOverlay =
+    selection?.kind === "overlay"
+      ? (state.overlayTrack ?? []).find((o) => o.id === selection.id) ?? null
       : null;
   const selectedAudio =
     selection?.kind === "voiceover"
@@ -91,13 +100,15 @@ export function NleInspectorPanel({
           <span>
             {selectedVideo
               ? "视频片段属性"
-              : selectedAudio
-                ? selection?.kind === "bgm"
-                  ? "BGM 配乐属性"
-                  : "口播音频属性"
-                : selectedCue
-                  ? "字幕片段属性"
-                  : "工程输出与样式"}
+              : selectedOverlay
+                ? "V2 贴纸 / 画中画属性"
+                : selectedAudio
+                  ? selection?.kind === "bgm"
+                    ? "BGM 配乐属性"
+                    : "口播音频属性"
+                  : selectedCue
+                    ? "字幕片段属性"
+                    : "工程输出与样式"}
           </span>
         </div>
         {selection && (
@@ -241,6 +252,32 @@ export function NleInspectorPanel({
               </div>
             </div>
 
+            {selectedVideo.mediaType === "image" && (
+              <div className="space-y-1.5 rounded-2xl bg-paper-2 p-2.5">
+                <span className="text-ink-2">静态图动态运镜</span>
+                <div className="grid grid-cols-3 gap-1">
+                  {NLE_MOTION_PRESETS.map((mp) => (
+                    <button
+                      key={mp.value}
+                      type="button"
+                      onClick={() =>
+                        onUpdateVideoClip(selectedVideo.id, {
+                          motionPreset: mp.value as NleMotionPreset,
+                        })
+                      }
+                      className={`tactile-press rounded-lg py-1 text-[10.5px] ${
+                        (selectedVideo.motionPreset ?? "none") === mp.value
+                          ? "bg-[#17191D] font-medium text-white"
+                          : "bg-white text-ink-2 hover:text-ink"
+                      }`}
+                    >
+                      {mp.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
             <div className="space-y-1.5 rounded-2xl bg-paper-2 p-2.5">
               <div className="flex items-center justify-between text-ink-2">
                 <span>片尾转场（衔接下一镜）</span>
@@ -294,6 +331,133 @@ export function NleInspectorPanel({
             >
               <Trash2 className="h-3.5 w-3.5" aria-hidden />
               波纹删除此镜头
+            </button>
+          </div>
+        )}
+
+        {/* 情况 1.5：选中 V2 贴纸 / 画中画叠加层 */}
+        {selectedOverlay && (
+          <div className="space-y-3">
+            <div className="rounded-2xl bg-paper-2 p-2.5">
+              <div className="truncate font-medium text-ink">{selectedOverlay.label}</div>
+              <div className="mt-0.5 text-[10.5px] text-ink-3">
+                可在中央监视器画面内直接拖动调整位置
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <label className="space-y-1">
+                <span className="text-ink-3">轨起点 (s)</span>
+                <input
+                  type="number"
+                  step="0.1"
+                  min="0"
+                  value={Number(selectedOverlay.timelineStart.toFixed(2))}
+                  onChange={(e) => {
+                    const v = Number(e.target.value);
+                    if (Number.isFinite(v) && v >= 0) {
+                      onUpdateOverlayClip(selectedOverlay.id, { timelineStart: v });
+                    }
+                  }}
+                  className="tactile-input w-full rounded-xl bg-paper-2 px-2.5 py-1.5 font-mono text-ink tabular-nums-strict"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="text-ink-3">显示时长 (s)</span>
+                <input
+                  type="number"
+                  step="0.1"
+                  min="0.2"
+                  value={Number(selectedOverlay.durationSec.toFixed(2))}
+                  onChange={(e) => {
+                    const v = Number(e.target.value);
+                    if (Number.isFinite(v) && v >= 0.2) {
+                      onUpdateOverlayClip(selectedOverlay.id, { durationSec: v });
+                    }
+                  }}
+                  className="tactile-input w-full rounded-xl bg-paper-2 px-2.5 py-1.5 font-mono text-ink tabular-nums-strict"
+                />
+              </label>
+            </div>
+
+            <label className="block space-y-1">
+              <div className="flex justify-between text-ink-2">
+                <span>窗口大小（相对画宽）</span>
+                <span className="font-mono tabular-nums-strict">
+                  {Math.round(selectedOverlay.scale * 100)}%
+                </span>
+              </div>
+              <input
+                type="range"
+                min="0.1"
+                max="0.95"
+                step="0.02"
+                value={selectedOverlay.scale}
+                onChange={(e) =>
+                  onUpdateOverlayClip(selectedOverlay.id, { scale: Number(e.target.value) })
+                }
+                className="w-full accent-[#17191D]"
+              />
+            </label>
+
+            <label className="block space-y-1">
+              <div className="flex justify-between text-ink-2">
+                <span>不透明度</span>
+                <span className="font-mono tabular-nums-strict">
+                  {Math.round(selectedOverlay.opacity * 100)}%
+                </span>
+              </div>
+              <input
+                type="range"
+                min="0.1"
+                max="1"
+                step="0.05"
+                value={selectedOverlay.opacity}
+                onChange={(e) =>
+                  onUpdateOverlayClip(selectedOverlay.id, { opacity: Number(e.target.value) })
+                }
+                className="w-full accent-[#FF7545]"
+              />
+            </label>
+
+            <div className="grid grid-cols-2 gap-2">
+              <label className="space-y-1">
+                <span className="text-ink-3">水平 X ({Math.round(selectedOverlay.x * 100)}%)</span>
+                <input
+                  type="range"
+                  min="0.05"
+                  max="0.95"
+                  step="0.02"
+                  value={selectedOverlay.x}
+                  onChange={(e) =>
+                    onUpdateOverlayClip(selectedOverlay.id, { x: Number(e.target.value) })
+                  }
+                  className="w-full accent-[#17191D]"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="text-ink-3">垂直 Y ({Math.round(selectedOverlay.y * 100)}%)</span>
+                <input
+                  type="range"
+                  min="0.05"
+                  max="0.95"
+                  step="0.02"
+                  value={selectedOverlay.y}
+                  onChange={(e) =>
+                    onUpdateOverlayClip(selectedOverlay.id, { y: Number(e.target.value) })
+                  }
+                  className="w-full accent-[#17191D]"
+                />
+              </label>
+            </div>
+
+            <button
+              type="button"
+              onClick={onDeleteSelected}
+              className="tactile-press flex w-full items-center justify-center gap-1 rounded-xl bg-cinnabar/10 py-2 text-[11.5px] font-medium text-cinnabar hover:bg-cinnabar/15"
+            >
+              <Trash2 className="h-3.5 w-3.5" aria-hidden />
+              删除此叠加层
             </button>
           </div>
         )}

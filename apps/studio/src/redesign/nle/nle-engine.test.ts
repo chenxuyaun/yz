@@ -3,9 +3,12 @@ import { createEmptyAutoCutState } from "../../core/video/autocut-engine";
 import { buildFallbackAiDirectorPlan, planAiDirectorAssembly } from "./nle-api";
 import {
   appendAssetToState,
+  applyNleSnapshot,
+  computeTotalProjectDuration,
   computeV1TimelineLayout,
   createEmptyNleProject,
   hydrateNleProjectFromVideoRecord,
+  pushNleHistory,
   resolveCompositeFrameAt,
   rippleDeleteTimelineRange,
   rippleDeleteV1Clip,
@@ -181,5 +184,31 @@ describe("nle-engine multi-track & transcript-coupled editing", () => {
     expect(llmPlan.usedFallback).toBe(false);
     expect(llmPlan.clips[0].sourceStart).toBe(2);
     expect(llmPlan.clips[0].sourceEnd).toBe(5.5);
+  });
+
+  it("supports V2 overlay track append, duration calculation, and undo snapshot restoration", () => {
+    let st = createEmptyNleProject("画中画工程");
+    let history = { past: [], future: [] } as ReturnType<typeof pushNleHistory>;
+    history = pushNleHistory(history, st);
+    st = appendAssetToState(
+      st,
+      {
+        id: "sticker-1",
+        name: "badge.png",
+        sourcePath: "C:/cards/badge.png",
+        mediaType: "image",
+        durationSec: 4,
+        hasAudio: false,
+        thumbs: ["C:/cards/badge.png"],
+        addedAt: 1,
+      },
+      "overlay",
+    );
+    expect(st.overlayTrack).toHaveLength(1);
+    expect(st.overlayTrack[0].x).toBeCloseTo(0.72, 2);
+    expect(computeTotalProjectDuration(st)).toBe(4);
+
+    const restored = applyNleSnapshot(st, history.past[0]);
+    expect(restored.overlayTrack).toHaveLength(0);
   });
 });

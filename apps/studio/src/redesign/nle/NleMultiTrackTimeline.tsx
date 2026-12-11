@@ -8,6 +8,7 @@ import {
   ArrowRight,
   Captions,
   Film,
+  Layers,
   Magnet,
   Mic,
   Music2,
@@ -27,11 +28,44 @@ import {
 import {
   NLE_TRANSITIONS,
   type NleAudioClip,
+  type NleOverlayClip,
   type NleProjectState,
   type NleSelection,
   type NleSubtitleCue,
   type NleVideoClip,
 } from "./nle-types";
+
+function WaveformBars({ peaks }: { peaks?: number[] }) {
+  if (!peaks || peaks.length === 0) return null;
+  const step = Math.max(1, Math.floor(peaks.length / 56));
+  const bars: number[] = [];
+  for (let i = 0; i < peaks.length; i += step) {
+    bars.push(peaks[i]);
+  }
+  return (
+    <svg
+      viewBox={`0 0 ${bars.length * 3} 24`}
+      preserveAspectRatio="none"
+      aria-hidden="true"
+      className="pointer-events-none absolute inset-x-1 inset-y-1 h-[calc(100%-8px)] w-[calc(100%-8px)] opacity-35"
+    >
+      {bars.map((amp, idx) => {
+        const h = Math.max(2, Math.min(22, amp * 22));
+        return (
+          <rect
+            key={idx}
+            x={idx * 3 + 0.5}
+            y={(24 - h) / 2}
+            width={1.8}
+            height={h}
+            rx={0.8}
+            fill="currentColor"
+          />
+        );
+      })}
+    </svg>
+  );
+}
 
 interface Props {
   state: NleProjectState;
@@ -50,6 +84,7 @@ interface Props {
   onReorderV1: (fromIdx: number, toIdx: number) => void;
   onBeginDragHistory: () => void;
   onPreviewUpdateVideo: (id: string, patch: Partial<NleVideoClip>) => void;
+  onPreviewUpdateOverlay: (id: string, patch: Partial<NleOverlayClip>) => void;
   onPreviewUpdateAudio: (kind: "voiceover" | "bgm", id: string, patch: Partial<NleAudioClip>) => void;
   onPreviewUpdateSubtitle: (id: string, patch: Partial<NleSubtitleCue>) => void;
 }
@@ -64,6 +99,13 @@ type DragSession =
       initEnd: number;
       maxDur: number;
       isImg: boolean;
+    }
+  | {
+      kind: "overlay-move" | "overlay-trim-right";
+      id: string;
+      startX: number;
+      initTimelineStart: number;
+      initDuration: number;
     }
   | {
       kind: "audio-move" | "audio-trim-right";
@@ -100,6 +142,7 @@ export function NleMultiTrackTimeline({
   onReorderV1,
   onBeginDragHistory,
   onPreviewUpdateVideo,
+  onPreviewUpdateOverlay,
   onPreviewUpdateAudio,
   onPreviewUpdateSubtitle,
 }: Props) {
@@ -163,6 +206,16 @@ export function NleMultiTrackTimeline({
         onPreviewUpdateVideo(drag.id, {
           sourceEnd: Math.round(nextEnd * 100) / 100,
         });
+      } else if (drag.kind === "overlay-move") {
+        const rawStart = Math.max(0, drag.initTimelineStart + deltaSec);
+        const res = snapEnabled
+          ? snapTimeToTargets(rawStart, snapTargets, 0.16)
+          : { snappedSec: rawStart, guideSec: null };
+        setSnapGuideSec(res.guideSec);
+        onPreviewUpdateOverlay(drag.id, { timelineStart: res.snappedSec });
+      } else if (drag.kind === "overlay-trim-right") {
+        const nextDur = Math.max(0.3, drag.initDuration + deltaSec);
+        onPreviewUpdateOverlay(drag.id, { durationSec: Math.round(nextDur * 100) / 100 });
       } else if (drag.kind === "audio-move") {
         const rawStart = Math.max(0, drag.initTimelineStart + deltaSec);
         const res = snapEnabled
@@ -219,7 +272,7 @@ export function NleMultiTrackTimeline({
   }
 
   return (
-    <section className="tactile-card flex h-[288px] shrink-0 flex-col overflow-hidden rounded-[20px]">
+    <section className="tactile-card flex h-[304px] shrink-0 flex-col overflow-hidden rounded-[20px]">
       {/* 1. 时间线工具条 */}
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-black/6 bg-paper/70 px-3.5 py-2">
         <div className="flex items-center gap-1.5">
@@ -303,28 +356,32 @@ export function NleMultiTrackTimeline({
       <div className="flex min-h-0 flex-1 overflow-hidden">
         {/* 固定轨道头栏 */}
         <div className="flex w-[86px] shrink-0 flex-col border-r border-black/6 bg-paper-2/85 text-[10.5px] font-medium text-ink-2">
-          <div className="flex h-7 items-center justify-center border-b border-black/6 text-[10px] text-ink-3">
+          <div className="flex h-6 items-center justify-center border-b border-black/6 text-[10px] text-ink-3">
             时间轴
           </div>
-          <div className="flex h-[52px] items-center gap-1.5 border-b border-black/5 px-2.5">
+          <div className="flex h-[46px] items-center gap-1.5 border-b border-black/5 px-2.5">
             <Captions className="h-3.5 w-3.5 text-indigo-ink" aria-hidden />
             <span>T1 字幕</span>
           </div>
-          <div className="flex h-[74px] items-center gap-1.5 border-b border-black/5 px-2.5 text-ink">
+          <div className="flex h-[38px] items-center gap-1.5 border-b border-black/5 px-2.5">
+            <Layers className="h-3.5 w-3.5 text-cinnabar" aria-hidden />
+            <span>V2 叠加</span>
+          </div>
+          <div className="flex h-[66px] items-center gap-1.5 border-b border-black/5 px-2.5 text-ink">
             <Film className="h-3.5 w-3.5 text-[#FF7545]" aria-hidden />
             <span>V1 主轨</span>
           </div>
-          <div className="flex h-[46px] items-center gap-1.5 border-b border-black/5 px-2.5">
+          <div className="flex h-[44px] items-center gap-1.5 border-b border-black/5 px-2.5">
             <Mic className="h-3.5 w-3.5 text-jade" aria-hidden />
             <span>A1 口播</span>
           </div>
-          <div className="flex h-[46px] items-center gap-1.5 px-2.5">
+          <div className="flex h-[44px] items-center gap-1.5 px-2.5">
             <Music2 className="h-3.5 w-3.5 text-amber-700" aria-hidden />
             <span>A2 配乐</span>
           </div>
         </div>
 
-        {/* 右侧可滚动 4 轨同步画布 */}
+        {/* 右侧可滚动 5 轨同步画布 */}
         <div
           ref={scrollContainerRef}
           className="relative flex-1 overflow-x-auto overflow-y-hidden bg-[#F3F1EC] select-none"
@@ -337,7 +394,7 @@ export function NleMultiTrackTimeline({
                 setDrag({ kind: "scrub" });
                 onSeekTo(Math.min(rulerMaxSec, Math.max(0, xToTime(e.clientX))));
               }}
-              className="relative h-7 cursor-ew-resize border-b border-black/8 bg-white/80"
+              className="relative h-6 cursor-ew-resize border-b border-black/8 bg-white/80"
             >
               {ticks.map((sec) => (
                 <div
@@ -351,7 +408,7 @@ export function NleMultiTrackTimeline({
             </div>
 
             {/* T1 风格字幕轨 */}
-            <div className="relative h-[52px] border-b border-black/5 bg-white/35">
+            <div className="relative h-[46px] border-b border-black/5 bg-white/35">
               {state.subtitleTrack.map((cue) => {
                 const left = cue.start * zoomPxPerSec;
                 const width = Math.max(22, (cue.end - cue.start) * zoomPxPerSec);
@@ -414,8 +471,57 @@ export function NleMultiTrackTimeline({
               })}
             </div>
 
+            {/* V2 画中画 / 贴纸叠加轨 */}
+            <div className="relative h-[38px] border-b border-black/5 bg-white/45">
+              {(state.overlayTrack ?? []).map((ov) => {
+                const left = ov.timelineStart * zoomPxPerSec;
+                const width = Math.max(26, ov.durationSec * zoomPxPerSec);
+                const selected = selection?.kind === "overlay" && selection.id === ov.id;
+                return (
+                  <div
+                    key={ov.id}
+                    style={{ left: `${left}px`, width: `${width}px` }}
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      onSelect({ kind: "overlay", id: ov.id });
+                      onBeginDragHistory();
+                      setDrag({
+                        kind: "overlay-move",
+                        id: ov.id,
+                        startX: e.clientX,
+                        initTimelineStart: ov.timelineStart,
+                        initDuration: ov.durationSec,
+                      });
+                    }}
+                    className={`group absolute top-1 bottom-1 flex cursor-grab items-center justify-between overflow-hidden rounded-lg px-2 text-[10px] font-medium active:cursor-grabbing ${
+                      selected
+                        ? "bg-cinnabar text-white ring-2 ring-[#17191D]"
+                        : "bg-cinnabar/15 text-ink ring-1 ring-cinnabar/30 hover:bg-cinnabar/25"
+                    }`}
+                  >
+                    <span className="truncate">{ov.label}</span>
+                    <div
+                      onPointerDown={(e) => {
+                        e.stopPropagation();
+                        onSelect({ kind: "overlay", id: ov.id });
+                        onBeginDragHistory();
+                        setDrag({
+                          kind: "overlay-trim-right",
+                          id: ov.id,
+                          startX: e.clientX,
+                          initTimelineStart: ov.timelineStart,
+                          initDuration: ov.durationSec,
+                        });
+                      }}
+                      className="absolute right-0 top-0 bottom-0 w-1.5 cursor-col-resize bg-black/20 opacity-0 group-hover:opacity-100"
+                    />
+                  </div>
+                );
+              })}
+            </div>
+
             {/* V1 主视频/图片混剪轨 */}
-            <div className="relative h-[74px] border-b border-black/5 bg-white/55">
+            <div className="relative h-[66px] border-b border-black/5 bg-white/55">
               {v1Slots.map((slot) => {
                 const { clip, index, timelineStart, effectiveDuration, overlapAfter } = slot;
                 const left = timelineStart * zoomPxPerSec;
@@ -544,7 +650,7 @@ export function NleMultiTrackTimeline({
             </div>
 
             {/* A1 口播/配音轨 */}
-            <div className="relative h-[46px] border-b border-black/5 bg-white/30">
+            <div className="relative h-[44px] border-b border-black/5 bg-white/30">
               {state.voiceoverTrack.map((vo) => {
                 const span = Math.max(0.3, vo.sourceEnd - vo.sourceStart);
                 const left = vo.timelineStart * zoomPxPerSec;
@@ -575,7 +681,8 @@ export function NleMultiTrackTimeline({
                         : "bg-jade/20 text-ink ring-1 ring-jade/35 hover:bg-jade/30"
                     }`}
                   >
-                    <span className="truncate">{vo.label}</span>
+                    <WaveformBars peaks={vo.waveformPeaks} />
+                    <span className="relative z-10 truncate">{vo.label}</span>
                     <div
                       onPointerDown={(e) => {
                         e.stopPropagation();
@@ -592,7 +699,7 @@ export function NleMultiTrackTimeline({
                           maxDur: vo.sourceDuration,
                         });
                       }}
-                      className="absolute right-0 top-0 bottom-0 w-1.5 cursor-col-resize bg-black/20 opacity-0 group-hover:opacity-100"
+                      className="absolute right-0 top-0 bottom-0 z-10 w-1.5 cursor-col-resize bg-black/20 opacity-0 group-hover:opacity-100"
                     />
                   </div>
                 );
@@ -600,7 +707,7 @@ export function NleMultiTrackTimeline({
             </div>
 
             {/* A2 BGM 配乐轨 */}
-            <div className="relative h-[46px] bg-white/25">
+            <div className="relative h-[44px] bg-white/25">
               {state.bgmTrack.map((bgm) => {
                 const span = Math.max(0.3, bgm.sourceEnd - bgm.sourceStart);
                 const left = bgm.timelineStart * zoomPxPerSec;
@@ -631,7 +738,8 @@ export function NleMultiTrackTimeline({
                         : "bg-amber-500/20 text-ink ring-1 ring-amber-600/35 hover:bg-amber-500/30"
                     }`}
                   >
-                    <span className="truncate">
+                    <WaveformBars peaks={bgm.waveformPeaks} />
+                    <span className="relative z-10 truncate">
                       {bgm.label} {bgm.duckOnSpeech ? "· 自动闪避" : ""}
                     </span>
                     <div
@@ -650,7 +758,7 @@ export function NleMultiTrackTimeline({
                           maxDur: bgm.sourceDuration,
                         });
                       }}
-                      className="absolute right-0 top-0 bottom-0 w-1.5 cursor-col-resize bg-black/20 opacity-0 group-hover:opacity-100"
+                      className="absolute right-0 top-0 bottom-0 z-10 w-1.5 cursor-col-resize bg-black/20 opacity-0 group-hover:opacity-100"
                     />
                   </div>
                 );

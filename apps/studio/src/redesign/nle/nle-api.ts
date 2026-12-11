@@ -62,6 +62,40 @@ export interface NleVisionScanResponse {
   note?: string | null;
 }
 
+export async function allowNleMediaFiles(paths: string[]): Promise<number> {
+  const unique = Array.from(new Set(paths.map((p) => p.trim()).filter(Boolean)));
+  if (unique.length === 0 || !isTauriEnv()) return 0;
+  return saiosRpc<number>("nle_allow_media_paths", { paths: unique }).catch(() => 0);
+}
+
+export interface NleBgmPresetResult {
+  sourcePath: string;
+  durationSec: number;
+  label: string;
+  waveformPeaks: number[];
+}
+
+export async function extractNleAudioPeaks(
+  sourcePath: string,
+  samples = 96,
+): Promise<number[]> {
+  if (!isTauriEnv()) return [];
+  return saiosRpc<number[]>("nle_extract_audio_peaks", {
+    sourcePath,
+    samples,
+  }).catch(() => []);
+}
+
+export async function generateNleBgmPreset(
+  preset: "warm_piano" | "rain_ambient" | "lofi_pulse" | "tense_pad",
+  durationSec = 24,
+): Promise<NleBgmPresetResult> {
+  return saiosRpc<NleBgmPresetResult>("nle_generate_bgm_preset", {
+    preset,
+    durationSec,
+  });
+}
+
 export async function extractNleClipThumbs(
   sourcePath: string,
   count = 6,
@@ -105,6 +139,7 @@ export async function renderNleProject(
         speed: c.speed,
         volume: c.volume,
         fit: c.fit,
+        motionPreset: c.motionPreset ?? "none",
         transitionAfter: c.transitionAfter,
         transitionDuration: c.transitionDuration,
       })),
@@ -136,6 +171,16 @@ export async function renderNleProject(
         fadeIn: b.fadeIn,
         fadeOut: b.fadeOut,
         duckOnSpeech: b.duckOnSpeech,
+      })),
+      overlays: (state.overlayTrack ?? []).map((ov) => ({
+        sourcePath: ov.sourcePath,
+        mediaType: ov.mediaType,
+        timelineStart: ov.timelineStart,
+        durationSec: ov.durationSec,
+        x: ov.x,
+        y: ov.y,
+        scale: ov.scale,
+        opacity: ov.opacity,
       })),
       ratio: state.ratio,
       fps: state.fps,
@@ -194,6 +239,7 @@ export async function importNleMediaFile(path: string): Promise<NleMediaAsset> {
   const name = cleanPath.split(/[\\/]/).pop() || cleanPath;
 
   if (kind === "image") {
+    await allowNleMediaFiles([cleanPath]);
     return {
       id: makeNleId("asset"),
       name,
@@ -207,7 +253,11 @@ export async function importNleMediaFile(path: string): Promise<NleMediaAsset> {
   }
 
   if (kind === "audio") {
-    const probe = await probeAutoCutMedia(cleanPath).catch(() => null);
+    const [, probe, waveformPeaks] = await Promise.all([
+      allowNleMediaFiles([cleanPath]),
+      probeAutoCutMedia(cleanPath).catch(() => null),
+      extractNleAudioPeaks(cleanPath, 96),
+    ]);
     return {
       id: makeNleId("asset"),
       name,
@@ -216,6 +266,7 @@ export async function importNleMediaFile(path: string): Promise<NleMediaAsset> {
       durationSec: probe?.durationSec ?? 15.0,
       hasAudio: true,
       thumbs: [],
+      waveformPeaks: waveformPeaks.length > 0 ? waveformPeaks : undefined,
       probe,
       addedAt: Date.now(),
     };
@@ -241,19 +292,40 @@ export async function importNleMediaFile(path: string): Promise<NleMediaAsset> {
   };
 }
 
+function collectProjectMediaPaths(p: NleProjectState): string[] {
+  const paths: string[] = [];
+  p.assets.forEach((a) => {
+    paths.push(a.sourcePath, ...a.thumbs);
+  });
+  p.videoTrack.forEach((v) => {
+    paths.push(v.sourcePath, ...v.thumbs);
+  });
+  p.voiceoverTrack.forEach((a) => paths.push(a.sourcePath));
+  p.bgmTrack.forEach((a) => paths.push(a.sourcePath));
+  (p.overlayTrack ?? []).forEach((o) => paths.push(o.sourcePath));
+  return paths;
+}
+
 export async function listNleProjects(): Promise<NleProjectState[]> {
   const res = await saiosRpc<{ projects?: VideoProjectRecord[] }>("saios_video_project_list", {});
   const list = Array.isArray(res?.projects) ? res.projects : [];
-  return list
+  const projects = list
     .filter((p) => p.kind === "autocut")
     .map((p) => hydrateNleProjectFromVideoRecord(p));
+  if (projects.length > 0) {
+    void allowNleMediaFiles(projects.flatMap(collectProjectMediaPaths));
+  }
+  return projects;
 }
 
 export async function loadNleProjectById(projectId: string): Promise<NleProjectState | null> {
   const res = await saiosRpc<{ projects?: VideoProjectRecord[] }>("saios_video_project_list", {});
   const list = Array.isArray(res?.projects) ? res.projects : [];
   const hit = list.find((p) => p.id === projectId && p.kind === "autocut");
-  return hit ? hydrateNleProjectFromVideoRecord(hit) : null;
+  if (!hit) return null;
+  const project = hydrateNleProjectFromVideoRecord(hit);
+  await allowNleMediaFiles(collectProjectMediaPaths(project));
+  return project;
 }
 
 export async function saveNleProject(

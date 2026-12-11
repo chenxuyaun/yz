@@ -107,11 +107,33 @@ pub struct NleVideoClipInput {
     /// "cover" | "contain"
     #[serde(default = "default_cover")]
     pub fit: String,
+    /// 静态图运镜："none" | "zoom_in" | "zoom_out" | "pan_left" | "pan_right"
+    #[serde(default)]
+    pub motion_preset: Option<String>,
     /// 转场至下一片段："none" | "fade" | "slide" | "up" | "zoom" | "wipe" | "dissolve" | "flash"
     #[serde(default = "default_none")]
     pub transition_after: String,
     #[serde(default = "default_trans_dur")]
     pub transition_duration: f64,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NleOverlayInput {
+    pub source_path: String,
+    /// "image" | "video"
+    #[serde(default = "default_image")]
+    pub media_type: String,
+    pub timeline_start: f64,
+    pub duration_sec: f64,
+    #[serde(default = "default_half")]
+    pub x: f64,
+    #[serde(default = "default_half")]
+    pub y: f64,
+    #[serde(default = "default_overlay_scale")]
+    pub scale: f64,
+    #[serde(default = "default_one")]
+    pub opacity: f64,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -159,6 +181,8 @@ pub struct NleRenderRequest {
     pub voiceover_clips: Vec<NleAudioClipInput>,
     #[serde(default)]
     pub bgm_clips: Vec<NleAudioClipInput>,
+    #[serde(default)]
+    pub overlays: Vec<NleOverlayInput>,
     /// "source" | "16:9" | "9:16" | "1:1"
     #[serde(default = "default_ratio")]
     pub ratio: String,
@@ -184,6 +208,15 @@ pub struct NleRenderResult {
 
 fn default_media_type() -> String {
     "video".to_owned()
+}
+fn default_image() -> String {
+    "image".to_owned()
+}
+fn default_half() -> f64 {
+    0.5
+}
+fn default_overlay_scale() -> f64 {
+    0.32
 }
 fn default_one() -> f64 {
     1.0
@@ -242,6 +275,200 @@ fn run_hidden_cmd(program: &Path) -> Command {
         cmd.creation_flags(0x0800_0000);
     }
     cmd
+}
+
+/// 追加 NLE 运行与渲染结构化日志到 `<dataRoot>/nle.log`（用于快速排查破图、配音或 FFmpeg 异常）。
+pub fn append_nle_log(root: &Path, level: &str, op: &str, msg: &str) {
+    use std::io::Write;
+    let log_path = root.join("nle.log");
+    if let Ok(meta) = std::fs::metadata(&log_path) {
+        if meta.len() > 2 * 1024 * 1024 {
+            let _ = std::fs::rename(&log_path, root.join("nle.log.old"));
+        }
+    }
+    let ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&log_path) {
+        let single_line = msg.replace(['\r', '\n'], " ");
+        let _ = writeln!(f, "[{ts}] [{level}] [{op}] {single_line}");
+    }
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NleBgmPresetResult {
+    pub source_path: String,
+    pub duration_sec: f64,
+    pub label: String,
+    pub waveform_peaks: Vec<f32>,
+}
+
+/// 通过 FFmpeg 解码单声道 4kHz PCM 快速提取波形振幅包络（带内容指纹磁盘缓存）。
+pub fn extract_audio_peaks(
+    root: &Path,
+    source_path: &str,
+    samples: Option<usize>,
+) -> Result<Vec<f32>, String> {
+    let p = Path::new(source_path.trim());
+    if !p.is_file() {
+        return Err(format!("找不到音频文件：{}", p.display()));
+    }
+    let count = samples.unwrap_or(96).clamp(24, 240);
+    let meta = std::fs::metadata(p).map_err(|e| format!("读取音频文件信息失败：{e}"))?;
+    let mut hasher = Sha256::new();
+    hasher.update(source_path.trim().as_bytes());
+    hasher.update(meta.len().to_le_bytes());
+    let key = format!("{:x}", hasher.finalize());
+    let cache_dir = root.join("thumbs").join("nle");
+    std::fs::create_dir_all(&cache_dir).map_err(|e| format!("建波形缓存目录失败：{e}"))?;
+    let cache_file = cache_dir.join(format!("{}-peaks-{count}.json", &key[..16]));
+    if cache_file.is_file() {
+        if let Ok(raw) = std::fs::read_to_string(&cache_file) {
+            if let Ok(parsed) = serde_json::from_str::<Vec<f32>>(&raw) {
+                if !parsed.is_empty() {
+                    return Ok(parsed);
+                }
+            }
+        }
+    }
+
+    let ffmpeg = ffmpeg_path()?;
+    let output = run_hidden_cmd(&ffmpeg)
+        .args(["-v", "error", "-i"])
+        .arg(p)
+        .args(["-vn", "-ac", "1", "-ar", "4000", "-f", "s16le", "pipe:1"])
+        .output()
+        .map_err(|e| format!("提取音频波形失败：{e}"))?;
+    if !output.status.success() || output.stdout.len() < 4 {
+        return Ok(vec![0.35; count]);
+    }
+
+    let sample_count = output.stdout.len() / 2;
+    let bucket_len = (sample_count / count).max(1);
+    let mut raw_peaks = Vec::with_capacity(count);
+    for idx in 0..count {
+        let start = idx * bucket_len;
+        if start >= sample_count {
+            raw_peaks.push(0.0);
+            continue;
+        }
+        let end = ((idx + 1) * bucket_len).min(sample_count);
+        let mut max_abs = 0i32;
+        for s_i in start..end {
+            let b0 = output.stdout[s_i * 2];
+            let b1 = output.stdout[s_i * 2 + 1];
+            let v = i16::from_le_bytes([b0, b1]) as i32;
+            max_abs = max_abs.max(v.abs());
+        }
+        raw_peaks.push(max_abs as f32 / 32768.0);
+    }
+
+    let global_max = raw_peaks.iter().copied().fold(0.001f32, f32::max);
+    let normalized: Vec<f32> = raw_peaks
+        .into_iter()
+        .map(|v| {
+            let n = (v / global_max).clamp(0.08, 1.0);
+            (n * 1000.0).round() / 1000.0
+        })
+        .collect();
+
+    if let Ok(json) = serde_json::to_string(&normalized) {
+        let _ = std::fs::write(&cache_file, json);
+    }
+    Ok(normalized)
+}
+
+/// 生成内置免版权氛围配乐 MP3 到 `<dataRoot>/music-exports/`。
+pub fn generate_bgm_preset(
+    root: &Path,
+    preset: &str,
+    duration_sec: Option<f64>,
+) -> Result<NleBgmPresetResult, String> {
+    let dur = duration_sec.unwrap_or(24.0).clamp(6.0, 120.0);
+    let dur_i = dur.round() as u32;
+    let (code, label, filter_src) = match preset.trim() {
+        "rain_ambient" => (
+            "rain_ambient",
+            "雨夜柔和白噪",
+            format!(
+                "anoisesrc=d={dur:.2}:c=pink:a=0.11,lowpass=f=680,highpass=f=110,afade=t=in:d=1.0,afade=t=out:st={:.2}:d=1.5",
+                (dur - 1.5).max(1.0)
+            ),
+        ),
+        "tense_pad" => (
+            "tense_pad",
+            "深沉大提琴氛围",
+            format!(
+                "sine=frequency=110:sample_rate=44100:duration={dur:.2},asetpts=PTS-STARTPTS,lowpass=f=280,tremolo=f=1.6:d=0.35,afade=t=in:d=1.0,afade=t=out:st={:.2}:d=1.5",
+                (dur - 1.5).max(1.0)
+            ),
+        ),
+        "lofi_pulse" => (
+            "lofi_pulse",
+            "轻柔律动节拍",
+            format!(
+                "aevalsrc=0.14*sin(2*PI*220*t)*exp(-4*mod(t\\,0.5))+0.08*sin(2*PI*329.6*t):s=44100:d={dur:.2},lowpass=f=900,afade=t=in:d=0.8,afade=t=out:st={:.2}:d=1.5",
+                (dur - 1.5).max(1.0)
+            ),
+        ),
+        _ => (
+            "warm_piano",
+            "温暖和弦铺垫",
+            format!(
+                "aevalsrc=0.12*sin(2*PI*261.63*t)+0.10*sin(2*PI*329.63*t)+0.09*sin(2*PI*392.00*t):s=44100:d={dur:.2},lowpass=f=760,tremolo=f=0.45:d=0.25,afade=t=in:d=1.0,afade=t=out:st={:.2}:d=1.5",
+                (dur - 1.5).max(1.0)
+            ),
+        ),
+    };
+
+    let dir = root.join("music-exports");
+    std::fs::create_dir_all(&dir).map_err(|e| format!("建配乐输出目录失败：{e}"))?;
+    let out_mp3 = dir.join(format!("nle-bgm-{code}-{dur_i}s.mp3"));
+    if !out_mp3.is_file() {
+        let ffmpeg = ffmpeg_path()?;
+        let st = run_hidden_cmd(&ffmpeg)
+            .args([
+                "-y",
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                &filter_src,
+                "-ac",
+                "2",
+                "-ar",
+                "48000",
+                "-c:a",
+                "libmp3lame",
+                "-b:a",
+                "192k",
+            ])
+            .arg(&out_mp3)
+            .status()
+            .map_err(|e| format!("生成氛围配乐失败：{e}"))?;
+        if !st.success() {
+            return Err("FFmpeg 合成内置氛围配乐失败".to_owned());
+        }
+        append_nle_log(
+            root,
+            "INFO",
+            "generate_bgm",
+            &format!("preset={code} dur={dur:.1}s path={}", out_mp3.display()),
+        );
+    }
+
+    let source_path = out_mp3.to_string_lossy().to_string();
+    let waveform_peaks = extract_audio_peaks(root, &source_path, Some(96)).unwrap_or_default();
+    Ok(NleBgmPresetResult {
+        source_path,
+        duration_sec: dur,
+        label: label.to_owned(),
+        waveform_peaks,
+    })
 }
 
 /// 提取时间线片段缩略图带（按指纹缓存到 `<dataRoot>/thumbs/nle/<fp>/`）。
@@ -344,6 +571,16 @@ pub fn narrate_tts(
         if let Ok((mp3_path, segs)) = speak_edge_tts_with_subtitles_blocking(clean_text, edge_voice, &out_dir) {
             let dur = probe_audio_duration(ffprobe.as_deref(), &mp3_path)
                 .unwrap_or_else(|| segs.last().map(|s| s.end).unwrap_or(1.5));
+            append_nle_log(
+                root,
+                "INFO",
+                "narrate_tts",
+                &format!(
+                    "edge-tts dur={dur:.2}s cues={} path={}",
+                    segs.len(),
+                    mp3_path.display()
+                ),
+            );
             let estimated = segs.is_empty();
             let cues = if segs.is_empty() {
                 build_sentence_fallback_cues(clean_text, dur)
@@ -797,8 +1034,24 @@ pub fn build_nle_filter_graph(
         };
 
         if is_img {
+            let frames = ((out_dur * fps as f64).round() as u32).max(1);
+            let motion_filter = match clip.motion_preset.as_deref().unwrap_or("none") {
+                "zoom_in" => format!(
+                    ",zoompan=z='min(1.16,1+0.16*in/{frames})':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s={width}x{height}:fps={fps}"
+                ),
+                "zoom_out" => format!(
+                    ",zoompan=z='max(1.0,1.16-0.16*in/{frames})':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s={width}x{height}:fps={fps}"
+                ),
+                "pan_left" => format!(
+                    ",zoompan=z='1.12':x='(iw-iw/zoom)*(1-min(1,in/{frames}))':y='ih/2-(ih/zoom/2)':d=1:s={width}x{height}:fps={fps}"
+                ),
+                "pan_right" => format!(
+                    ",zoompan=z='1.12':x='(iw-iw/zoom)*min(1,in/{frames})':y='ih/2-(ih/zoom/2)':d=1:s={width}x{height}:fps={fps}"
+                ),
+                _ => String::new(),
+            };
             parts.push(format!(
-                "[{input_idx}:v]scale={width}:{height}:force_original_aspect_ratio={ratio_mode}:flags=lanczos,{fit_chain},setsar=1,fps={fps},format=yuv420p[v{idx}]"
+                "[{input_idx}:v]scale={width}:{height}:force_original_aspect_ratio={ratio_mode}:flags=lanczos,{fit_chain}{motion_filter},setsar=1,fps={fps},format=yuv420p[v{idx}]"
             ));
             parts.push(format!(
                 "anullsrc=channel_layout=stereo:sample_rate=48000,atrim=duration={out_dur:.3}[a{idx}]"
@@ -969,13 +1222,34 @@ pub fn build_nle_filter_graph(
         "[aout]".to_owned()
     };
 
+    // V2 贴纸 / 画中画叠加层（置于 T1 字幕烧录下方）
+    let mut video_after_overlays = prev_v;
+    for (m, ov) in req.overlays.iter().enumerate() {
+        let st = ov.timeline_start.max(0.0);
+        let dur = ov.duration_sec.max(0.2);
+        let en = st + dur;
+        let ov_w = ((width as f64 * ov.scale.clamp(0.1, 1.0)).round() as u32).max(32) & !1;
+        let alpha = ov.opacity.clamp(0.05, 1.0);
+        let x_n = ov.x.clamp(0.0, 1.0);
+        let y_n = ov.y.clamp(0.0, 1.0);
+        parts.push(format!(
+            "[{input_idx}:v]trim=start=0:end={dur:.3},setpts=PTS-STARTPTS+{st:.3}/TB,scale={ov_w}:-2:flags=lanczos,format=rgba,colorchannelmixer=aa={alpha:.3}[ov{m}]"
+        ));
+        let next_v = format!("[vov{m}]");
+        parts.push(format!(
+            "{video_after_overlays}[ov{m}]overlay=x='round({width}*{x_n:.4}-w/2)':y='round({height}*{y_n:.4}-h/2)':enable='between(t,{st:.3},{en:.3})':eof_action=pass{next_v}"
+        ));
+        video_after_overlays = next_v;
+        input_idx += 1;
+    }
+
     // T1 字幕硬烧（ASS）
     let final_video_label = if let Some(ass) = ass_path {
         let escaped = ass.to_string_lossy().replace('\\', "/").replace(':', "\\:");
-        parts.push(format!("{prev_v}ass='{escaped}'[outv]"));
+        parts.push(format!("{video_after_overlays}ass='{escaped}'[outv]"));
         "[outv]".to_owned()
     } else {
-        prev_v
+        video_after_overlays
     };
 
     Ok((parts.join(";"), total_dur, final_video_label, final_audio_label))
@@ -1048,6 +1322,11 @@ pub fn nle_render_video(
     for bgm in &req.bgm_clips {
         if !Path::new(bgm.source_path.trim()).is_file() {
             return Err(format!("找不到配乐音频文件：{}", bgm.source_path));
+        }
+    }
+    for (idx, ov) in req.overlays.iter().enumerate() {
+        if !Path::new(ov.source_path.trim()).is_file() {
+            return Err(format!("第 {} 个叠加层找不到素材文件：{}", idx + 1, ov.source_path));
         }
     }
 
@@ -1136,6 +1415,16 @@ pub fn nle_render_video(
     }
     for bgm in &req.bgm_clips {
         cmd.arg("-i").arg(bgm.source_path.trim());
+    }
+    for ov in &req.overlays {
+        let dur = ov.duration_sec.max(0.2);
+        if ov.media_type == "image" {
+            cmd.args(["-loop", "1", "-t", &format!("{dur:.3}"), "-i"])
+                .arg(ov.source_path.trim());
+        } else {
+            cmd.args(["-stream_loop", "-1", "-t", &format!("{dur:.3}"), "-i"])
+                .arg(ov.source_path.trim());
+        }
     }
     cmd.args([
         "-filter_complex",
@@ -1232,10 +1521,25 @@ pub fn nle_render_video(
         }
         let _ = std::fs::remove_file(&out_mp4);
         let tail = stderr_buf.lines().rev().take(4).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join(" | ");
+        append_nle_log(data.root(), "ERROR", "nle_render", &format!("ffmpeg failed: {tail}"));
         return Err(format!("FFmpeg 多轨合成失败：{tail}"));
     }
 
     let meta = std::fs::metadata(&out_mp4).map_err(|e| format!("读取成品文件信息失败：{e}"))?;
+    append_nle_log(
+        data.root(),
+        "INFO",
+        "nle_render",
+        &format!(
+            "clips={} vo={} bgm={} ratio={} size={}B path={}",
+            req.clips.len(),
+            req.voiceover_clips.len(),
+            req.bgm_clips.len(),
+            req.ratio,
+            meta.len(),
+            out_mp4.display()
+        ),
+    );
     let mut verified = false;
     let mut actual_dur = expected_dur;
     let mut warnings = Vec::new();
@@ -1266,6 +1570,32 @@ pub fn nle_render_video(
 }
 
 #[tauri::command]
+pub async fn nle_allow_media_paths(
+    app: tauri::AppHandle,
+    paths: Vec<String>,
+) -> Result<usize, String> {
+    let mut allowed = 0usize;
+    #[cfg(feature = "protocol-asset")]
+    {
+        use tauri::Manager;
+        let scope = app.asset_protocol_scope();
+        for raw in paths {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let p = Path::new(trimmed);
+            if p.is_file() && scope.allow_file(p).is_ok() {
+                allowed += 1;
+            }
+        }
+    }
+    #[cfg(not(feature = "protocol-asset"))]
+    let _ = (app, paths);
+    Ok(allowed)
+}
+
+#[tauri::command]
 pub async fn nle_extract_clip_thumbs(
     app: tauri::AppHandle,
     state: tauri::State<'_, crate::AppState>,
@@ -1284,6 +1614,37 @@ pub async fn nle_extract_clip_thumbs(
         for t in &res.thumbs {
             let _ = scope.allow_file(Path::new(t));
         }
+    }
+    Ok(res)
+}
+
+#[tauri::command]
+pub async fn nle_extract_audio_peaks(
+    state: tauri::State<'_, crate::AppState>,
+    source_path: String,
+    samples: Option<usize>,
+) -> Result<Vec<f32>, String> {
+    let root = state.data_root().to_path_buf();
+    tauri::async_runtime::spawn_blocking(move || extract_audio_peaks(&root, &source_path, samples))
+        .await
+        .map_err(|e| format!("提取波形线程失败：{e}"))?
+}
+
+#[tauri::command]
+pub async fn nle_generate_bgm_preset(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, crate::AppState>,
+    preset: String,
+    duration_sec: Option<f64>,
+) -> Result<NleBgmPresetResult, String> {
+    let root = state.data_root().to_path_buf();
+    let res = tauri::async_runtime::spawn_blocking(move || generate_bgm_preset(&root, &preset, duration_sec))
+        .await
+        .map_err(|e| format!("生成配乐线程失败：{e}"))??;
+    #[cfg(feature = "protocol-asset")]
+    {
+        use tauri::Manager;
+        let _ = app.asset_protocol_scope().allow_file(Path::new(&res.source_path));
     }
     Ok(res)
 }
@@ -1372,6 +1733,7 @@ mod tests {
                     speed: 1.0,
                     volume: 1.0,
                     fit: "cover".to_owned(),
+                    motion_preset: None,
                     transition_after: "fade".to_owned(),
                     transition_duration: 0.5,
                 },
@@ -1383,6 +1745,7 @@ mod tests {
                     speed: 1.0,
                     volume: 1.0,
                     fit: "cover".to_owned(),
+                    motion_preset: Some("zoom_in".to_owned()),
                     transition_after: "none".to_owned(),
                     transition_duration: 0.0,
                 },
@@ -1410,6 +1773,7 @@ mod tests {
                 fade_out: 0.8,
                 duck_on_speech: true,
             }],
+            overlays: vec![],
             ratio: "9:16".to_owned(),
             fps: Some(30),
             output_name: None,
@@ -1470,6 +1834,7 @@ mod tests {
                     speed: 1.0,
                     volume: 1.0,
                     fit: "cover".to_owned(),
+                    motion_preset: None,
                     transition_after: "fade".to_owned(),
                     transition_duration: 0.4,
                 },
@@ -1481,6 +1846,7 @@ mod tests {
                     speed: 1.0,
                     volume: 1.0,
                     fit: "cover".to_owned(),
+                    motion_preset: None,
                     transition_after: "none".to_owned(),
                     transition_duration: 0.0,
                 },
@@ -1508,6 +1874,7 @@ mod tests {
                 fade_out: 0.3,
                 duck_on_speech: true,
             }],
+            overlays: vec![],
             ratio: "16:9".to_owned(),
             fps: Some(24),
             output_name: Some("test-mix".to_owned()),
@@ -1517,6 +1884,90 @@ mod tests {
         assert!(result.verified);
         assert!(Path::new(&result.output_path).is_file());
         assert!((result.actual_duration_sec - 3.6).abs() < 0.5, "got {}", result.actual_duration_sec);
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn extracts_peaks_generates_bgm_and_renders_image_motion_plus_overlay_with_ffmpeg() {
+        let Ok(ffmpeg) = ffmpeg_path() else {
+            return;
+        };
+        let tmp = std::env::temp_dir().join(format!("yc-nle-p2-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&tmp).unwrap();
+        let data = UserData::at(tmp.clone());
+
+        let bg_img = tmp.join("bg.png");
+        let ov_img = tmp.join("badge.png");
+        for (p, color, sz) in [(&bg_img, "navy", "480x640"), (&ov_img, "orange", "120x120")] {
+            let st = run_hidden_cmd(&ffmpeg)
+                .args([
+                    "-y", "-hide_banner", "-loglevel", "error",
+                    "-f", "lavfi", "-i", &format!("color=c={color}:s={sz}:d=1"),
+                    "-frames:v", "1",
+                ])
+                .arg(p)
+                .status()
+                .unwrap();
+            assert!(st.success());
+        }
+
+        let bgm = generate_bgm_preset(&tmp, "warm_piano", Some(6.0)).expect("bgm preset ok");
+        assert!(Path::new(&bgm.source_path).is_file());
+        assert!(!bgm.waveform_peaks.is_empty());
+
+        let peaks = extract_audio_peaks(&tmp, &bgm.source_path, Some(48)).expect("peaks ok");
+        assert_eq!(peaks.len(), 48);
+        assert!(peaks.iter().all(|v| *v >= 0.08 && *v <= 1.0));
+
+        let req = NleRenderRequest {
+            clips: vec![NleVideoClipInput {
+                source_path: bg_img.to_string_lossy().to_string(),
+                media_type: "image".to_owned(),
+                source_start: 0.0,
+                source_end: 2.5,
+                speed: 1.0,
+                volume: 1.0,
+                fit: "contain".to_owned(),
+                motion_preset: Some("zoom_in".to_owned()),
+                transition_after: "none".to_owned(),
+                transition_duration: 0.0,
+            }],
+            subtitles: vec![],
+            subtitle_mode: "none".to_owned(),
+            subtitle_preset: "xhs".to_owned(),
+            voiceover_clips: vec![],
+            bgm_clips: vec![NleAudioClipInput {
+                source_path: bgm.source_path,
+                timeline_start: 0.0,
+                source_start: 0.0,
+                source_end: 2.5,
+                volume: 0.4,
+                fade_in: 0.1,
+                fade_out: 0.2,
+                duck_on_speech: false,
+            }],
+            overlays: vec![NleOverlayInput {
+                source_path: ov_img.to_string_lossy().to_string(),
+                media_type: "image".to_owned(),
+                timeline_start: 0.2,
+                duration_sec: 1.8,
+                x: 0.72,
+                y: 0.24,
+                scale: 0.3,
+                opacity: 0.9,
+            }],
+            ratio: "9:16".to_owned(),
+            fps: Some(24),
+            output_name: Some("test-p2-overlay".to_owned()),
+        };
+
+        let result = nle_render_video(&data, &req, None).expect("p2 render ok");
+        assert!(result.verified);
+        assert_eq!(result.width, 720);
+        assert_eq!(result.height, 1280);
+        assert!((result.actual_duration_sec - 2.5).abs() < 0.35, "got {}", result.actual_duration_sec);
+        assert!(tmp.join("nle.log").is_file());
 
         let _ = std::fs::remove_dir_all(&tmp);
     }

@@ -571,6 +571,7 @@ pub(crate) fn ratio_dimensions(label: &str, long_edge: u32) -> (AspectRatio, u32
     match label {
         "1:1" => (AspectRatio::Square, long_edge, long_edge),
         "16:9" => (AspectRatio::Wide, long_edge, scale(9, 16)),
+        "9:16" => (AspectRatio::Portrait, scale(9, 16), long_edge),
         "3:2" => (AspectRatio::Landscape, long_edge, scale(2, 3)),
         "3:4" => (AspectRatio::Tall, scale(3, 4), long_edge),
         "2:3" => (AspectRatio::Portrait, scale(2, 3), long_edge),
@@ -4365,6 +4366,7 @@ pub fn run() {
                 let data_root = app.state::<AppState>().data_root().to_path_buf();
                 for dir in [
                     "assets",
+                    "cards",
                     "videos",
                     "thumbs",
                     "music-exports",
@@ -4445,7 +4447,10 @@ pub fn run() {
             autocut::autocut_batch_render,
             autocut::autocut_export_timeline,
             autocut::autocut_transcribe,
+            nle::nle_allow_media_paths,
             nle::nle_extract_clip_thumbs,
+            nle::nle_extract_audio_peaks,
+            nle::nle_generate_bgm_preset,
             nle::nle_narrate_tts,
             nle::nle_vision_highlight_scan,
             nle::nle_render,

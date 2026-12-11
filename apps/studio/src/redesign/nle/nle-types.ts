@@ -6,6 +6,7 @@ import type {
 export type NleRatio = "source" | "16:9" | "9:16" | "1:1";
 export type NleSubtitleMode = "none" | "sidecar" | "burn";
 export type NleSubtitlePreset = "douyin" | "xhs" | "cinema" | "classic";
+export type NleMotionPreset = "none" | "zoom_in" | "zoom_out" | "pan_left" | "pan_right";
 export type NleTransitionKind =
   | "none"
   | "fade"
@@ -32,6 +33,7 @@ export interface NleMediaAsset {
   height?: number | null;
   hasAudio: boolean;
   thumbs: string[];
+  waveformPeaks?: number[];
   probe?: AutoCutMediaProbe | null;
   silences?: AutoCutSilenceInterval[];
   addedAt: number;
@@ -49,10 +51,27 @@ export interface NleVideoClip {
   speed: number;
   volume: number;
   fit: "cover" | "contain";
+  motionPreset?: NleMotionPreset;
   transitionAfter: NleTransitionKind;
   transitionDuration: number;
   hasAudio: boolean;
   thumbs: string[];
+}
+
+export interface NleOverlayClip {
+  id: string;
+  assetId: string;
+  sourcePath: string;
+  mediaType: "video" | "image";
+  label: string;
+  timelineStart: number;
+  durationSec: number;
+  /** 归一化中心坐标 0..1 */
+  x: number;
+  y: number;
+  /** 相对画布宽度的缩放比例 0.1..1.0 */
+  scale: number;
+  opacity: number;
 }
 
 export interface NleAudioClip {
@@ -68,6 +87,7 @@ export interface NleAudioClip {
   fadeIn: number;
   fadeOut: number;
   duckOnSpeech: boolean;
+  waveformPeaks?: number[];
 }
 
 export interface NleSubtitleCue {
@@ -109,6 +129,7 @@ export interface NleProjectState {
   subtitlePreset: NleSubtitlePreset;
   assets: NleMediaAsset[];
   videoTrack: NleVideoClip[];
+  overlayTrack: NleOverlayClip[];
   voiceoverTrack: NleAudioClip[];
   bgmTrack: NleAudioClip[];
   subtitleTrack: NleSubtitleCue[];
@@ -117,6 +138,7 @@ export interface NleProjectState {
 
 export type NleSelection =
   | { kind: "video"; id: string }
+  | { kind: "overlay"; id: string }
   | { kind: "voiceover"; id: string }
   | { kind: "bgm"; id: string }
   | { kind: "subtitle"; id: string }
@@ -128,6 +150,7 @@ export interface NleEditableSnapshot {
   subtitleMode: NleSubtitleMode;
   subtitlePreset: NleSubtitlePreset;
   videoTrack: NleVideoClip[];
+  overlayTrack: NleOverlayClip[];
   voiceoverTrack: NleAudioClip[];
   bgmTrack: NleAudioClip[];
   subtitleTrack: NleSubtitleCue[];
@@ -147,6 +170,14 @@ export const NLE_TRANSITIONS: { value: NleTransitionKind; label: string }[] = [
   { value: "zoom", label: "平滑推进" },
   { value: "wipe", label: "擦除" },
   { value: "flash", label: "闪白" },
+];
+
+export const NLE_MOTION_PRESETS: { value: NleMotionPreset; label: string }[] = [
+  { value: "none", label: "静止无运镜" },
+  { value: "zoom_in", label: "缓慢推进" },
+  { value: "zoom_out", label: "缓慢拉远" },
+  { value: "pan_left", label: "镜头左摇" },
+  { value: "pan_right", label: "镜头右摇" },
 ];
 
 export const NLE_SUBTITLE_PRESETS: { value: NleSubtitlePreset; label: string; desc: string }[] = [

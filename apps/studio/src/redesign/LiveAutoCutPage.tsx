@@ -42,6 +42,9 @@ import { NleMediaBinPanel, type MediaBinTab } from "./nle/NleMediaBinPanel";
 import { NleMonitorPlayer } from "./nle/NleMonitorPlayer";
 import { NleMultiTrackTimeline } from "./nle/NleMultiTrackTimeline";
 import {
+  allowNleMediaFiles,
+  extractNleAudioPeaks,
+  generateNleBgmPreset,
   importNleMediaFile,
   listNleProjects,
   loadNleProjectById,
@@ -72,6 +75,7 @@ import {
   rippleDeleteTimelineRange,
   rippleDeleteV1Clip,
   splitV1ClipAtTimelineTime,
+  takeNleSnapshot,
 } from "./nle/nle-engine";
 import type {
   NleAudioClip,
@@ -116,6 +120,7 @@ export function LiveAutoCutPage({
   const [playing, setPlaying] = useState(false);
 
   const [importingMedia, setImportingMedia] = useState(false);
+  const [bgmGenerating, setBgmGenerating] = useState(false);
   const [directorPrompt, setDirectorPrompt] = useState("");
   const [directorPlanning, setDirectorPlanning] = useState(false);
   const [directorPreview, setDirectorPreview] = useState<AiDirectorPlanPreview | null>(null);
@@ -254,19 +259,7 @@ export function LiveAutoCutPage({
       setDirty(true);
       return {
         past: h.past.slice(0, -1),
-        future: [
-          {
-            ratio: stateRef.current.ratio,
-            fps: stateRef.current.fps,
-            subtitleMode: stateRef.current.subtitleMode,
-            subtitlePreset: stateRef.current.subtitlePreset,
-            videoTrack: stateRef.current.videoTrack.map((c) => ({ ...c })),
-            voiceoverTrack: stateRef.current.voiceoverTrack.map((c) => ({ ...c })),
-            bgmTrack: stateRef.current.bgmTrack.map((c) => ({ ...c })),
-            subtitleTrack: stateRef.current.subtitleTrack.map((c) => ({ ...c })),
-          },
-          ...h.future,
-        ].slice(0, 35),
+        future: [takeNleSnapshot(stateRef.current), ...h.future].slice(0, 35),
       };
     });
   }, []);
@@ -278,19 +271,7 @@ export function LiveAutoCutPage({
       setState((prev) => applyNleSnapshot(prev, snap));
       setDirty(true);
       return {
-        past: [
-          ...h.past,
-          {
-            ratio: stateRef.current.ratio,
-            fps: stateRef.current.fps,
-            subtitleMode: stateRef.current.subtitleMode,
-            subtitlePreset: stateRef.current.subtitlePreset,
-            videoTrack: stateRef.current.videoTrack.map((c) => ({ ...c })),
-            voiceoverTrack: stateRef.current.voiceoverTrack.map((c) => ({ ...c })),
-            bgmTrack: stateRef.current.bgmTrack.map((c) => ({ ...c })),
-            subtitleTrack: stateRef.current.subtitleTrack.map((c) => ({ ...c })),
-          },
-        ].slice(-35),
+        past: [...h.past, takeNleSnapshot(stateRef.current)].slice(-35),
         future: h.future.slice(1),
       };
     });
@@ -310,6 +291,12 @@ export function LiveAutoCutPage({
     if (!selection) return;
     if (selection.kind === "video") {
       commitChange((prev) => rippleDeleteV1Clip(prev, selection.id));
+      setSelection(null);
+    } else if (selection.kind === "overlay") {
+      commitChange((prev) => ({
+        ...prev,
+        overlayTrack: (prev.overlayTrack ?? []).filter((o) => o.id !== selection.id),
+      }));
       setSelection(null);
     } else if (selection.kind === "voiceover") {
       commitChange((prev) => ({
@@ -452,6 +439,9 @@ export function LiveAutoCutPage({
     setPlaying(false);
     setCurrentTime(0);
     setSelection(null);
+    setAutoProducePlan(null);
+    setDirectorPreview(null);
+    setAutoProduceProgress(null);
     setState(nextProj);
     setHistory({ past: [], future: [] });
     setDirty(true);
@@ -459,7 +449,30 @@ export function LiveAutoCutPage({
     setNotice(
       `已载入「${nextProj.title}」（${nextProj.videoTrack.length} 镜画面 · ${nextProj.voiceoverTrack.length} 段口播 · ${nextProj.subtitleTrack.length} 条字幕）`,
     );
-  }, [incomingNleProject]);
+
+    const controller = new AbortController();
+    void (async () => {
+      const paths = [
+        ...nextProj.assets.flatMap((a) => [a.sourcePath, ...a.thumbs]),
+        ...nextProj.videoTrack.flatMap((v) => [v.sourcePath, ...v.thumbs]),
+        ...nextProj.voiceoverTrack.map((v) => v.sourcePath),
+        ...nextProj.bgmTrack.map((b) => b.sourcePath),
+      ];
+      await allowNleMediaFiles(paths);
+      if (controller.signal.aborted) return;
+      try {
+        const { savedState, projects } = await saveNleProject(nextProj);
+        if (controller.signal.aborted) return;
+        setState(savedState);
+        setSavedProjects(projects);
+        setDirty(false);
+        onProjectsChanged?.();
+      } catch {
+        // 保存失败时保持 dirty=true 提示用户手动保存
+      }
+    })();
+    return () => controller.abort();
+  }, [incomingNleProject, onProjectsChanged]);
 
   // 卸载时清理未完成的全自动任务
   useEffect(() => {
@@ -472,6 +485,35 @@ export function LiveAutoCutPage({
     const picked = await pickNleMediaFiles(kind);
     if (picked.length > 0) {
       await importPathsIntoBin(picked, state.videoTrack.length === 0);
+    }
+  };
+
+  const handleGenerateBgmPreset = async (
+    preset: "warm_piano" | "rain_ambient" | "lofi_pulse" | "tense_pad",
+  ) => {
+    if (bgmGenerating) return;
+    setBgmGenerating(true);
+    setErrorMsg("");
+    try {
+      const targetDur = Math.max(12, Math.min(90, Math.round(totalDuration || 24)));
+      const res = await generateNleBgmPreset(preset, targetDur);
+      const asset: NleMediaAsset = {
+        id: makeNleId("asset"),
+        name: res.label,
+        sourcePath: res.sourcePath,
+        mediaType: "audio",
+        durationSec: res.durationSec,
+        hasAudio: true,
+        thumbs: [],
+        waveformPeaks: res.waveformPeaks.length > 0 ? res.waveformPeaks : undefined,
+        addedAt: Date.now(),
+      };
+      commitChange((prev) => appendAssetToState(prev, asset, "bgm"));
+      setNotice(`已合成氛围配乐「${res.label}」并挂入 A2 轨道（已开启人声自动闪避）`);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBgmGenerating(false);
     }
   };
 
@@ -759,6 +801,7 @@ export function LiveAutoCutPage({
     setErrorMsg("");
     try {
       const res = await narrateNleTts(text, voice);
+      const peaks = await extractNleAudioPeaks(res.audioPath, 96);
       const startAt = state.voiceoverTrack.reduce(
         (mx, c) => Math.max(mx, c.timelineStart + (c.sourceEnd - c.sourceStart)),
         0,
@@ -775,6 +818,7 @@ export function LiveAutoCutPage({
         fadeIn: 0.05,
         fadeOut: 0.05,
         duckOnSpeech: false,
+        ...(peaks.length > 0 ? { waveformPeaks: peaks } : {}),
       };
       const newCues: NleSubtitleCue[] = res.cues.map((c, idx) => ({
         id: makeNleId(`tts-${idx}`),
@@ -1014,6 +1058,8 @@ export function LiveAutoCutPage({
           onChangeTab={setBinTab}
           libraryVideos={libraryVideos}
           importingMedia={importingMedia}
+          bgmGenerating={bgmGenerating}
+          onGenerateBgmPreset={(preset) => void handleGenerateBgmPreset(preset)}
           onPickAndImportMedia={(kind) => void handlePickAndImport(kind)}
           onImportPath={(path) => void importPathsIntoBin([path], state.videoTrack.length === 0)}
           onAddAssetToTrack={(asset: NleMediaAsset, target) => {
@@ -1059,6 +1105,17 @@ export function LiveAutoCutPage({
           state={state}
           currentTime={currentTime}
           playing={playing}
+          selection={selection}
+          onSelect={setSelection}
+          onBeginDragHistory={beginDragHistory}
+          onPreviewUpdateOverlay={(id, patch) =>
+            previewChange((prev) => ({
+              ...prev,
+              overlayTrack: (prev.overlayTrack ?? []).map((o) =>
+                o.id === id ? { ...o, ...patch } : o,
+              ),
+            }))
+          }
           onTogglePlay={() => setPlaying((p) => !p)}
           onSeekTo={(sec) => {
             setPlaying(false);
@@ -1077,6 +1134,14 @@ export function LiveAutoCutPage({
             commitChange((prev) => ({
               ...prev,
               videoTrack: prev.videoTrack.map((c) => (c.id === id ? { ...c, ...patch } : c)),
+            }))
+          }
+          onUpdateOverlayClip={(id, patch) =>
+            commitChange((prev) => ({
+              ...prev,
+              overlayTrack: (prev.overlayTrack ?? []).map((o) =>
+                o.id === id ? { ...o, ...patch } : o,
+              ),
             }))
           }
           onUpdateAudioClip={(kind, id, patch) =>
@@ -1155,6 +1220,14 @@ export function LiveAutoCutPage({
           previewChange((prev) => ({
             ...prev,
             videoTrack: prev.videoTrack.map((c) => (c.id === id ? { ...c, ...patch } : c)),
+          }))
+        }
+        onPreviewUpdateOverlay={(id, patch) =>
+          previewChange((prev) => ({
+            ...prev,
+            overlayTrack: (prev.overlayTrack ?? []).map((o) =>
+              o.id === id ? { ...o, ...patch } : o,
+            ),
           }))
         }
         onPreviewUpdateAudio={(kind, id, patch) =>

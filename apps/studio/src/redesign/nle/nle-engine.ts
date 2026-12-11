@@ -8,6 +8,7 @@ import type {
   NleEditableSnapshot,
   NleHistoryStack,
   NleMediaAsset,
+  NleOverlayClip,
   NleProjectState,
   NleSubtitleCue,
   NleTimelineLayoutSlot,
@@ -31,6 +32,7 @@ export function createEmptyNleProject(title = "新多轨剪辑工程"): NleProje
     subtitlePreset: "douyin",
     assets: [],
     videoTrack: [],
+    overlayTrack: [],
     voiceoverTrack: [],
     bgmTrack: [],
     subtitleTrack: [],
@@ -100,6 +102,10 @@ export function computeV1TimelineLayout(clips: readonly NleVideoClip[]): {
 
 export function computeTotalProjectDuration(state: NleProjectState): number {
   const { totalDurationSec: v1Dur } = computeV1TimelineLayout(state.videoTrack);
+  const ovMax = (state.overlayTrack ?? []).reduce(
+    (mx, o) => Math.max(mx, o.timelineStart + o.durationSec),
+    0,
+  );
   const voMax = state.voiceoverTrack.reduce(
     (mx, c) => Math.max(mx, c.timelineStart + (c.sourceEnd - c.sourceStart)),
     0,
@@ -109,7 +115,7 @@ export function computeTotalProjectDuration(state: NleProjectState): number {
     0,
   );
   const subMax = state.subtitleTrack.reduce((mx, s) => Math.max(mx, s.end), 0);
-  return ROUND3(Math.max(v1Dur, voMax, bgmMax, subMax));
+  return ROUND3(Math.max(v1Dur, ovMax, voMax, bgmMax, subMax));
 }
 
 export interface ResolvedMonitorFrame {
@@ -157,12 +163,39 @@ export function resolveCompositeFrameAt(
 export function appendAssetToState(
   state: NleProjectState,
   asset: NleMediaAsset,
-  target?: "video" | "voiceover" | "bgm",
+  target?: "video" | "voiceover" | "bgm" | "overlay",
 ): NleProjectState {
   const hasAsset = state.assets.some((a) => a.sourcePath === asset.sourcePath);
   const assets = hasAsset
     ? state.assets.map((a) => (a.sourcePath === asset.sourcePath ? asset : a))
     : [...state.assets, asset];
+
+  if (target === "overlay" && asset.mediaType !== "audio") {
+    const existing = state.overlayTrack ?? [];
+    const cursor = existing.reduce(
+      (mx, c) => Math.max(mx, c.timelineStart + c.durationSec),
+      0,
+    );
+    const dur = asset.mediaType === "image" ? 4.0 : Math.min(8.0, Math.max(1.0, asset.durationSec || 4.0));
+    const ovClip: NleOverlayClip = {
+      id: makeNleId("ov"),
+      assetId: asset.id,
+      sourcePath: asset.sourcePath,
+      mediaType: asset.mediaType,
+      label: asset.name.replace(/\.[^.]+$/, ""),
+      timelineStart: ROUND3(cursor),
+      durationSec: ROUND3(dur),
+      x: 0.72,
+      y: 0.24,
+      scale: 0.32,
+      opacity: 1,
+    };
+    return {
+      ...state,
+      assets,
+      overlayTrack: [...existing, ovClip],
+    };
+  }
 
   if (asset.mediaType === "audio" || target === "voiceover" || target === "bgm") {
     const isVoiceover = target === "voiceover";
@@ -185,6 +218,7 @@ export function appendAssetToState(
       fadeIn: isVoiceover ? 0.05 : 0.4,
       fadeOut: isVoiceover ? 0.05 : 0.8,
       duckOnSpeech: !isVoiceover,
+      ...(asset.waveformPeaks ? { waveformPeaks: asset.waveformPeaks } : {}),
     };
     return isVoiceover
       ? { ...state, assets, voiceoverTrack: [...state.voiceoverTrack, clip] }
@@ -398,6 +432,7 @@ export function takeNleSnapshot(state: NleProjectState): NleEditableSnapshot {
     subtitleMode: state.subtitleMode,
     subtitlePreset: state.subtitlePreset,
     videoTrack: state.videoTrack.map((c) => ({ ...c })),
+    overlayTrack: (state.overlayTrack ?? []).map((o) => ({ ...o })),
     voiceoverTrack: state.voiceoverTrack.map((c) => ({ ...c })),
     bgmTrack: state.bgmTrack.map((c) => ({ ...c })),
     subtitleTrack: state.subtitleTrack.map((c) => ({
@@ -429,6 +464,7 @@ export function applyNleSnapshot(
     subtitleMode: snap.subtitleMode,
     subtitlePreset: snap.subtitlePreset,
     videoTrack: snap.videoTrack.map((c) => ({ ...c })),
+    overlayTrack: (snap.overlayTrack ?? []).map((o) => ({ ...o })),
     voiceoverTrack: snap.voiceoverTrack.map((c) => ({ ...c })),
     bgmTrack: snap.bgmTrack.map((c) => ({ ...c })),
     subtitleTrack: snap.subtitleTrack.map((c) => ({
@@ -501,6 +537,7 @@ export function hydrateNleProjectFromVideoRecord(
       title: record.title || nle.title || base.title,
       assets: Array.isArray(nle.assets) ? nle.assets : [],
       videoTrack: Array.isArray(nle.videoTrack) ? nle.videoTrack : [],
+      overlayTrack: Array.isArray(nle.overlayTrack) ? nle.overlayTrack : [],
       voiceoverTrack: Array.isArray(nle.voiceoverTrack) ? nle.voiceoverTrack : [],
       bgmTrack: Array.isArray(nle.bgmTrack) ? nle.bgmTrack : [],
       subtitleTrack: Array.isArray(nle.subtitleTrack) ? nle.subtitleTrack : [],

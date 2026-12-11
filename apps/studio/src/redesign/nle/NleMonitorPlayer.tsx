@@ -1,7 +1,7 @@
 /**
  * NLE 中上监视器：实时按 Playhead 合成渲染当前视频/图片、同步驱动 A1/A2 音轨与风格化实时高亮字幕。
  */
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Film, Pause, Play, SkipBack, SkipForward } from "lucide-react";
 import { saiosAssetUrl } from "../../saios/saios-api";
 import {
@@ -9,12 +9,16 @@ import {
   formatNleTimecode,
   resolveCompositeFrameAt,
 } from "./nle-engine";
-import type { NleProjectState } from "./nle-types";
+import type { NleOverlayClip, NleProjectState, NleSelection } from "./nle-types";
 
 interface Props {
   state: NleProjectState;
   currentTime: number;
   playing: boolean;
+  selection: NleSelection;
+  onSelect: (sel: NleSelection) => void;
+  onBeginDragHistory: () => void;
+  onPreviewUpdateOverlay: (id: string, patch: Partial<NleOverlayClip>) => void;
   onTogglePlay: () => void;
   onSeekTo: (sec: number) => void;
 }
@@ -23,12 +27,18 @@ export function NleMonitorPlayer({
   state,
   currentTime,
   playing,
+  selection,
+  onSelect,
+  onBeginDragHistory,
+  onPreviewUpdateOverlay,
   onTogglePlay,
   onSeekTo,
 }: Props) {
+  const stageRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const voAudioRef = useRef<HTMLAudioElement | null>(null);
   const bgmAudioRef = useRef<HTMLAudioElement | null>(null);
+  const [draggingOverlayId, setDraggingOverlayId] = useState<string | null>(null);
 
   const totalDuration = computeTotalProjectDuration(state);
   const frame = resolveCompositeFrameAt(state, currentTime);
@@ -46,6 +56,42 @@ export function NleMonitorPlayer({
         currentTime >= c.timelineStart &&
         currentTime <= c.timelineStart + (c.sourceEnd - c.sourceStart),
     ) ?? null;
+  const activeOverlays = (state.overlayTrack ?? []).filter(
+    (ov) => currentTime >= ov.timelineStart && currentTime <= ov.timelineStart + ov.durationSec,
+  );
+
+  // V2 画中画/贴纸窗口内直接拖动定位
+  useEffect(() => {
+    if (!draggingOverlayId) return;
+    const onMove = (e: PointerEvent) => {
+      const box = stageRef.current?.getBoundingClientRect();
+      if (!box || box.width <= 1 || box.height <= 1) return;
+      const x = Math.min(0.95, Math.max(0.05, Math.round(((e.clientX - box.left) / box.width) * 1000) / 1000));
+      const y = Math.min(0.95, Math.max(0.05, Math.round(((e.clientY - box.top) / box.height) * 1000) / 1000));
+      onPreviewUpdateOverlay(draggingOverlayId, { x, y });
+    };
+    const onUp = () => setDraggingOverlayId(null);
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    return () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+    };
+  }, [draggingOverlayId, onPreviewUpdateOverlay]);
+
+  // 计算静态图运镜 CSS 实时预览变换
+  const imageMotionStyle = (() => {
+    if (!activeClip || activeClip.mediaType !== "image" || !frame.activeSlot) return undefined;
+    const mp = activeClip.motionPreset ?? "none";
+    if (mp === "none") return undefined;
+    const dur = Math.max(0.2, frame.activeSlot.effectiveDuration);
+    const p = Math.min(1, Math.max(0, (currentTime - frame.activeSlot.timelineStart) / dur));
+    if (mp === "zoom_in") return { transform: `scale(${(1 + 0.16 * p).toFixed(4)})` };
+    if (mp === "zoom_out") return { transform: `scale(${(1.16 - 0.16 * p).toFixed(4)})` };
+    if (mp === "pan_left") return { transform: `scale(1.12) translateX(${(4 - 8 * p).toFixed(2)}%)` };
+    if (mp === "pan_right") return { transform: `scale(1.12) translateX(${(-4 + 8 * p).toFixed(2)}%)` };
+    return undefined;
+  })();
 
   // 驱动视频与独立音频实时贴合 timeline currentTime
   useEffect(() => {
@@ -150,6 +196,7 @@ export function NleMonitorPlayer({
           </div>
         ) : (
           <div
+            ref={stageRef}
             className={`relative flex items-center justify-center overflow-hidden rounded-xl bg-black shadow-2xl ${frameAspectClass}`}
           >
             {activeClip ? (
@@ -157,7 +204,8 @@ export function NleMonitorPlayer({
                 <img
                   src={activeSrc}
                   alt={activeClip.label}
-                  className={`h-full w-full ${
+                  style={imageMotionStyle}
+                  className={`h-full w-full transition-transform duration-75 ${
                     activeClip.fit === "contain" ? "object-contain" : "object-cover"
                   }`}
                 />
@@ -175,6 +223,40 @@ export function NleMonitorPlayer({
             ) : (
               <div className="text-[12px] text-white/40">空白帧（播放头超出片段末尾）</div>
             )}
+
+            {/* V2 画中画 / 贴纸叠加层（可直接在监视器中拖放定位） */}
+            {activeOverlays.map((ov) => {
+              const isSelected = selection?.kind === "overlay" && selection.id === ov.id;
+              const ovSrc = saiosAssetUrl(ov.sourcePath);
+              return (
+                <div
+                  key={ov.id}
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    onSelect({ kind: "overlay", id: ov.id });
+                    onBeginDragHistory();
+                    setDraggingOverlayId(ov.id);
+                  }}
+                  style={{
+                    left: `${ov.x * 100}%`,
+                    top: `${ov.y * 100}%`,
+                    width: `${Math.round(ov.scale * 100)}%`,
+                    opacity: ov.opacity,
+                    transform: "translate(-50%, -50%)",
+                  }}
+                  title="拖动调整叠加层位置"
+                  className={`absolute cursor-move select-none overflow-hidden rounded-lg shadow-lg ${
+                    isSelected ? "ring-2 ring-[#FF7545]" : "hover:ring-1 hover:ring-white/60"
+                  }`}
+                >
+                  {ov.mediaType === "image" ? (
+                    <img src={ovSrc} alt={ov.label} draggable={false} className="block w-full object-contain" />
+                  ) : (
+                    <video src={ovSrc} muted autoPlay loop playsInline className="block w-full object-contain" />
+                  )}
+                </div>
+              );
+            })}
 
             {/* 实时样式字幕 + 词级卡拉OK高亮 */}
             {state.subtitleMode !== "none" && frame.activeSubtitle && (

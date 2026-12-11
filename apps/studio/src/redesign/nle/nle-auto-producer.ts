@@ -651,6 +651,7 @@ export async function produceFullAutoNleProject(
       fadeIn: 0.04,
       fadeOut: 0.05,
       duckOnSpeech: false,
+      ...(sa.asset.waveformPeaks ? { waveformPeaks: sa.asset.waveformPeaks } : {}),
     });
     const cues =
       sa.tts.cues.length > 0
@@ -712,6 +713,7 @@ export async function produceFullAutoNleProject(
         fadeIn: 0.8,
         fadeOut: Math.min(1.5, bgmUseEnd * 0.25),
         duckOnSpeech: true,
+        ...(input.bgmAsset.waveformPeaks ? { waveformPeaks: input.bgmAsset.waveformPeaks } : {}),
       },
     ];
   }
@@ -900,6 +902,7 @@ export async function buildNleProjectFromEditorialDeck(
         fadeIn: 0.04,
         fadeOut: 0.05,
         duckOnSpeech: false,
+        ...(item.voAsset.waveformPeaks ? { waveformPeaks: item.voAsset.waveformPeaks } : {}),
       });
     }
 
@@ -1112,6 +1115,7 @@ export async function buildNleProjectFromStoryDetail(
         fadeIn: 0.04,
         fadeOut: 0.05,
         duckOnSpeech: false,
+        ...(item.voAsset.waveformPeaks ? { waveformPeaks: item.voAsset.waveformPeaks } : {}),
       });
     }
 

@@ -449,6 +449,7 @@ pub enum AssetPathCheck {
 fn allowed_canonical_roots(data_root: &Path) -> Vec<PathBuf> {
     let mut allowed_roots = vec![
         data_root.join("assets"),
+        data_root.join("cards"),
         data_root.join("videos"),
         data_root.join("thumbs"),
         data_root.join("music-exports"),

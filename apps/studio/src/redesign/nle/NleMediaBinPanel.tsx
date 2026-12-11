@@ -46,9 +46,11 @@ interface Props {
   onChangeTab: (tab: MediaBinTab) => void;
   libraryVideos: VideoEntry[];
   importingMedia: boolean;
+  bgmGenerating: boolean;
+  onGenerateBgmPreset: (preset: "warm_piano" | "rain_ambient" | "lofi_pulse" | "tense_pad") => void;
   onPickAndImportMedia: (kind: "all" | "video" | "image" | "audio") => void;
   onImportPath: (path: string) => void;
-  onAddAssetToTrack: (asset: NleMediaAsset, target?: "video" | "voiceover" | "bgm") => void;
+  onAddAssetToTrack: (asset: NleMediaAsset, target?: "video" | "voiceover" | "bgm" | "overlay") => void;
   // AI 导演
   directorPrompt: string;
   onChangeDirectorPrompt: (v: string) => void;
@@ -95,6 +97,8 @@ export function NleMediaBinPanel({
   onChangeTab,
   libraryVideos,
   importingMedia,
+  bgmGenerating,
+  onGenerateBgmPreset,
   onPickAndImportMedia,
   onImportPath,
   onAddAssetToTrack,
@@ -219,6 +223,37 @@ export function NleMediaBinPanel({
               ))}
             </div>
 
+            {/* 内置一键生成氛围 BGM 曲库 */}
+            <div className="space-y-1 rounded-2xl bg-paper-2/85 p-2">
+              <div className="flex items-center justify-between text-[10.5px] text-ink-2">
+                <span className="flex items-center gap-1 font-medium">
+                  <Music2 className="h-3 w-3 text-[#FF7545]" aria-hidden />
+                  一键生成氛围配乐（自动挂 A2 闪避）
+                </span>
+                {bgmGenerating && <LoaderCircle className="h-3 w-3 animate-spin text-[#FF7545]" />}
+              </div>
+              <div className="grid grid-cols-4 gap-1">
+                {(
+                  [
+                    { id: "warm_piano", label: "温暖钢琴" },
+                    { id: "rain_ambient", label: "雨夜白噪" },
+                    { id: "lofi_pulse", label: "轻快节拍" },
+                    { id: "tense_pad", label: "深沉氛围" },
+                  ] as const
+                ).map((preset) => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    disabled={bgmGenerating}
+                    onClick={() => onGenerateBgmPreset(preset.id)}
+                    className="tactile-press rounded-lg bg-white py-1 text-[10px] font-medium text-ink-2 shadow-xs hover:text-ink disabled:opacity-45"
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
             <AnimatePresence initial={false}>
               {libraryOpen && libraryVideos.length > 0 && (
                 <motion.div
@@ -307,14 +342,24 @@ export function NleMediaBinPanel({
                           </button>
                         </div>
                       ) : (
-                        <button
-                          type="button"
-                          onClick={() => onAddAssetToTrack(asset, "video")}
-                          className="tactile-press mt-1.5 flex w-full items-center justify-center gap-1 rounded-lg bg-white py-1 text-[10.5px] font-medium text-ink shadow-sm hover:bg-paper"
-                        >
-                          <Plus className="h-3 w-3" aria-hidden />
-                          加到主轨 V1
-                        </button>
+                        <div className="mt-1.5 grid grid-cols-3 gap-1">
+                          <button
+                            type="button"
+                            onClick={() => onAddAssetToTrack(asset, "video")}
+                            className="tactile-press col-span-2 flex items-center justify-center gap-1 rounded-lg bg-white py-1 text-[10.5px] font-medium text-ink shadow-sm hover:bg-paper"
+                          >
+                            <Plus className="h-3 w-3" aria-hidden />
+                            加主轨 V1
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onAddAssetToTrack(asset, "overlay")}
+                            title="添加到 V2 贴纸/画中画叠加轨"
+                            className="tactile-press rounded-lg bg-white py-1 text-[10px] font-medium text-[#D95525] shadow-sm hover:bg-[#FFF5F0]"
+                          >
+                            + 叠加 V2
+                          </button>
+                        </div>
                       )}
                     </div>
                   );
