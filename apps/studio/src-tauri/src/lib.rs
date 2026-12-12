@@ -4490,6 +4490,7 @@ pub fn run() {
             nle::nle_generate_bgm_preset,
             nle::nle_narrate_tts,
             nle::nle_vision_highlight_scan,
+            nle::nle_smart_cut_scan,
             nle::nle_render,
             nle::nle_search_music_library,
             nle::nle_download_music_track,

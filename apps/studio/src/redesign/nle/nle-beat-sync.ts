@@ -3,10 +3,22 @@
  * 基于 Rust `nle_extract_audio_peaks` 提取的归一化包络（0.08..1.0），
  * 结合局部滑窗平均能量自适应阈值筛选重音脉冲点，将 V1 镜头时长、转场与 V2 花字起始点吸附到鼓点上。
  */
-import { computeV1TimelineLayout } from "./nle-engine";
-import type { NleAudioClip, NleProjectState } from "./nle-types";
+import type { NleShotSegment } from "./nle-api";
+import { computeV1TimelineLayout, makeNleId } from "./nle-engine";
+import type { NleAudioClip, NleProjectState, NleTransitionKind, NleVideoClip } from "./nle-types";
 
 const ROUND2 = (v: number) => Math.round(v * 100) / 100;
+
+export type BeatEnergyLevel = "calm" | "medium" | "intense";
+
+export interface EnergyBeatWindow {
+  start: number;
+  end: number;
+  durationSec: number;
+  energy: BeatEnergyLevel;
+  transitionAfter: NleTransitionKind;
+  transitionDuration: number;
+}
 
 /**
  * 从归一化波形振幅包络中识别显著重音鼓点时间戳（单位：秒）。
@@ -79,99 +91,114 @@ export function resolveProjectBeatMarkers(
   return localBeats.map((b) => ROUND2(leadAudio.timelineStart + b));
 }
 
+function computeMedian(values: readonly number[]): number {
+  if (values.length === 0) return 0.3;
+  const sorted = [...values].sort((a, b) => a - b);
+  return sorted[Math.floor(sorted.length / 2)] ?? 0.3;
+}
+
 /**
- * 按检测到的一组鼓点时间戳自动卡点重排 V1 镜头时长、快剪转场，并按原始区间同步重排 V2 花字与 T1 字幕起止时间。
- * 当 V1 仅有 1 条长视频且跨多个鼓点时，自动沿鼓点切分为多段快剪镜头。
+ * 结合音频包络能量把孤立鼓点整理为呼吸感节奏窗：
+ * - 平缓抒情段合并过密节拍（2.2–4.2s），优先干净硬切/微叠化，告别机械全片白闪；
+ * - 强鼓点波峰切分为高能快剪窗，仅在真实能量跃升点触发短 flash / zoom。
  */
-export function snapV1AndOverlaysToBeats(
-  state: NleProjectState,
+export function buildEnergyAwareBeatWindows(
+  peaks: readonly number[],
+  durationSec: number,
   beats: readonly number[],
   options?: { fastCutFlash?: boolean },
-): { nextState: NleProjectState; snappedClips: number; snappedOverlays: number; snappedSubtitles: number } {
-  const validBeats = Array.from(new Set(beats.filter((b) => Number.isFinite(b) && b > 0.2))).sort(
-    (a, b) => a - b,
-  );
-  if (validBeats.length === 0 || state.videoTrack.length === 0) {
-    return { nextState: state, snappedClips: 0, snappedOverlays: 0, snappedSubtitles: 0 };
-  }
-
+): EnergyBeatWindow[] {
+  const validBeats = Array.from(new Set(beats.filter((b) => Number.isFinite(b) && b > 0.25 && b < durationSec - 0.2)))
+    .sort((a, b) => a - b);
+  const rawBounds = [0, ...validBeats, ROUND2(Math.max(1.2, durationSec))];
+  const median = Math.max(0.12, computeMedian(peaks));
   const fastCutFlash = options?.fastCutFlash ?? true;
-  const oldLayout = computeV1TimelineLayout(state.videoTrack);
-  const oldSlots = oldLayout.slots;
-  const boundaries = [0, ...validBeats];
-  let snappedClips = 0;
 
-  // 若 V1 只有 1 条长视频，按鼓点自动切分成多段卡点快闪镜头
-  let sourceTrack = state.videoTrack;
-  if (
-    state.videoTrack.length === 1 &&
-    state.videoTrack[0].mediaType === "video" &&
-    oldLayout.totalDurationSec > 2.8 &&
-    validBeats.length >= 2
-  ) {
-    const only = state.videoTrack[0];
-    const speed = Math.min(2, Math.max(0.5, only.speed || 1));
-    const slices: typeof state.videoTrack = [];
-    let cursorSrc = only.sourceStart;
-    for (let bi = 0; bi < boundaries.length - 1; bi++) {
-      const segDur = Math.max(0.55, Math.min(6.0, boundaries[bi + 1] - boundaries[bi]));
-      const rawNeed = ROUND2(segDur * speed);
-      if (cursorSrc + 0.5 > only.sourceEnd) break;
-      const segEnd = ROUND2(Math.min(only.sourceEnd, cursorSrc + rawNeed));
-      slices.push({
-        ...only,
-        id: bi === 0 ? only.id : `${only.id}-beat-${bi}`,
-        label: `${only.label} #${bi + 1}`,
-        sourceStart: ROUND2(cursorSrc),
-        sourceEnd: segEnd,
-      });
-      cursorSrc = segEnd;
-      if (slices.length >= 24) break;
+  const sampleWindowEnergy = (t0: number, t1: number): { avg: number; peakAtStart: number } => {
+    if (!peaks.length || durationSec <= 0) return { avg: 0.35, peakAtStart: 0.35 };
+    const span = Math.max(0.5, durationSec);
+    const wrapT0 = ((t0 % span) + span) % span;
+    const wrapT1 = t1 <= span ? t1 : ((t1 % span) + span) % span;
+    const i0 = Math.max(0, Math.min(peaks.length - 1, Math.floor((wrapT0 / span) * (peaks.length - 1))));
+    const i1 = Math.max(i0, Math.min(peaks.length - 1, Math.ceil(((wrapT1 >= wrapT0 ? wrapT1 : span) / span) * (peaks.length - 1))));
+    let sum = 0;
+    for (let i = i0; i <= i1; i++) sum += peaks[i] ?? 0;
+    const avg = sum / Math.max(1, i1 - i0 + 1);
+    const boundaryIdx = Math.max(0, Math.min(peaks.length - 1, Math.round((wrapT1 / span) * (peaks.length - 1))));
+    const peakAtStart = Math.max(
+      peaks[Math.max(0, boundaryIdx - 1)] ?? 0,
+      peaks[boundaryIdx] ?? 0,
+      peaks[Math.min(peaks.length - 1, boundaryIdx + 1)] ?? 0,
+    );
+    return { avg, peakAtStart };
+  };
+
+  // 先在平缓段适当合并过短间隔（< 2.0s），保留高能鼓点快切
+  const mergedBounds: number[] = [0];
+  for (let i = 1; i < rawBounds.length; i++) {
+    const prevT = mergedBounds[mergedBounds.length - 1] ?? 0;
+    const candT = rawBounds[i]!;
+    const span = candT - prevT;
+    const isLast = i === rawBounds.length - 1;
+    if (span < 0.65 && !isLast) continue;
+    const { avg, peakAtStart } = sampleWindowEnergy(prevT, candT);
+    const isIntense = peakAtStart >= median * 1.45 || avg >= median * 1.25;
+    if (!isLast && !isIntense && span < 2.1 && (rawBounds[i + 1] ?? candT) - prevT <= 4.2) {
+      continue;
     }
-    if (slices.length >= 2) {
-      sourceTrack = slices;
+    if (isLast && span < 0.8 && mergedBounds.length > 1) {
+      mergedBounds[mergedBounds.length - 1] = candT;
+    } else {
+      mergedBounds.push(candT);
     }
   }
 
-  const nextVideoTrack = sourceTrack.map((clip, idx) => {
-    const startBoundary = boundaries[idx % Math.max(1, boundaries.length - 1)] ?? idx * 1.8;
-    const nextBoundary =
-      boundaries[(idx % Math.max(1, boundaries.length - 1)) + 1] ?? startBoundary + 1.8;
-    const targetEffectiveDur = Math.max(0.55, Math.min(6.0, nextBoundary - startBoundary));
+  const windows: EnergyBeatWindow[] = [];
+  for (let i = 0; i < mergedBounds.length - 1; i++) {
+    const start = ROUND2(mergedBounds[i]!);
+    const end = ROUND2(mergedBounds[i + 1]!);
+    const dur = ROUND2(Math.max(0.65, end - start));
+    const { avg, peakAtStart } = sampleWindowEnergy(start, end);
+    const energy: BeatEnergyLevel =
+      peakAtStart >= median * 1.45 || avg >= median * 1.25
+        ? "intense"
+        : avg >= median * 0.95
+          ? "medium"
+          : "calm";
 
-    const speed = clip.mediaType === "image" ? 1 : Math.min(2, Math.max(0.5, clip.speed || 1));
-    const maxSpan =
-      clip.mediaType === "image"
-        ? Math.max(targetEffectiveDur, clip.sourceDuration)
-        : Math.max(0.55, (clip.sourceDuration || clip.sourceEnd) - clip.sourceStart);
-    const clampedRawSpan = ROUND2(Math.min(maxSpan, targetEffectiveDur * speed));
-    const nextEnd = ROUND2(clip.sourceStart + Math.max(0.5, clampedRawSpan));
-
-    snappedClips += 1;
-    const transitionAfter =
-      idx === sourceTrack.length - 1
-        ? ("none" as const)
-        : fastCutFlash
-          ? idx % 2 === 0
-            ? ("flash" as const)
-            : ("zoom" as const)
-          : clip.transitionAfter;
-
-    return {
-      ...clip,
-      sourceEnd: nextEnd,
-      sourceDuration:
-        clip.mediaType === "image" ? Math.max(nextEnd, clip.sourceDuration) : clip.sourceDuration,
+    const isLast = i === mergedBounds.length - 2;
+    let transitionAfter: NleTransitionKind = "none";
+    let transitionDuration = 0;
+    if (!isLast && fastCutFlash) {
+      if (energy === "intense" && peakAtStart >= median * 1.5) {
+        transitionAfter = i % 2 === 0 ? "flash" : "zoom";
+        transitionDuration = 0.18;
+      } else if (energy === "calm" && dur >= 2.4 && i % 3 === 2) {
+        transitionAfter = "dissolve";
+        transitionDuration = 0.24;
+      }
+    }
+    windows.push({
+      start,
+      end,
+      durationSec: dur,
+      energy,
       transitionAfter,
-      transitionDuration: transitionAfter === "none" ? 0 : 0.28,
-    };
-  });
+      transitionDuration,
+    });
+  }
+  return windows;
+}
 
+function remapTracksToNewV1Slots(
+  state: NleProjectState,
+  oldSlots: ReturnType<typeof computeV1TimelineLayout>["slots"],
+  nextVideoTrack: NleVideoClip[],
+): { nextVideoTrack: NleVideoClip[]; nextOverlays: NleProjectState["overlayTrack"]; nextSubtitles: NleProjectState["subtitleTrack"]; totalDurationSec: number } {
   const newLayout = computeV1TimelineLayout(nextVideoTrack);
   const newSlots = newLayout.slots;
   const totalDurationSec = newLayout.totalDurationSec;
 
-  // 将原时间线区间 [start, end] 映射到新的对应 V1 镜头区间，避免多花字按数组下标错位或 T1 字幕脱节
   const remapIntervalToSlots = (origStart: number, origEnd: number): { start: number; end: number } => {
     if (oldSlots.length === 0 || newSlots.length === 0) {
       return { start: origStart, end: origEnd };
@@ -189,8 +216,10 @@ export function snapV1AndOverlaysToBeats(
         }
       });
     }
-    const oldSlot = oldSlots[Math.max(0, Math.min(oldSlots.length - 1, slotIdx))];
-    const newSlot = newSlots[Math.max(0, Math.min(newSlots.length - 1, slotIdx))];
+    const clampedIdx = Math.max(0, Math.min(oldSlots.length - 1, slotIdx));
+    const oldSlot = oldSlots[clampedIdx]!;
+    const mappedSlotIdx = Math.min(newSlots.length - 1, Math.round((clampedIdx / Math.max(1, oldSlots.length - 1)) * Math.max(0, newSlots.length - 1)));
+    const newSlot = newSlots[mappedSlotIdx]!;
     const oldSpan = Math.max(0.2, oldSlot.effectiveDuration);
     const newSpan = Math.max(0.4, newSlot.effectiveDuration);
     const relOffset = Math.max(0, Math.min(0.85, (origStart - oldSlot.timelineStart) / oldSpan));
@@ -203,10 +232,8 @@ export function snapV1AndOverlaysToBeats(
     };
   };
 
-  let snappedOverlays = 0;
   const nextOverlays = (state.overlayTrack ?? []).map((ov) => {
     const mapped = remapIntervalToSlots(ov.timelineStart, ov.timelineStart + ov.durationSec);
-    snappedOverlays += 1;
     return {
       ...ov,
       timelineStart: mapped.start,
@@ -214,10 +241,8 @@ export function snapV1AndOverlaysToBeats(
     };
   });
 
-  let snappedSubtitles = 0;
   const nextSubtitles = (state.subtitleTrack ?? []).map((sub) => {
     const mapped = remapIntervalToSlots(sub.start, sub.end);
-    snappedSubtitles += 1;
     return {
       ...sub,
       start: mapped.start,
@@ -225,15 +250,227 @@ export function snapV1AndOverlaysToBeats(
     };
   });
 
+  return { nextVideoTrack, nextOverlays, nextSubtitles, totalDurationSec };
+}
+
+/**
+ * 基于 FFmpeg 自然镜边界与评分结果，为每个音乐能量窗口挑选不跨原片内切点的连续片段，彻底消除生硬重切与盲剪抽搐。
+ */
+export function composeSmartMashupFromShots(
+  state: NleProjectState,
+  shots: readonly NleShotSegment[],
+  beats: readonly number[],
+  peaks: readonly number[] = [],
+  options?: { fastCutFlash?: boolean },
+): { nextState: NleProjectState; snappedClips: number; snappedOverlays: number; snappedSubtitles: number } {
+  const leadAudio = state.bgmTrack[0] ?? state.voiceoverTrack[0];
+  const audioSpan = leadAudio
+    ? Math.max(4, leadAudio.sourceEnd - leadAudio.sourceStart)
+    : Math.max(8, computeV1TimelineLayout(state.videoTrack).totalDurationSec);
+
+  const windows = buildEnergyAwareBeatWindows(
+    peaks.length >= 4 ? peaks : leadAudio?.waveformPeaks ?? [],
+    Math.min(audioSpan, 48),
+    beats,
+    options,
+  );
+  if (windows.length === 0 || shots.length === 0) {
+    return snapV1AndOverlaysToBeats(state, beats, options);
+  }
+
+  const oldLayout = computeV1TimelineLayout(state.videoTrack);
+  const templateByPath = new Map<string, NleVideoClip>();
+  for (const clip of state.videoTrack) {
+    if (!templateByPath.has(clip.sourcePath)) templateByPath.set(clip.sourcePath, clip);
+  }
+
+  const healthyShots = shots.filter((s) => s.score >= 0.35 && s.outSec > s.inSec + 0.45);
+  const pool = healthyShots.length > 0 ? healthyShots : shots;
+  const usedCounts = new Map<number, number>();
+  let lastSourcePath = "";
+  const nextVideoTrack: NleVideoClip[] = [];
+
+  for (let wi = 0; wi < windows.length && nextVideoTrack.length < 22; wi++) {
+    const win = windows[wi]!;
+    let bestIdx = 0;
+    let bestScore = -Infinity;
+    for (let si = 0; si < pool.length; si++) {
+      const sh = pool[si]!;
+      const used = usedCounts.get(si) ?? 0;
+      const energyBonus = sh.energy === win.energy ? 0.42 : 0;
+      const spanBonus = sh.durationSec >= win.durationSec * 0.85 ? 0.35 : -0.25;
+      const repeatPenalty = used * 1.45;
+      const sameFilePenalty = pool.length > 1 && sh.sourcePath === lastSourcePath ? 0.65 : 0;
+      const s = sh.score * 2.0 + energyBonus + spanBonus - repeatPenalty - sameFilePenalty;
+      if (s > bestScore) {
+        bestScore = s;
+        bestIdx = si;
+      }
+    }
+
+    const picked = pool[bestIdx]!;
+    usedCounts.set(bestIdx, (usedCounts.get(bestIdx) ?? 0) + 1);
+    lastSourcePath = picked.sourcePath;
+
+    const tmpl = templateByPath.get(picked.sourcePath);
+    const isImage = tmpl?.mediaType === "image" || /\.(png|jpe?g|webp)$/i.test(picked.sourcePath);
+
+    // 严格在单个自然镜 [inSec, outSec] 内部截取（避开首尾 2 帧原片切点毛刺），绝不跨内切点！
+    const pad = picked.durationSec > 1.0 ? 0.08 : 0.02;
+    const safeIn = ROUND2(picked.inSec + pad);
+    const safeOut = ROUND2(Math.max(safeIn + 0.55, picked.outSec - pad));
+    const safeSpan = ROUND2(safeOut - safeIn);
+
+    let clipIn = safeIn;
+    let clipOut = safeOut;
+    let speed = 1.0;
+
+    if (isImage) {
+      clipIn = 0;
+      clipOut = win.durationSec;
+    } else if (safeSpan >= win.durationSec) {
+      // 镜头够长：取中段稳定区间精准贴合鼓点窗口
+      const center = safeIn + safeSpan * 0.5;
+      clipIn = ROUND2(Math.max(safeIn, center - win.durationSec * 0.5));
+      clipOut = ROUND2(Math.min(safeOut, clipIn + win.durationSec));
+    } else {
+      // 自然镜略短于节拍窗：温和降速（0.76x~1.0x）顺滑填满，绝不越界
+      speed = ROUND2(Math.max(0.76, Math.min(1.0, safeSpan / win.durationSec)));
+      clipIn = safeIn;
+      clipOut = safeOut;
+    }
+
+    const isLast = wi === windows.length - 1 || nextVideoTrack.length === 21;
+    nextVideoTrack.push({
+      id: makeNleId("v1"),
+      assetId: tmpl?.assetId ?? makeNleId("asset"),
+      sourcePath: picked.sourcePath,
+      mediaType: isImage ? "image" : "video",
+      label: picked.label,
+      sourceStart: clipIn,
+      sourceEnd: clipOut,
+      sourceDuration: tmpl?.sourceDuration ?? Math.max(clipOut, picked.outSec),
+      speed,
+      volume: tmpl?.volume ?? 0,
+      fit: tmpl?.fit ?? "cover",
+      motionPreset: isImage ? (wi % 2 === 0 ? "zoom_in" : "zoom_out") : tmpl?.motionPreset,
+      colorPreset: tmpl?.colorPreset ?? "warm_film",
+      brightness: tmpl?.brightness ?? 0,
+      contrast: tmpl?.contrast ?? 1,
+      saturation: tmpl?.saturation ?? 1.06,
+      transitionAfter: isLast ? "none" : win.transitionAfter,
+      transitionDuration: isLast ? 0 : win.transitionDuration,
+      hasAudio: tmpl?.hasAudio ?? false,
+      thumbs: picked.thumbPath ? [picked.thumbPath] : tmpl?.thumbs ?? [],
+    });
+  }
+
+  const mapped = remapTracksToNewV1Slots(state, oldLayout.slots, nextVideoTrack);
   return {
     nextState: {
       ...state,
-      videoTrack: nextVideoTrack,
-      overlayTrack: nextOverlays,
-      subtitleTrack: nextSubtitles,
+      videoTrack: mapped.nextVideoTrack,
+      overlayTrack: mapped.nextOverlays,
+      subtitleTrack: mapped.nextSubtitles,
+    },
+    snappedClips: mapped.nextVideoTrack.length,
+    snappedOverlays: mapped.nextOverlays.length,
+    snappedSubtitles: mapped.nextSubtitles.length,
+  };
+}
+
+/**
+ * 按检测到的一组鼓点时间戳自动卡点重排 V1 镜头时长、能量自适应转场，并按原始区间同步重排 V2 花字与 T1 字幕起止时间。
+ */
+export function snapV1AndOverlaysToBeats(
+  state: NleProjectState,
+  beats: readonly number[],
+  options?: { fastCutFlash?: boolean },
+): { nextState: NleProjectState; snappedClips: number; snappedOverlays: number; snappedSubtitles: number } {
+  const validBeats = Array.from(new Set(beats.filter((b) => Number.isFinite(b) && b > 0.2))).sort(
+    (a, b) => a - b,
+  );
+  if (validBeats.length === 0 || state.videoTrack.length === 0) {
+    return { nextState: state, snappedClips: 0, snappedOverlays: 0, snappedSubtitles: 0 };
+  }
+
+  const oldLayout = computeV1TimelineLayout(state.videoTrack);
+  const leadAudio = state.bgmTrack[0] ?? state.voiceoverTrack[0];
+  const peaks = leadAudio?.waveformPeaks ?? [];
+  const peaksSpan = leadAudio
+    ? Math.max(1.2, leadAudio.sourceEnd - leadAudio.sourceStart)
+    : Math.max(oldLayout.totalDurationSec, (validBeats[validBeats.length - 1] ?? 0) + 1.8);
+  const windows = buildEnergyAwareBeatWindows(peaks, peaksSpan, validBeats, options);
+
+  let sourceTrack = state.videoTrack;
+  if (
+    state.videoTrack.length === 1 &&
+    state.videoTrack[0].mediaType === "video" &&
+    oldLayout.totalDurationSec > 2.8 &&
+    windows.length >= 2
+  ) {
+    const only = state.videoTrack[0];
+    const speed = Math.min(2, Math.max(0.5, only.speed || 1));
+    const slices: NleVideoClip[] = [];
+    let cursorSrc = only.sourceStart;
+    for (let wi = 0; wi < windows.length; wi++) {
+      const segDur = windows[wi]!.durationSec;
+      const rawNeed = ROUND2(segDur * speed);
+      if (cursorSrc + 0.5 > only.sourceEnd) break;
+      const segEnd = ROUND2(Math.min(only.sourceEnd, cursorSrc + rawNeed));
+      slices.push({
+        ...only,
+        id: wi === 0 ? only.id : `${only.id}-beat-${wi}`,
+        label: `${only.label} #${wi + 1}`,
+        sourceStart: ROUND2(cursorSrc),
+        sourceEnd: segEnd,
+      });
+      cursorSrc = segEnd;
+      if (slices.length >= 24) break;
+    }
+    if (slices.length >= 2) {
+      sourceTrack = slices;
+    }
+  }
+
+  let snappedClips = 0;
+  const nextVideoTrack = sourceTrack.map((clip, idx) => {
+    const win = windows[idx % Math.max(1, windows.length)];
+    const targetEffectiveDur = win?.durationSec ?? 1.8;
+
+    const speed = clip.mediaType === "image" ? 1 : Math.min(2, Math.max(0.5, clip.speed || 1));
+    const maxSpan =
+      clip.mediaType === "image"
+        ? Math.max(targetEffectiveDur, clip.sourceDuration)
+        : Math.max(0.55, (clip.sourceDuration || clip.sourceEnd) - clip.sourceStart);
+    const clampedRawSpan = ROUND2(Math.min(maxSpan, targetEffectiveDur * speed));
+    const nextEnd = ROUND2(clip.sourceStart + Math.max(0.5, clampedRawSpan));
+
+    snappedClips += 1;
+    const isLast = idx === sourceTrack.length - 1;
+    const transitionAfter = isLast ? ("none" as const) : (win?.transitionAfter ?? ("none" as const));
+    const transitionDuration = isLast ? 0 : (win?.transitionDuration ?? 0);
+
+    return {
+      ...clip,
+      sourceEnd: nextEnd,
+      sourceDuration:
+        clip.mediaType === "image" ? Math.max(nextEnd, clip.sourceDuration) : clip.sourceDuration,
+      transitionAfter,
+      transitionDuration,
+    };
+  });
+
+  const mapped = remapTracksToNewV1Slots(state, oldLayout.slots, nextVideoTrack);
+  return {
+    nextState: {
+      ...state,
+      videoTrack: mapped.nextVideoTrack,
+      overlayTrack: mapped.nextOverlays,
+      subtitleTrack: mapped.nextSubtitles,
     },
     snappedClips,
-    snappedOverlays,
-    snappedSubtitles,
+    snappedOverlays: mapped.nextOverlays.length,
+    snappedSubtitles: mapped.nextSubtitles.length,
   };
 }

@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { computeV1TimelineLayout, createEmptyNleProject, createTextOverlayClip } from "./nle-engine";
 import {
+  buildEnergyAwareBeatWindows,
+  composeSmartMashupFromShots,
   detectBeatTimestampsFromPeaks,
   resolveProjectBeatMarkers,
   snapV1AndOverlaysToBeats,
@@ -98,5 +100,54 @@ describe("nle-beat-sync 鼓点检测与多轨自动卡点", () => {
     // 第二幕的花字与字幕应跟随第 2 镜新起点（含转场叠化后的实际 slots[1].timelineStart）对齐，不再留在旧时间 5s 处
     const syncedSlots = computeV1TimelineLayout(res.nextState.videoTrack).slots;
     expect(res.nextState.subtitleTrack[1]?.start).toBeCloseTo(syncedSlots[1]!.timelineStart, 1);
+  });
+
+  it("buildEnergyAwareBeatWindows 在平缓钢琴段合并过短碎片且不乱加闪白", () => {
+    const calmPeaks = Array.from({ length: 48 }, (_, i) => (i === 40 ? 0.92 : 0.24 + (i % 3) * 0.02));
+    const windows = buildEnergyAwareBeatWindows(calmPeaks, 12.0, [1.0, 2.0, 3.2, 6.0, 9.8]);
+    expect(windows.length).toBeGreaterThanOrEqual(3);
+    // 平缓首段应合并出呼吸感节奏窗且不用生硬 flash
+    expect(windows[0]!.durationSec).toBeGreaterThanOrEqual(1.9);
+    expect(windows[0]!.transitionAfter).not.toBe("flash");
+  });
+
+  it("composeSmartMashupFromShots 严格在自然镜边界内截取、避免连切同一源文件", () => {
+    const base = createEmptyNleProject("智能混剪边界测试");
+    const state = {
+      ...base,
+      bgmTrack: [
+        {
+          id: "bgm1",
+          sourcePath: "D:/piano.mp3",
+          label: "piano",
+          timelineStart: 0,
+          sourceStart: 0,
+          sourceEnd: 10,
+          sourceDuration: 10,
+          volume: 0.6,
+          fadeIn: 0.2,
+          fadeOut: 0.4,
+          duckOnSpeech: false,
+          waveformPeaks: Array.from({ length: 48 }, (_, i) => (i % 12 === 0 ? 0.92 : 0.22)),
+        },
+      ],
+    };
+    const shots = [
+      { sourcePath: "D:/a.mp4", inSec: 2.09, outSec: 4.5, durationSec: 2.41, score: 0.9, energy: "calm", label: "A-1", summary: "" },
+      { sourcePath: "D:/b.mp4", inSec: 1.0, outSec: 3.8, durationSec: 2.8, score: 0.88, energy: "medium", label: "B-1", summary: "" },
+      { sourcePath: "D:/a.mp4", inSec: 6.72, outSec: 9.2, durationSec: 2.48, score: 0.85, energy: "intense", label: "A-2", summary: "" },
+    ];
+    const beats = [2.4, 5.0, 7.6];
+    const res = composeSmartMashupFromShots(state, shots, beats, state.bgmTrack[0]!.waveformPeaks);
+    expect(res.snappedClips).toBeGreaterThanOrEqual(3);
+    for (const clip of res.nextState.videoTrack) {
+      const matched = shots.find((s) => s.label === clip.label);
+      expect(matched).toBeDefined();
+      // 严禁跨出该自然镜 [inSec, outSec] 范围
+      expect(clip.sourceStart).toBeGreaterThanOrEqual(matched!.inSec);
+      expect(clip.sourceEnd).toBeLessThanOrEqual(matched!.outSec);
+    }
+    // 尽量交错不同源文件
+    expect(res.nextState.videoTrack[0]!.sourcePath).not.toBe(res.nextState.videoTrack[1]!.sourcePath);
   });
 });

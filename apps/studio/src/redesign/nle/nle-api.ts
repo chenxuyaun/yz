@@ -63,6 +63,26 @@ export interface NleVisionScanResponse {
   note?: string | null;
 }
 
+export interface NleShotSegment {
+  sourcePath: string;
+  inSec: number;
+  outSec: number;
+  durationSec: number;
+  score: number;
+  energy: "calm" | "medium" | "intense" | string;
+  label: string;
+  summary: string;
+  thumbPath?: string | null;
+}
+
+export interface NleSmartCutScanResponse {
+  source: "vision+jev" | "vision" | "jev+scene_detect" | "scene_detect" | string;
+  model?: string | null;
+  jevUsed: boolean;
+  shots: NleShotSegment[];
+  note?: string | null;
+}
+
 export async function allowNleMediaFiles(paths: string[]): Promise<number> {
   const unique = Array.from(new Set(paths.map((p) => p.trim()).filter(Boolean)));
   if (unique.length === 0 || !isTauriEnv()) return 0;
@@ -171,6 +191,16 @@ export async function scanNleVisionHighlights(
 ): Promise<NleVisionScanResponse> {
   return saiosRpc<NleVisionScanResponse>("nle_vision_highlight_scan", {
     request: { sourcePaths, goal },
+  });
+}
+
+export async function scanNleSmartCutShots(
+  sourcePaths: string[],
+  goal = "",
+  useVlm = true,
+): Promise<NleSmartCutScanResponse> {
+  return saiosRpc<NleSmartCutScanResponse>("nle_smart_cut_scan", {
+    request: { sourcePaths, goal, useVlm },
   });
 }
 

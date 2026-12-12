@@ -123,7 +123,7 @@ fn run(ffmpeg: &Path, args: &[String]) -> Result<String, String> {
 }
 
 /// 读时长与帧率。
-fn probe(ffmpeg: &Path, video: &Path) -> Result<(f64, f64), String> {
+pub(crate) fn probe(ffmpeg: &Path, video: &Path) -> Result<(f64, f64), String> {
     // 故意让它「失败」：`ffmpeg -i` 没有输出文件时返回非 0，但已经把流信息打到 stderr 了。
     let output = Command::new(ffmpeg)
         .args(["-hide_banner", "-i", &video.to_string_lossy()])
@@ -157,7 +157,7 @@ pub(crate) fn detect_cuts(ffmpeg: &Path, video: &Path, threshold: f64) -> Result
 }
 
 /// 取一帧到目标文件（成功返回 true）。
-fn grab_frame(ffmpeg: &Path, video: &Path, at: f64, target: &Path) -> bool {
+pub(crate) fn grab_frame(ffmpeg: &Path, video: &Path, at: f64, target: &Path) -> bool {
     Command::new(ffmpeg)
         .args([
             "-hide_banner",

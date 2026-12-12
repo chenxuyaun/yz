@@ -91,6 +91,42 @@ pub struct NleVisionScanResponse {
     pub note: Option<String>,
 }
 
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NleSmartCutScanRequest {
+    pub source_paths: Vec<String>,
+    #[serde(default)]
+    pub goal: String,
+    #[serde(default = "default_true")]
+    pub use_vlm: bool,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NleShotSegment {
+    pub source_path: String,
+    pub in_sec: f64,
+    pub out_sec: f64,
+    pub duration_sec: f64,
+    pub score: f64,
+    /// "calm" | "medium" | "intense"
+    pub energy: String,
+    pub label: String,
+    pub summary: String,
+    pub thumb_path: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NleSmartCutScanResponse {
+    /// "vision+jev" | "vision" | "jev+scene_detect" | "scene_detect"
+    pub source: String,
+    pub model: Option<String>,
+    pub jev_used: bool,
+    pub shots: Vec<NleShotSegment>,
+    pub note: Option<String>,
+}
+
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NleVideoClipInput {
@@ -920,6 +956,334 @@ fn parse_vision_highlights(raw: &str) -> Option<Vec<NleHighlightCandidate>> {
         });
     }
     Some(out)
+}
+
+/// 合并过短碎片镜（< 0.65s）到相邻自然镜；若整条视频无硬切且大于 9s，按 ~4.2s 均分平稳采样段。
+pub(crate) fn normalize_natural_shots(raw: &[(f64, f64)], total_dur: f64) -> Vec<(f64, f64)> {
+    const MIN_KEEP_SEC: f64 = 0.65;
+    let mut merged: Vec<(f64, f64)> = Vec::new();
+    for &(s0, s1) in raw {
+        let a = s0.max(0.0);
+        let b = s1.min(total_dur);
+        if b <= a + 0.05 {
+            continue;
+        }
+        if let Some(prev) = merged.last_mut() {
+            if prev.1 - prev.0 < MIN_KEEP_SEC || b - a < MIN_KEEP_SEC {
+                prev.1 = b;
+                continue;
+            }
+        }
+        merged.push((a, b));
+    }
+    if merged.len() > 1 {
+        if let Some(last) = merged.last().copied() {
+            if last.1 - last.0 < MIN_KEEP_SEC {
+                merged.pop();
+                if let Some(prev) = merged.last_mut() {
+                    prev.1 = last.1;
+                }
+            }
+        }
+    }
+    // 整片完全无切点且超过 9 秒时，均分为 ~4.2s 平稳段落避免单镜吃满全片
+    if merged.len() == 1 && total_dur > 9.0 {
+        let segs = ((total_dur / 4.2).round() as usize).clamp(2, 12);
+        let step = total_dur / segs as f64;
+        return (0..segs)
+            .map(|i| (
+                (i as f64 * step * 100.0).round() / 100.0,
+                (((i + 1) as f64 * step).min(total_dur) * 100.0).round() / 100.0,
+            ))
+            .collect();
+    }
+    if merged.is_empty() && total_dur > 0.4 {
+        merged.push((0.0, (total_dur * 100.0).round() / 100.0));
+    }
+    merged
+        .into_iter()
+        .map(|(a, b)| ((a * 100.0).round() / 100.0, (b * 100.0).round() / 100.0))
+        .collect()
+}
+
+pub(crate) fn apply_vlm_shot_scores(raw: &str, shots: &mut [NleShotSegment]) -> bool {
+    let cleaned = raw.trim();
+    let Some(start) = cleaned.find('[') else { return false; };
+    let Some(end) = cleaned.rfind(']') else { return false; };
+    if end <= start {
+        return false;
+    }
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(&cleaned[start..=end]) else {
+        return false;
+    };
+    let Some(items) = val.as_array() else { return false; };
+    let mut updated = 0usize;
+    for item in items {
+        let Some(idx) = item.get("idx").and_then(|v| v.as_u64()).map(|n| n as usize) else {
+            continue;
+        };
+        if idx >= shots.len() {
+            continue;
+        }
+        if let Some(sc) = item.get("score").and_then(|v| v.as_f64()) {
+            shots[idx].score = sc.clamp(0.05, 1.0);
+        }
+        if let Some(en) = item.get("energy").and_then(|v| v.as_str()) {
+            let norm = match en.trim().to_ascii_lowercase().as_str() {
+                "calm" | "low" => "calm",
+                "intense" | "high" => "intense",
+                _ => "medium",
+            };
+            shots[idx].energy = norm.to_owned();
+        }
+        if let Some(lbl) = item.get("label").and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty()) {
+            shots[idx].label = lbl.chars().take(18).collect();
+        }
+        if let Some(sum) = item.get("summary").and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty()) {
+            shots[idx].summary = sum.chars().take(48).collect();
+        }
+        updated += 1;
+    }
+    updated > 0
+}
+
+/// 基于 FFmpeg 镜头自然边界检测 + 每镜关键帧抽取 + 可选 VLM 看图打分 + 可选 JEV 节奏复核。
+pub fn smart_cut_scan_blocking(root: &Path, req: &NleSmartCutScanRequest) -> Result<NleSmartCutScanResponse, String> {
+    let ffmpeg = ffmpeg_path()?;
+    let thumbs_dir = root.join("thumbs");
+    std::fs::create_dir_all(&thumbs_dir).map_err(|e| format!("创建镜头缩略图目录失败：{e}"))?;
+
+    let mut unique_paths: Vec<String> = Vec::new();
+    for sp in &req.source_paths {
+        let clean = sp.trim().to_owned();
+        if !clean.is_empty() && !unique_paths.contains(&clean) {
+            unique_paths.push(clean);
+        }
+    }
+
+    let mut shots: Vec<NleShotSegment> = Vec::new();
+    for sp in unique_paths.into_iter().take(12) {
+        let p = Path::new(&sp);
+        if !p.is_file() {
+            continue;
+        }
+        let stem = p
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("片段")
+            .chars()
+            .take(18)
+            .collect::<String>();
+
+        if is_image_ext(p) {
+            shots.push(NleShotSegment {
+                source_path: sp.clone(),
+                in_sec: 0.0,
+                out_sec: 4.0,
+                duration_sec: 4.0,
+                score: 0.72,
+                energy: "calm".to_owned(),
+                label: stem,
+                summary: "静态图像镜头（适合抒情留白段）".to_owned(),
+                thumb_path: Some(sp),
+            });
+            continue;
+        }
+
+        let Ok((dur, _fps)) = crate::lapian_analyze::probe(&ffmpeg, p) else {
+            continue;
+        };
+        let cuts = crate::lapian_analyze::detect_cuts(&ffmpeg, p, 0.25).unwrap_or_default();
+        let raw_shots = crate::lapian_analyze::shots_from_cuts(&cuts, dur);
+        let natural = normalize_natural_shots(&raw_shots, dur);
+        if natural.is_empty() {
+            continue;
+        }
+
+        let mut hasher = Sha256::new();
+        hasher.update(sp.as_bytes());
+        let file_hash = format!("{:x}", hasher.finalize());
+
+        // 若单条素材自然镜超过 12 个，均匀抽样保留最具代表性的 12 镜
+        let stride = if natural.len() > 12 {
+            (natural.len() as f64 / 12.0).ceil() as usize
+        } else {
+            1
+        };
+
+        for (i, &(in_s, out_s)) in natural.iter().step_by(stride.max(1)).take(12).enumerate() {
+            if shots.len() >= 30 {
+                break;
+            }
+            let span = (out_s - in_s).max(0.5);
+            let mid = (in_s + span * 0.5).min((dur - 0.1).max(0.0));
+            let thumb_file = thumbs_dir.join(format!("shot-{}-{}.jpg", &file_hash[..10], i));
+            let thumb_ok = if thumb_file.is_file() {
+                true
+            } else {
+                crate::lapian_analyze::grab_frame(&ffmpeg, p, mid, &thumb_file)
+            };
+            let thumb_bytes = if thumb_ok {
+                std::fs::metadata(&thumb_file).map(|m| m.len()).unwrap_or(0)
+            } else {
+                0
+            };
+            let likely_black = thumb_ok && thumb_bytes < 1800;
+
+            let energy = if span < 1.6 {
+                "intense"
+            } else if span < 3.2 {
+                "medium"
+            } else {
+                "calm"
+            };
+            let base_score: f64 = if likely_black {
+                0.22
+            } else if (1.0..=4.5).contains(&span) {
+                0.80
+            } else {
+                0.73
+            };
+            let detail_bonus = ((thumb_bytes as f64 / 65000.0).min(0.12) * 100.0).round() / 100.0;
+
+            shots.push(NleShotSegment {
+                source_path: sp.clone(),
+                in_sec: in_s,
+                out_sec: out_s,
+                duration_sec: (span * 100.0).round() / 100.0,
+                score: (base_score + if likely_black { 0.0 } else { detail_bonus }).clamp(0.1, 0.99),
+                energy: energy.to_owned(),
+                label: format!("{stem} · 镜{}", i + 1),
+                summary: if likely_black {
+                    "疑似暗场/黑屏过场帧".to_owned()
+                } else {
+                    format!("自然镜 {in_s:.2}s–{out_s:.2}s（{span:.2}s）")
+                },
+                thumb_path: thumb_ok.then(|| thumb_file.to_string_lossy().into_owned()),
+            });
+        }
+    }
+
+    if shots.is_empty() {
+        return Err("未能从所选素材中检测到有效视频或图像镜头".to_owned());
+    }
+
+    let mut vlm_used = false;
+    let mut vlm_model: Option<String> = None;
+    let mut notes: Vec<String> = Vec::new();
+
+    if req.use_vlm {
+        let mut frame_paths: Vec<PathBuf> = Vec::new();
+        let mut manifest: Vec<String> = Vec::new();
+        for (idx, sh) in shots.iter().enumerate() {
+            if frame_paths.len() >= 16 {
+                break;
+            }
+            if sh.score < 0.3 {
+                continue;
+            }
+            if let Some(tp) = sh.thumb_path.as_deref() {
+                let path = PathBuf::from(tp);
+                if path.is_file() {
+                    frame_paths.push(path);
+                    manifest.push(format!(
+                        "#{} | {} | {:.2}s–{:.2}s ({:.2}s)",
+                        idx, sh.label, sh.in_sec, sh.out_sec, sh.duration_sec
+                    ));
+                }
+            }
+        }
+
+        if !frame_paths.is_empty() {
+            let prompt = format!(
+                "你是动漫/视频混剪导演。下方附图按顺序对应候选自然镜（已锁定无切点区间，绝不修改时间码）。\n创作目标：{}\n候选清单：\n{}\n\n请逐镜评估画面主体清晰度、情绪感染力与动作节奏，淘汰纯过场/无聊空镜头。\n只返回 JSON 数组：[ {{\"idx\":0,\"score\":0.92,\"energy\":\"intense\",\"label\":\"短标签\",\"summary\":\"画面内容\"}} ]，其中 energy 仅填 calm / medium / intense。",
+                if req.goal.trim().is_empty() {
+                    "挑选主体突出、情绪连贯的高光镜头用于音乐混剪"
+                } else {
+                    req.goal.trim()
+                },
+                manifest.join("\n")
+            );
+            let msgs = vec![ChatMessageInput {
+                role: "user".to_owned(),
+                content: prompt,
+            }];
+            match chat_complete_v2_blocking_with_images_and_tier(
+                root,
+                &msgs,
+                None,
+                None,
+                Some("balanced"),
+                Some(1400),
+                Some(0.2),
+                &frame_paths,
+            ) {
+                Ok(resp) => {
+                    vlm_model = Some(resp.model);
+                    if apply_vlm_shot_scores(&resp.content, &mut shots) {
+                        vlm_used = true;
+                    } else {
+                        notes.push("视觉模型返回未解析，已使用 FFmpeg 自然镜切点评分".to_owned());
+                    }
+                }
+                Err(_) => {
+                    notes.push("未启用多模态视觉模型，已使用 FFmpeg 场景切点与帧复杂度评分".to_owned());
+                }
+            }
+        }
+    }
+
+    // 可选 JEV 100ms 级结构化排序/去冗复核（仅送自然镜摘要事实，绝不传原始音视频）
+    let mut jev_used = false;
+    let jev_items: Vec<crate::autocut::JevReviewItemInput> = shots
+        .iter()
+        .enumerate()
+        .take(12)
+        .map(|(idx, s)| crate::autocut::JevReviewItemInput {
+            id: format!("shot-{idx}"),
+            kind: "shot_candidate".to_owned(),
+            start: s.in_sec,
+            end: s.out_sec,
+            reason: format!("{} · 能量={} · 评分={:.2}", s.label, s.energy, s.score),
+            nearby_text: s.summary.clone(),
+        })
+        .collect();
+    if !jev_items.is_empty() {
+        let jev_res = crate::autocut::jev_review_suggestions(
+            root,
+            &crate::autocut::JevReviewRequest { items: jev_items },
+        );
+        if jev_res.source == "jev" {
+            jev_used = true;
+            for d in jev_res.decisions {
+                if let Some(idx) = d.id.strip_prefix("shot-").and_then(|s| s.parse::<usize>().ok()) {
+                    if let Some(sh) = shots.get_mut(idx) {
+                        match d.decision.as_str() {
+                            "keep" => sh.score = (sh.score + 0.08).clamp(0.1, 1.0),
+                            "needs_review" => sh.score = (sh.score - 0.14).clamp(0.05, 1.0),
+                            _ => {}
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let source = match (vlm_used, jev_used) {
+        (true, true) => "vision+jev",
+        (true, false) => "vision",
+        (false, true) => "jev+scene_detect",
+        (false, false) => "scene_detect",
+    }
+    .to_owned();
+
+    Ok(NleSmartCutScanResponse {
+        source,
+        model: vlm_model,
+        jev_used,
+        shots,
+        note: (!notes.is_empty()).then(|| notes.join("；")),
+    })
 }
 
 pub fn nle_target_dimensions(
@@ -2041,6 +2405,29 @@ pub async fn nle_vision_highlight_scan(
 }
 
 #[tauri::command]
+pub async fn nle_smart_cut_scan(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, crate::AppState>,
+    request: NleSmartCutScanRequest,
+) -> Result<NleSmartCutScanResponse, String> {
+    let root = state.data_root().to_path_buf();
+    let res = tauri::async_runtime::spawn_blocking(move || smart_cut_scan_blocking(&root, &request))
+        .await
+        .map_err(|e| format!("智能切镜扫描线程失败：{e}"))??;
+    #[cfg(feature = "protocol-asset")]
+    {
+        use tauri::Manager;
+        let scope = app.asset_protocol_scope();
+        for sh in &res.shots {
+            if let Some(tp) = sh.thumb_path.as_deref() {
+                let _ = scope.allow_file(Path::new(tp));
+            }
+        }
+    }
+    Ok(res)
+}
+
+#[tauri::command]
 pub async fn nle_render(
     app: tauri::AppHandle,
     state: tauri::State<'_, crate::AppState>,
@@ -3023,6 +3410,38 @@ mod tests {
         assert!((result.actual_duration_sec - 3.2).abs() < 0.45, "got {}", result.actual_duration_sec);
 
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn normalizes_natural_shots_and_applies_vlm_scores() {
+        // 合并 < 0.65s 碎片镜，保留真实大跨度自然镜
+        let raw = vec![(0.0, 2.09), (2.09, 2.40), (2.40, 6.72), (6.72, 15.35), (15.35, 15.60)];
+        let norm = normalize_natural_shots(&raw, 15.60);
+        assert_eq!(norm.len(), 3);
+        assert!(norm[0].1 >= 2.09);
+        assert_eq!(norm.last().unwrap().1, 15.60);
+
+        let mut segs = vec![
+            NleShotSegment {
+                source_path: "a.mp4".to_owned(),
+                in_sec: 0.0,
+                out_sec: 2.09,
+                duration_sec: 2.09,
+                score: 0.7,
+                energy: "medium".to_owned(),
+                label: "old".to_owned(),
+                summary: "".to_owned(),
+                thumb_path: None,
+            },
+        ];
+        let applied = apply_vlm_shot_scores(
+            r#"[{"idx":0,"score":0.95,"energy":"intense","label":"泪目转身","summary":"高光特写"}]"#,
+            &mut segs,
+        );
+        assert!(applied);
+        assert_eq!(segs[0].score, 0.95);
+        assert_eq!(segs[0].energy, "intense");
+        assert_eq!(segs[0].label, "泪目转身");
     }
 
     #[test]

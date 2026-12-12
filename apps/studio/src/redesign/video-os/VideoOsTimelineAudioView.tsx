@@ -39,12 +39,14 @@ import {
   importNleMediaFile,
   narrateNleTts,
   pickNleMediaFiles,
+  scanNleSmartCutShots,
   searchNleMusicLibrary,
   type NleDownloadedMusicResult,
   type NleMusicLibraryTrack,
 } from "../nle/nle-api";
 import { isTauriEnv, saiosAssetUrl } from "../../saios/saios-api";
 import {
+  composeSmartMashupFromShots,
   detectBeatTimestampsFromPeaks,
   snapV1AndOverlaysToBeats,
 } from "../nle/nle-beat-sync";
@@ -129,7 +131,7 @@ export function VideoOsTimelineAudioView({
   const [bgmGenerating, setBgmGenerating] = useState(false);
   const [audioOpBusy, setAudioOpBusy] = useState(false);
   const [leftTab, setLeftTab] = useState<"clips" | "subs" | "overlays">("clips");
-  const [lastBeatSummary, setLastBeatSummary] = useState<{ beats: number; clips: number } | null>(null);
+  const [lastBeatSummary, setLastBeatSummary] = useState<{ beats: number; clips: number; mode?: string } | null>(null);
 
   // 在线免版权音乐库检索与试听状态
   const [musicQuery, setMusicQuery] = useState("日漫纯爱钢琴");
@@ -327,7 +329,15 @@ export function VideoOsTimelineAudioView({
       ctx.onError("请先在配乐或口播轨道导入/下载音频后再执行鼓点卡点");
       return;
     }
-    if (state.videoTrack.length === 0) {
+    const candidatePaths = Array.from(
+      new Set([
+        ...state.videoTrack.map((c) => c.sourcePath),
+        ...state.assets
+          .filter((a) => a.mediaType === "video" || a.mediaType === "image")
+          .map((a) => a.sourcePath),
+      ].filter(Boolean)),
+    );
+    if (state.videoTrack.length === 0 && candidatePaths.length === 0) {
       ctx.onError("当前 V1 主轨还没有画面镜头，请先去「分镜与故事板 → 按分场剧本批量补齐画面」或「资产库」加入镜头后再卡点");
       return;
     }
@@ -344,11 +354,39 @@ export function VideoOsTimelineAudioView({
         return;
       }
       const absBeats = beats.map((b) => leadClip.timelineStart + b);
-      const snappedCount = snapV1AndOverlaysToBeats(state, absBeats, {
-        fastCutFlash: true,
-      }).snappedClips;
+
+      // 先做 FFmpeg 自然镜切分 + 可选 VLM/JEV 看图评分，再在单镜内部不跨切点完成能量自适应卡点
+      const scanRes =
+        isTauriEnv() && candidatePaths.length > 0
+          ? await scanNleSmartCutShots(
+              candidatePaths,
+              state.title || "日漫纯爱高光混剪",
+              true,
+            ).catch(() => null)
+          : null;
+
+      const modeLabel =
+        scanRes?.source === "vision+jev"
+          ? "自然镜+VLM+JEV"
+          : scanRes?.source === "vision"
+            ? "自然镜+VLM"
+            : scanRes?.source === "jev+scene_detect"
+              ? "自然镜+JEV"
+              : scanRes?.shots?.length
+                ? "自然镜切分"
+                : "能量节拍";
+
+      const syncedPreview =
+        scanRes && scanRes.shots.length > 0
+          ? composeSmartMashupFromShots(state, scanRes.shots, absBeats, peaks, { fastCutFlash: true })
+          : snapV1AndOverlaysToBeats(state, absBeats, { fastCutFlash: true });
+      const snappedCount = syncedPreview.snappedClips;
+
       ctx.onCommitState((prev) => {
-        const synced = snapV1AndOverlaysToBeats(prev, absBeats, { fastCutFlash: true });
+        const synced =
+          scanRes && scanRes.shots.length > 0
+            ? composeSmartMashupFromShots(prev, scanRes.shots, absBeats, peaks, { fastCutFlash: true })
+            : snapV1AndOverlaysToBeats(prev, absBeats, { fastCutFlash: true });
         return {
           ...synced.nextState,
           bgmTrack: synced.nextState.bgmTrack.map((c) =>
@@ -358,10 +396,12 @@ export function VideoOsTimelineAudioView({
             c.id === leadClip.id ? { ...c, waveformPeaks: peaks } : c,
           ),
         };
-      }, `音乐鼓点卡点 (${beats.length} 拍)`);
-      setLastBeatSummary({ beats: beats.length, clips: snappedCount });
+      }, `智能切镜卡点 (${beats.length} 拍 · ${modeLabel})`);
+      setLastBeatSummary({ beats: beats.length, clips: snappedCount, mode: modeLabel });
       ctx.onNotify(
-        `已识别 ${beats.length} 个强鼓点并完成 ${snappedCount} 镜 V1 快切、V2 花字与 T1 字幕全轨对齐`,
+        scanRes && scanRes.shots.length > 0
+          ? `已完成「${modeLabel}」（识别 ${scanRes.shots.length} 个自然镜，避开原片内切点），按音乐起伏排出 ${snappedCount} 镜平滑卡点`
+          : `已识别 ${beats.length} 个强鼓点并按音乐能量完成 ${snappedCount} 镜 V1、V2 与 T1 对齐`,
       );
     } catch (err) {
       ctx.onError(err instanceof Error ? err.message : String(err));
@@ -1397,7 +1437,7 @@ export function VideoOsTimelineAudioView({
                     onClick={() => ctx.onNavigate("timeline")}
                     className="tactile-press rounded-xl bg-emerald-50 px-2.5 py-1.5 text-[11px] font-medium text-emerald-700 ring-1 ring-emerald-200"
                   >
-                    已对齐 {lastBeatSummary.beats} 拍 / {lastBeatSummary.clips} 镜 · 去时间线查看 →
+                    已对齐 {lastBeatSummary.beats} 拍 / {lastBeatSummary.clips} 镜{lastBeatSummary.mode ? `（${lastBeatSummary.mode}）` : ""} · 去时间线查看 →
                   </button>
                 )}
                 <button
@@ -1406,8 +1446,8 @@ export function VideoOsTimelineAudioView({
                   onClick={() => void handleBeatSyncTimeline()}
                   className="tactile-press inline-flex items-center gap-1 rounded-xl bg-[#7959F5] px-3 py-1.5 text-[11.5px] font-semibold text-white disabled:opacity-45"
                 >
-                  <Sparkles className="h-3.5 w-3.5" />
-                  按音乐鼓点卡点排镜
+                  {audioOpBusy ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
+                  {audioOpBusy ? "自然镜分析中..." : "按音乐鼓点卡点排镜"}
                 </button>
               </div>
             </div>
