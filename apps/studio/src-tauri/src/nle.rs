@@ -2445,36 +2445,16 @@ pub fn download_music_track_blocking(
     let clean_url = url.trim();
     yz_kernel::validate_credential_url(clean_url, false)?;
 
-    let resp = ureq::get(clean_url)
-        .set("User-Agent", "YunCaiStudio/0.1 (https://yuncai.site)")
-        .timeout(Duration::from_secs(30))
-        .call()
-        .map_err(|e| format!("下载在线配乐失败：{e}"))?;
-
-    let ctype = resp.header("Content-Type").unwrap_or("").to_ascii_lowercase();
     let low_url = clean_url.to_ascii_lowercase();
-    let ext = if low_url.contains(".wav") || ctype.contains("wav") {
+    let guess_ext = if low_url.contains(".wav") {
         "wav"
-    } else if low_url.contains(".ogg") || ctype.contains("ogg") {
+    } else if low_url.contains(".ogg") {
         "ogg"
-    } else if low_url.contains(".m4a") || ctype.contains("mp4") || ctype.contains("aac") {
+    } else if low_url.contains(".m4a") {
         "m4a"
     } else {
         "mp3"
     };
-
-    const MAX_AUDIO_BYTES: usize = 32 * 1024 * 1024;
-    let mut buf = Vec::new();
-    let mut reader = resp.into_reader().take((MAX_AUDIO_BYTES + 1) as u64);
-    reader
-        .read_to_end(&mut buf)
-        .map_err(|e| format!("读取在线音频流失败：{e}"))?;
-    if buf.len() > MAX_AUDIO_BYTES {
-        return Err("在线音频超过 32MB 上限，请选择更短的配乐片段".to_owned());
-    }
-    if buf.len() < 1024 {
-        return Err("下载到的音频文件过小或无效，请换一首重试".to_owned());
-    }
 
     let mut hasher = Sha256::new();
     hasher.update(clean_url.as_bytes());
@@ -2482,8 +2462,52 @@ pub fn download_music_track_blocking(
 
     let dir = root.join("music-exports");
     std::fs::create_dir_all(&dir).map_err(|e| format!("建配乐输出目录失败：{e}"))?;
-    let out_path = dir.join(format!("lib-{}.{ext}", &key[..12]));
-    std::fs::write(&out_path, &buf).map_err(|e| format!("保存配乐文件失败：{e}"))?;
+
+    // Reuse cached file on disk when already downloaded for this URL.
+    let cached_path = ["mp3", "wav", "ogg", "m4a"]
+        .iter()
+        .map(|e| dir.join(format!("lib-{}.{e}", &key[..12])))
+        .find(|p| p.metadata().map(|m| m.len() >= 1024).unwrap_or(false));
+
+    let out_path = if let Some(existing) = cached_path {
+        existing
+    } else {
+        let resp = ureq::get(clean_url)
+            .set("User-Agent", "YunCaiStudio/0.1 (https://yuncai.site)")
+            .timeout(Duration::from_secs(45))
+            .call()
+            .map_err(|e| format!("下载在线配乐失败：{e}"))?;
+
+        let ctype = resp.header("Content-Type").unwrap_or("").to_ascii_lowercase();
+        let ext = if guess_ext != "mp3" {
+            guess_ext
+        } else if ctype.contains("wav") {
+            "wav"
+        } else if ctype.contains("ogg") {
+            "ogg"
+        } else if ctype.contains("mp4") || ctype.contains("aac") {
+            "m4a"
+        } else {
+            "mp3"
+        };
+
+        const MAX_AUDIO_BYTES: usize = 32 * 1024 * 1024;
+        let mut buf = Vec::new();
+        let mut reader = resp.into_reader().take((MAX_AUDIO_BYTES + 1) as u64);
+        reader
+            .read_to_end(&mut buf)
+            .map_err(|e| format!("读取在线音频流失败：{e}"))?;
+        if buf.len() > MAX_AUDIO_BYTES {
+            return Err("在线音频超过 32MB 上限，请选择更短的配乐片段".to_owned());
+        }
+        if buf.len() < 1024 {
+            return Err("下载到的音频文件过小或无效，请换一首重试".to_owned());
+        }
+
+        let target = dir.join(format!("lib-{}.{ext}", &key[..12]));
+        std::fs::write(&target, &buf).map_err(|e| format!("保存配乐文件失败：{e}"))?;
+        target
+    };
 
     let path_str = out_path.to_string_lossy().into_owned();
     let ffprobe_bin = ffprobe_path().ok();

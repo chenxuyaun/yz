@@ -40,8 +40,10 @@ import {
   narrateNleTts,
   pickNleMediaFiles,
   searchNleMusicLibrary,
+  type NleDownloadedMusicResult,
   type NleMusicLibraryTrack,
 } from "../nle/nle-api";
+import { isTauriEnv, saiosAssetUrl } from "../../saios/saios-api";
 import {
   detectBeatTimestampsFromPeaks,
   snapV1AndOverlaysToBeats,
@@ -137,8 +139,11 @@ export function VideoOsTimelineAudioView({
   const [musicEffectiveQuery, setMusicEffectiveQuery] = useState("");
   const [musicWarning, setMusicWarning] = useState("");
   const [downloadingTrackId, setDownloadingTrackId] = useState<string | null>(null);
+  const [previewLoadingTrackId, setPreviewLoadingTrackId] = useState<string | null>(null);
   const [previewingTrackId, setPreviewingTrackId] = useState<string | null>(null);
   const previewAudioRef = useRef<HTMLAudioElement | null>(null);
+  const previewCacheRef = useRef<Map<string, NleDownloadedMusicResult>>(new Map());
+  const previewReqSeqRef = useRef(0);
 
   useEffect(() => {
     return () => {
@@ -387,34 +392,110 @@ export function VideoOsTimelineAudioView({
     }
   };
 
-  const handleTogglePreviewTrack = (track: NleMusicLibraryTrack) => {
+  const playLocalCachedTrack = async (track: NleMusicLibraryTrack, seq: number) => {
+    let cached = previewCacheRef.current.get(track.streamUrl);
+    if (!cached) {
+      setPreviewLoadingTrackId(track.id);
+      try {
+        cached = await downloadNleMusicTrack(track.streamUrl, track.title);
+        previewCacheRef.current.set(track.streamUrl, cached);
+      } catch (err) {
+        if (previewReqSeqRef.current === seq) {
+          setPreviewingTrackId(null);
+          setMusicWarning(`试听拉取失败：${err instanceof Error ? err.message : String(err)}`);
+        }
+        return;
+      } finally {
+        if (previewReqSeqRef.current === seq) {
+          setPreviewLoadingTrackId(null);
+        }
+      }
+    }
+    if (previewReqSeqRef.current !== seq || !previewAudioRef.current) return;
+    previewAudioRef.current.src = saiosAssetUrl(cached.sourcePath);
+    setPreviewingTrackId(track.id);
+    try {
+      await previewAudioRef.current.play();
+    } catch (err) {
+      if (previewReqSeqRef.current === seq) {
+        setPreviewingTrackId(null);
+        setMusicWarning(`试听播放受阻（${err instanceof Error ? err.message : "blocked"}），可直接点击「入轨 A2」`);
+      }
+    }
+  };
+
+  const handleTogglePreviewTrack = async (track: NleMusicLibraryTrack) => {
     if (previewingTrackId === track.id) {
+      previewReqSeqRef.current += 1;
       previewAudioRef.current?.pause();
       setPreviewingTrackId(null);
       return;
     }
+
+    const seq = ++previewReqSeqRef.current;
+    previewAudioRef.current?.pause();
+    setPreviewingTrackId(null);
+    setMusicWarning("");
+
     if (!previewAudioRef.current) {
       previewAudioRef.current = new Audio();
       previewAudioRef.current.addEventListener("ended", () => setPreviewingTrackId(null));
-      previewAudioRef.current.addEventListener("error", () => {
-        setPreviewingTrackId(null);
-        setMusicWarning("当前外链试听流受阻，可直接点「+ 入轨 A2」由桌面端拉取到本地播放");
-      });
     }
-    previewAudioRef.current.pause();
+
+    const cached = previewCacheRef.current.get(track.streamUrl);
+    if (cached) {
+      previewAudioRef.current.onerror = () => {
+        if (previewReqSeqRef.current === seq) {
+          setPreviewingTrackId(null);
+          setMusicWarning("音频解码或加载受阻，可点击「入轨 A2」或换一首重试");
+        }
+      };
+      previewAudioRef.current.src = saiosAssetUrl(cached.sourcePath);
+      setPreviewingTrackId(track.id);
+      try {
+        await previewAudioRef.current.play();
+      } catch {
+        if (previewReqSeqRef.current === seq) setPreviewingTrackId(null);
+      }
+      return;
+    }
+
+    // Stream directly first (sub-second start via CSP-whitelisted media-src); fall back to Rust cache if blocked.
+    previewAudioRef.current.onerror = () => {
+      if (previewReqSeqRef.current !== seq) return;
+      if (isTauriEnv()) {
+        previewAudioRef.current!.onerror = null;
+        void playLocalCachedTrack(track, seq);
+      } else {
+        setPreviewingTrackId(null);
+        setMusicWarning("当前浏览器内核拦截了外链试听，可下载本地后导入 A2 播放");
+      }
+    };
     previewAudioRef.current.src = track.streamUrl;
     setPreviewingTrackId(track.id);
-    void previewAudioRef.current.play().catch(() => {
-      setPreviewingTrackId(null);
-      setMusicWarning("当前浏览器内核拦截了外链试听，可直接点「+ 入轨 A2」下载到本地使用");
-    });
+    try {
+      await previewAudioRef.current.play();
+    } catch {
+      if (previewReqSeqRef.current !== seq) return;
+      if (isTauriEnv()) {
+        previewAudioRef.current.onerror = null;
+        await playLocalCachedTrack(track, seq);
+      } else {
+        setPreviewingTrackId(null);
+        setMusicWarning("当前浏览器内核拦截了外链试听，可下载本地后导入 A2 播放");
+      }
+    }
   };
 
   const handleDownloadTrackToA2 = async (track: NleMusicLibraryTrack) => {
     if (downloadingTrackId) return;
     setDownloadingTrackId(track.id);
     try {
-      const dl = await downloadNleMusicTrack(track.streamUrl, track.title);
+      let dl = previewCacheRef.current.get(track.streamUrl);
+      if (!dl) {
+        dl = await downloadNleMusicTrack(track.streamUrl, track.title);
+        previewCacheRef.current.set(track.streamUrl, dl);
+      }
       ctx.onCommitState((prev) => ({
         ...prev,
         bgmTrack: [
@@ -1201,16 +1282,19 @@ export function VideoOsTimelineAudioView({
                         <div className="flex shrink-0 items-center gap-1">
                           <button
                             type="button"
-                            onClick={() => handleTogglePreviewTrack(tr)}
-                            className="tactile-press inline-flex items-center gap-0.5 rounded-lg bg-white px-2 py-1 text-[10.5px] font-medium text-ink ring-1 ring-black/8"
-                            title={isPlayingPreview ? "停止试听" : "在线试听"}
+                            disabled={previewLoadingTrackId === tr.id}
+                            onClick={() => void handleTogglePreviewTrack(tr)}
+                            className="tactile-press inline-flex items-center gap-0.5 rounded-lg bg-white px-2 py-1 text-[10.5px] font-medium text-ink ring-1 ring-black/8 disabled:opacity-60"
+                            title={isPlayingPreview ? "停止试听" : "本地缓存试听"}
                           >
-                            {isPlayingPreview ? (
+                            {previewLoadingTrackId === tr.id ? (
+                              <LoaderCircle className="h-3 w-3 animate-spin text-[#FF7545]" />
+                            ) : isPlayingPreview ? (
                               <Pause className="h-3 w-3 text-[#FF7545]" />
                             ) : (
                               <Play className="h-3 w-3" />
                             )}
-                            {isPlayingPreview ? "停" : "试听"}
+                            {previewLoadingTrackId === tr.id ? "缓冲" : isPlayingPreview ? "停" : "试听"}
                           </button>
                           <button
                             type="button"

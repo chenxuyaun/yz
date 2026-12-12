@@ -28,7 +28,7 @@
         "script-src": "'self'",
         "style-src": "'self' 'unsafe-inline'",
         "img-src": "'self' asset: http://asset.localhost blob: data: https://yuncai.site https://pub-54e40727ca014de0a7fecf608f7b0412.r2.dev https://*.qpic.cn http://*.qpic.cn https://*.toutiaoimg.com https://*.byteimg.com https://*.hdslb.com https://*.bdstatic.com https://*.douyinpic.com https://*.xhscdn.com",
-        "media-src": "'self' asset: http://asset.localhost blob: data:",
+        "media-src": "'self' asset: http://asset.localhost blob: data: https://*.freesound.org https://*.jamendo.com https://archive.org https://*.archive.org https://*.openverse.org https://upload.wikimedia.org",
         "font-src": "'self' data:",
         "connect-src": "'self' ipc: http://ipc.localhost"
       },
