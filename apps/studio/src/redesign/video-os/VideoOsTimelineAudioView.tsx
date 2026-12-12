@@ -73,6 +73,7 @@ interface Props {
   onUndo: () => void;
   onRedo?: () => void;
   onSplitAtPlayhead: () => void;
+  onDuplicateSelectedShot?: () => void;
   onDeleteSelectedShot: () => void;
   onReorderV1: (fromIdx: number, toIdx: number) => void;
   onToggleTrackPref: (kind: "locked" | "hidden", trackKey: string) => void;
@@ -101,6 +102,7 @@ export function VideoOsTimelineAudioView({
   onUndo,
   onRedo,
   onSplitAtPlayhead,
+  onDuplicateSelectedShot,
   onDeleteSelectedShot,
   onReorderV1,
   onToggleTrackPref,
@@ -768,89 +770,6 @@ export function VideoOsTimelineAudioView({
               <div className="space-y-2.5 text-[12px]">
                 <div className="grid grid-cols-2 gap-2">
                   <div>
-                    <div className="flex justify-between text-[11px] text-ink-2">
-                      <span>播放倍速</span>
-                      <span className="tabular-nums-strict">{(activeClip.speed || 1).toFixed(2)}×</span>
-                    </div>
-                    <input
-                      type="range"
-                      min={0.5}
-                      max={2}
-                      step={0.05}
-                      value={activeClip.speed || 1}
-                      onChange={(e) => updateClip({ speed: Number(e.target.value) })}
-                      className="w-full accent-[#FF7545]"
-                    />
-                  </div>
-                  <div>
-                    <div className="flex justify-between text-[11px] text-ink-2">
-                      <span>饱和度</span>
-                      <span className="tabular-nums-strict">{(activeClip.saturation ?? 1).toFixed(2)}</span>
-                    </div>
-                    <input
-                      type="range"
-                      min={0}
-                      max={1.8}
-                      step={0.05}
-                      value={activeClip.saturation ?? 1}
-                      onChange={(e) => updateClip({ saturation: Number(e.target.value) })}
-                      className="w-full accent-[#FF7545]"
-                    />
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-2 gap-2">
-                  <div>
-                    <label className="mb-0.5 block text-[10.5px] text-ink-2">素材入点 (s)</label>
-                    <input
-                      type="number"
-                      min={0}
-                      max={Math.max(0, activeClip.sourceEnd - 0.5)}
-                      step={0.1}
-                      value={activeClip.sourceStart}
-                      onChange={(e) => {
-                        const v = Math.max(0, Math.min(activeClip.sourceEnd - 0.5, Number(e.target.value) || 0));
-                        updateClip({ sourceStart: v });
-                      }}
-                      className="tactile-input w-full rounded-lg bg-paper-2 px-2 py-1 text-[11.5px] tabular-nums-strict"
-                    />
-                  </div>
-                  <div>
-                    <label className="mb-0.5 block text-[10.5px] text-ink-2">素材出点 (s)</label>
-                    <input
-                      type="number"
-                      min={activeClip.sourceStart + 0.5}
-                      max={Math.max(activeClip.sourceDuration || 60, activeClip.sourceEnd + 10)}
-                      step={0.1}
-                      value={activeClip.sourceEnd}
-                      onChange={(e) => {
-                        const v = Math.max(activeClip.sourceStart + 0.5, Number(e.target.value) || activeClip.sourceEnd);
-                        updateClip({ sourceEnd: v });
-                      }}
-                      className="tactile-input w-full rounded-lg bg-paper-2 px-2 py-1 text-[11.5px] tabular-nums-strict"
-                    />
-                  </div>
-                </div>
-
-                {activeClip.mediaType === "video" && activeClip.hasAudio && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      ctx.onCommitState((prev) => {
-                        const detached = extractAudioFromVideoClip(prev, activeClip.id);
-                        return detached ?? prev;
-                      }, `分离「${activeClip.label}」原声到 A1`);
-                      ctx.onNotify("已分离视频原声至 A1 音轨");
-                    }}
-                    className="tactile-press flex w-full items-center justify-center gap-1 rounded-xl bg-paper-2 py-1.5 text-[11px] font-medium text-ink hover:text-[#FF7545]"
-                  >
-                    <Layers className="h-3.5 w-3.5" />
-                    分离原声至 A1（方便做 J/L Cut）
-                  </button>
-                )}
-
-                <div className="grid grid-cols-2 gap-2">
-                  <div>
                     <label className="mb-1 block text-[11px] text-ink-2">运镜效果</label>
                     <select
                       value={activeClip.motionPreset ?? "none"}
@@ -1276,6 +1195,7 @@ export function VideoOsTimelineAudioView({
         onUndo={onUndo}
         onRedo={onRedo}
         onSplitAtPlayhead={onSplitAtPlayhead}
+        onDuplicateSelectedShot={onDuplicateSelectedShot}
         onDeleteSelectedShot={onDeleteSelectedShot}
         onReorderV1={onReorderV1}
         onToggleTrackPref={onToggleTrackPref}

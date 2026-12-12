@@ -43,6 +43,7 @@ import {
   computeTotalProjectDuration,
   computeV1TimelineLayout,
   createEmptyNleProject,
+  duplicateSelectionInProject,
   ensureVideoOsMeta,
   pushNleHistory,
   reorderVideoClips,
@@ -388,6 +389,17 @@ export function VideoOsWorkspace({
     setShotIndex((i) => Math.max(0, i - 1));
   };
 
+  const handleDuplicateSelectedShot = () => {
+    const clip = state.videoTrack[shotIndex];
+    if (!clip) return;
+    commitState((prev) => {
+      const dup = duplicateSelectionInProject(prev, { kind: "video", id: clip.id });
+      return dup ? dup.nextState : prev;
+    }, `复制镜头「${clip.label}」`);
+    setShotIndex((i) => i + 1);
+    setNotice(`已复制镜头「${clip.label}」`);
+  };
+
   const handleReorderV1 = (fromIdx: number, toIdx: number) => {
     commitState(
       (prev) => ({
@@ -668,6 +680,7 @@ export function VideoOsWorkspace({
               onRedo={handleRedo}
               onRestoreSnapshot={handleRestoreSnapshot}
               onSplitAtPlayhead={handleSplitAtPlayhead}
+              onDuplicateSelectedShot={handleDuplicateSelectedShot}
               onDeleteSelectedShot={handleDeleteSelectedShot}
               onReorderV1={handleReorderV1}
               onToggleTrackPref={handleToggleTrackPref}
@@ -689,6 +702,7 @@ export function VideoOsWorkspace({
               onUndo={handleUndo}
               onRedo={handleRedo}
               onSplitAtPlayhead={handleSplitAtPlayhead}
+              onDuplicateSelectedShot={handleDuplicateSelectedShot}
               onDeleteSelectedShot={handleDeleteSelectedShot}
               onReorderV1={handleReorderV1}
               onToggleTrackPref={handleToggleTrackPref}

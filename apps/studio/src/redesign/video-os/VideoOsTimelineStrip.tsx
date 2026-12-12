@@ -7,6 +7,7 @@
 import { useState } from "react";
 import {
   Captions,
+  Copy,
   Eye,
   EyeOff,
   Film,
@@ -90,6 +91,7 @@ interface Props {
   onUndo: () => void;
   onRedo?: () => void;
   onSplitAtPlayhead: () => void;
+  onDuplicateSelectedShot?: () => void;
   onDeleteSelectedShot: () => void;
   onReorderV1: (fromIdx: number, toIdx: number) => void;
   onToggleTrackPref: (kind: "locked" | "hidden", trackKey: string) => void;
@@ -109,6 +111,7 @@ export function VideoOsTimelineStrip({
   onUndo,
   onRedo,
   onSplitAtPlayhead,
+  onDuplicateSelectedShot,
   onDeleteSelectedShot,
   onReorderV1,
   onToggleTrackPref,
@@ -184,6 +187,18 @@ export function VideoOsTimelineStrip({
             <Scissors className="h-3.5 w-3.5" aria-hidden />
             切分
           </button>
+          {onDuplicateSelectedShot && (
+            <button
+              type="button"
+              disabled={v1Locked || state.videoTrack.length === 0}
+              onClick={onDuplicateSelectedShot}
+              title="复制当前选中镜头"
+              className="tactile-press inline-flex items-center gap-1 rounded-lg bg-paper-2 px-2 py-1 text-[11px] font-medium text-ink-2 hover:text-ink disabled:opacity-35"
+            >
+              <Copy className="h-3.5 w-3.5" aria-hidden />
+              复制
+            </button>
+          )}
           <button
             type="button"
             disabled={v1Locked || state.videoTrack.length === 0}

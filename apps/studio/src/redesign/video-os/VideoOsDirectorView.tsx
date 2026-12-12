@@ -56,6 +56,7 @@ interface Props {
   onRedo?: () => void;
   onRestoreSnapshot: (snap: NleEditableSnapshot) => void;
   onSplitAtPlayhead: () => void;
+  onDuplicateSelectedShot?: () => void;
   onDeleteSelectedShot: () => void;
   onReorderV1: (fromIdx: number, toIdx: number) => void;
   onToggleTrackPref: (kind: "locked" | "hidden", trackKey: string) => void;
@@ -82,6 +83,7 @@ export function VideoOsDirectorView({
   onRedo,
   onRestoreSnapshot,
   onSplitAtPlayhead,
+  onDuplicateSelectedShot,
   onDeleteSelectedShot,
   onReorderV1,
   onToggleTrackPref,
@@ -744,6 +746,7 @@ export function VideoOsDirectorView({
         onUndo={onUndo}
         onRedo={onRedo}
         onSplitAtPlayhead={onSplitAtPlayhead}
+        onDuplicateSelectedShot={onDuplicateSelectedShot}
         onDeleteSelectedShot={onDeleteSelectedShot}
         onReorderV1={onReorderV1}
         onToggleTrackPref={onToggleTrackPref}
