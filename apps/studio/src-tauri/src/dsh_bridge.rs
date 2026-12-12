@@ -1626,6 +1626,254 @@ fn chat_once_attempt(
     })
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GeminiFunctionCallOut {
+    pub name: String,
+    pub args: Value,
+    #[serde(default)]
+    pub id: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GeminiComputerUseResponse {
+    pub text: String,
+    pub function_calls: Vec<GeminiFunctionCallOut>,
+    pub model: String,
+    pub provider_label: String,
+    pub latency_ms: u64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GeminiSafetyAckInput {
+    pub call_name: String,
+    pub call_args: Value,
+    #[serde(default)]
+    pub url: String,
+    #[serde(default)]
+    pub acknowledged: bool,
+}
+
+pub fn is_native_gemini_endpoint(base_url: &str) -> bool {
+    let low = base_url.trim().to_ascii_lowercase();
+    low.contains("generativelanguage.googleapis.com") && !low.contains("/openai")
+}
+
+pub fn build_gemini_generate_url(base_url: &str, model: &str) -> String {
+    let trimmed = base_url.trim().trim_end_matches('/');
+    let model_clean = model
+        .trim()
+        .trim_start_matches("models/")
+        .trim_start_matches("google/");
+    if trimmed.ends_with("/v1beta") || trimmed.ends_with("/v1") {
+        format!("{trimmed}/models/{model_clean}:generateContent")
+    } else {
+        format!("{trimmed}/v1beta/models/{model_clean}:generateContent")
+    }
+}
+
+fn split_image_data_url(data_url: &str) -> Option<(String, String)> {
+    let trimmed = data_url.trim();
+    let (meta, b64) = trimmed.split_once(',')?;
+    if !meta.starts_with("data:image/") {
+        return None;
+    }
+    let mime = meta
+        .trim_start_matches("data:")
+        .split(';')
+        .next()
+        .unwrap_or("image/jpeg")
+        .to_owned();
+    let clean_b64: String = b64.chars().filter(|c| !c.is_whitespace()).collect();
+    if clean_b64.is_empty() {
+        return None;
+    }
+    Some((mime, clean_b64))
+}
+
+pub fn build_gemini_computer_use_payload(
+    system_prompt: &str,
+    user_prompt: &str,
+    screenshot_data_url: Option<&str>,
+    safety_ack: Option<&GeminiSafetyAckInput>,
+    temperature: Option<f32>,
+) -> Value {
+    let mut user_parts: Vec<Value> = vec![json!({ "text": user_prompt })];
+    if let Some((mime, b64)) = screenshot_data_url.and_then(split_image_data_url) {
+        user_parts.push(json!({
+            "inlineData": {
+                "mimeType": mime,
+                "data": b64
+            }
+        }));
+    }
+
+    let mut contents: Vec<Value> = vec![json!({
+        "role": "user",
+        "parts": user_parts
+    })];
+
+    if let Some(ack) = safety_ack {
+        contents.push(json!({
+            "role": "model",
+            "parts": [{
+                "functionCall": {
+                    "name": ack.call_name,
+                    "args": ack.call_args
+                }
+            }]
+        }));
+        contents.push(json!({
+            "role": "user",
+            "parts": [{
+                "functionResponse": {
+                    "name": ack.call_name,
+                    "response": {
+                        "url": ack.url,
+                        "safety_acknowledgement": if ack.acknowledged { "true" } else { "false" }
+                    }
+                }
+            }]
+        }));
+    }
+
+    let mut payload = json!({
+        "contents": contents,
+        "tools": [{
+            "computer_use": {
+                "environment": "ENVIRONMENT_BROWSER",
+                "enable_prompt_injection_detection": true
+            }
+        }],
+        "generationConfig": {
+            "temperature": temperature.unwrap_or(0.1)
+        }
+    });
+    if !system_prompt.trim().is_empty() {
+        payload["system_instruction"] = json!({
+            "parts": [{ "text": system_prompt.trim() }]
+        });
+    }
+    payload
+}
+
+pub fn parse_gemini_computer_use_response(
+    body: &Value,
+    model: &str,
+    provider_label: &str,
+    latency_ms: u64,
+) -> Result<GeminiComputerUseResponse, String> {
+    let parts = body
+        .pointer("/candidates/0/content/parts")
+        .and_then(|v| v.as_array())
+        .ok_or_else(|| "Gemini Computer Use 响应缺少 candidates[0].content.parts".to_owned())?;
+    let mut text_parts = Vec::new();
+    let mut function_calls = Vec::new();
+    for part in parts {
+        if let Some(txt) = part.get("text").and_then(|v| v.as_str()) {
+            let trimmed = txt.trim();
+            if !trimmed.is_empty() {
+                text_parts.push(trimmed.to_owned());
+            }
+        }
+        if let Some(fc) = part.get("functionCall") {
+            let name = fc
+                .get("name")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_owned();
+            if !name.is_empty() {
+                function_calls.push(GeminiFunctionCallOut {
+                    name,
+                    args: fc.get("args").cloned().unwrap_or_else(|| json!({})),
+                    id: fc.get("id").and_then(|v| v.as_str()).map(str::to_owned),
+                });
+            }
+        }
+    }
+    Ok(GeminiComputerUseResponse {
+        text: text_parts.join("\n"),
+        function_calls,
+        model: model.to_owned(),
+        provider_label: provider_label.to_owned(),
+        latency_ms,
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn gemini_computer_use_blocking(
+    root: &Path,
+    system_prompt: &str,
+    user_prompt: &str,
+    screenshot_data_url: Option<&str>,
+    safety_ack: Option<&GeminiSafetyAckInput>,
+    provider_id: Option<&str>,
+    model_override: Option<&str>,
+    temperature: Option<f32>,
+) -> Result<GeminiComputerUseResponse, String> {
+    let endpoint = resolve_chat_endpoint(root, provider_id, model_override)?;
+    yz_kernel::validate_credential_url(&endpoint.base_url, false)?;
+
+    let url = build_gemini_generate_url(&endpoint.base_url, &endpoint.model);
+    let payload = build_gemini_computer_use_payload(
+        system_prompt,
+        user_prompt,
+        screenshot_data_url,
+        safety_ack,
+        temperature,
+    );
+
+    let started = Instant::now();
+    let mut req = ureq::post(&url)
+        .set("Content-Type", "application/json")
+        .timeout(Duration::from_secs(90));
+    if !endpoint.key.is_empty() {
+        if is_native_gemini_endpoint(&endpoint.base_url) {
+            req = req.set("x-goog-api-key", &endpoint.key);
+        } else {
+            req = req.set("Authorization", &format!("Bearer {}", endpoint.key));
+        }
+    }
+
+    let response = match req.send_string(&payload.to_string()) {
+        Ok(resp) => resp,
+        Err(ureq::Error::Status(code, resp)) => {
+            let latency_ms = started.elapsed().as_millis() as u64;
+            record_model_stat(root, &endpoint.model, false, latency_ms, 0);
+            let body = resp.into_string().unwrap_or_default();
+            let reason = yz_kernel::error_reason(&body);
+            let brief = if reason.is_empty() {
+                format!("HTTP {code}")
+            } else {
+                let r: String = reason.chars().take(MAX_HTTP_ERROR_CHARS).collect();
+                format!("HTTP {code}：{r}")
+            };
+            return Err(format!("Gemini Computer Use 请求失败（{}）：{brief}", endpoint.label));
+        }
+        Err(ureq::Error::Transport(err)) => {
+            let latency_ms = started.elapsed().as_millis() as u64;
+            record_model_stat(root, &endpoint.model, false, latency_ms, 0);
+            return Err(format!("连不上 {}（{url}）：{err}", endpoint.label));
+        }
+    };
+
+    let latency_ms = started.elapsed().as_millis() as u64;
+    let body: Value = response
+        .into_json()
+        .map_err(|e| format!("Gemini 响应不是有效 JSON：{e}"))?;
+    let parsed =
+        parse_gemini_computer_use_response(&body, &endpoint.model, &endpoint.label, latency_ms)?;
+    let total_tokens = body
+        .pointer("/usageMetadata/totalTokenCount")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(0);
+    record_model_stat(root, &endpoint.model, true, latency_ms, total_tokens);
+    Ok(parsed)
+}
+
 // ── DSH 状态与 Web 服务管理 ────────────────────────────────────────────
 
 #[derive(Clone, Serialize)]
@@ -3858,5 +4106,83 @@ telemetry:
         let (bal_chain, bal_prio) = build_tiered_router_candidates(&cfg, Some("balanced"), &dsh);
         assert!(!bal_prio);
         assert_eq!(bal_chain[0], "anthropic/claude-sonnet-4");
+    }
+
+    #[test]
+    fn builds_and_parses_native_gemini_computer_use_payload() {
+        assert!(is_native_gemini_endpoint("https://generativelanguage.googleapis.com/v1beta"));
+        assert!(!is_native_gemini_endpoint("https://generativelanguage.googleapis.com/v1beta/openai"));
+
+        assert_eq!(
+            build_gemini_generate_url(
+                "https://generativelanguage.googleapis.com",
+                "models/gemini-2.5-computer-use-preview-10-2025",
+            ),
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-computer-use-preview-10-2025:generateContent"
+        );
+        assert_eq!(
+            build_gemini_generate_url(
+                "https://generativelanguage.googleapis.com/v1beta/",
+                "gemini-2.5-computer-use-preview-10-2025",
+            ),
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-computer-use-preview-10-2025:generateContent"
+        );
+
+        let ack = GeminiSafetyAckInput {
+            call_name: "click_at".to_owned(),
+            call_args: json!({ "x": 810, "y": 910 }),
+            url: "https://creator.xiaohongshu.com/publish/publish".to_owned(),
+            acknowledged: true,
+        };
+        let payload = build_gemini_computer_use_payload(
+            "安全执行网页操作",
+            "点击发布",
+            Some("data:image/jpeg;base64,AAAA"),
+            Some(&ack),
+            Some(0.1),
+        );
+        assert_eq!(
+            payload.pointer("/tools/0/computer_use/environment").and_then(|v| v.as_str()),
+            Some("ENVIRONMENT_BROWSER")
+        );
+        assert_eq!(
+            payload
+                .pointer("/contents/2/parts/0/functionResponse/response/safety_acknowledgement")
+                .and_then(|v| v.as_str()),
+            Some("true")
+        );
+
+        let raw_resp = json!({
+            "candidates": [{
+                "content": {
+                    "parts": [
+                        { "text": "准备点击发布按钮" },
+                        {
+                            "functionCall": {
+                                "name": "click_at",
+                                "args": {
+                                    "x": 820,
+                                    "y": 900,
+                                    "safety_decision": {
+                                        "decision": "require_confirmation",
+                                        "explanation": "即将提交发布内容"
+                                    }
+                                }
+                            }
+                        }
+                    ]
+                }
+            }]
+        });
+        let parsed = parse_gemini_computer_use_response(
+            &raw_resp,
+            "gemini-2.5-computer-use-preview-10-2025",
+            "Google Gemini",
+            120,
+        )
+        .unwrap();
+        assert_eq!(parsed.text, "准备点击发布按钮");
+        assert_eq!(parsed.function_calls.len(), 1);
+        assert_eq!(parsed.function_calls[0].name, "click_at");
     }
 }

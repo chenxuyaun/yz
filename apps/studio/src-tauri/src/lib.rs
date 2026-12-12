@@ -2961,6 +2961,35 @@ async fn chat_complete_v2(
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
+async fn gemini_computer_use_step(
+    state: tauri::State<'_, AppState>,
+    system_prompt: String,
+    user_prompt: String,
+    screenshot_data_url: Option<String>,
+    safety_ack: Option<dsh_bridge::GeminiSafetyAckInput>,
+    provider_id: Option<String>,
+    model: Option<String>,
+    temperature: Option<f32>,
+) -> Result<dsh_bridge::GeminiComputerUseResponse, String> {
+    let root = state.data.root().to_path_buf();
+    tauri::async_runtime::spawn_blocking(move || {
+        dsh_bridge::gemini_computer_use_blocking(
+            &root,
+            &system_prompt,
+            &user_prompt,
+            screenshot_data_url.as_deref(),
+            safety_ack.as_ref(),
+            provider_id.as_deref(),
+            model.as_deref(),
+            temperature,
+        )
+    })
+    .await
+    .map_err(|e| format!("Gemini Computer Use 任务线程失败：{e}"))?
+}
+
+#[tauri::command]
 async fn system_metrics(state: tauri::State<'_, AppState>) -> Result<serde_json::Value, String> {
     let root = state.data.root().to_path_buf();
     tauri::async_runtime::spawn_blocking(move || dsh_bridge::collect_system_metrics(&root))
@@ -4476,8 +4505,13 @@ pub fn run() {
             browser_engine::browser_snapshot,
             browser_engine::browser_screenshot,
             browser_engine::browser_click,
+            browser_engine::browser_hover,
             browser_engine::browser_type,
+            browser_engine::browser_type_at,
             browser_engine::browser_scroll,
+            browser_engine::browser_scroll_at,
+            browser_engine::browser_press_key,
+            browser_engine::browser_drag,
             browser_engine::browser_upload_files,
             browser_engine::browser_eval,
             browser_engine::browser_classify_risk,
@@ -4696,6 +4730,7 @@ pub fn run() {
             engine::engine_start_engine,
             // ── DSH 集成与 saiOS 全功能命令 ──
             chat_complete_v2,
+            gemini_computer_use_step,
             system_metrics,
             dsh_status,
             dsh_web_ensure,

@@ -54,6 +54,14 @@ export interface BrowserElementRef {
   disabled: boolean;
 }
 
+export interface BrowserCrossOriginFrame {
+  src: string;
+  xNorm: number;
+  yNorm: number;
+  widthNorm: number;
+  heightNorm: number;
+}
+
 export interface BrowserPageSnapshot {
   tabId: string;
   url: string;
@@ -62,6 +70,8 @@ export interface BrowserPageSnapshot {
   hasCaptchaOrVerify: boolean;
   hasLoginPrompt: boolean;
   elements: BrowserElementRef[];
+  axCount?: number;
+  crossOriginFrames?: BrowserCrossOriginFrame[];
 }
 
 export interface BrowserActionRisk {
@@ -92,15 +102,33 @@ export interface BrowserHandoffPayload {
 
 export type BrowserAgentActionType =
   | "navigate"
+  | "go_back"
   | "click"
+  | "hover"
   | "type"
+  | "type_at"
+  | "press_key"
+  | "drag"
   | "upload_files"
   | "import_downloaded_sheet"
   | "extract_ops_analytics"
   | "scroll"
+  | "scroll_at"
   | "wait"
   | "done"
   | "ask_human";
+
+export interface BrowserSafetyDecision {
+  decision: "regular" | "allowed" | "require_confirmation" | "blocked";
+  explanation?: string;
+}
+
+export interface GeminiSafetyAckPayload {
+  callName: string;
+  callArgs: Record<string, unknown>;
+  url: string;
+  acknowledged: boolean;
+}
 
 export interface BrowserAgentAction {
   action: BrowserAgentActionType;
@@ -108,14 +136,25 @@ export interface BrowserAgentAction {
   /** 视觉模式坐标点击兜底：默认 0-1000 归一化坐标（coordSpace="viewport" 时为视口像素） */
   x?: number;
   y?: number;
+  toX?: number;
+  toY?: number;
   coordSpace?: "norm1000" | "viewport";
   url?: string;
   path?: string;
   text?: string;
   clear?: boolean;
   pressEnter?: boolean;
+  keys?: string[];
   files?: string[];
+  deltaX?: number;
   deltaY?: number;
+  steps?: number;
+  safetyDecision?: BrowserSafetyDecision;
+  geminiFunctionCall?: {
+    name: string;
+    args: Record<string, unknown>;
+  };
+  actions?: BrowserAgentAction[];
   thought: string;
   summary: string;
 }

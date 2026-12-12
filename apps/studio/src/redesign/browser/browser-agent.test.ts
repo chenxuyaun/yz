@@ -12,12 +12,16 @@ import {
   executePlannedBrowserAction,
   formatSnapshotForLlm,
   getAnalyticsSyncPreset,
+  normalizeGeminiFunctionCalls,
   parseDownloadedSheetBase64,
   parsePlannedBrowserAction,
+  parsePlannedBrowserActions,
   planNextBrowserAction,
+  planNextBrowserActions,
   readBrowserBookmarks,
   resolveClickCoordinates,
   resolveDraftPlaceholders,
+  shouldUseNativeGeminiComputerUse,
 } from "./browser-agent";
 import { listOpsRecords } from "../ops-analytics/ops-analytics-store";
 import type { BrowserPageSnapshot } from "./browser-types";
@@ -401,5 +405,236 @@ describe("内置浏览器 AI 执行器、安全门禁与对话路由", () => {
       },
     );
     expect(allowedDifferentUrl).toBeNull();
+  });
+
+  it("兼容 Gemini Computer Use 动作别名与 4 步短连招裁剪，并解析占位符", () => {
+    const aliasTypeAt = parsePlannedBrowserAction(
+      '{"thought":"坐标点选输入框","summary":"填写标题","action":"type_text_at","x":420,"y":180,"text":"{{DRAFT_TITLE}}","press_enter":true}',
+    );
+    expect(aliasTypeAt.action).toBe("type_at");
+    expect(aliasTypeAt.x).toBe(420);
+    expect(aliasTypeAt.y).toBe(180);
+    expect(aliasTypeAt.pressEnter).toBe(true);
+
+    const aliasScroll = parsePlannedBrowserAction(
+      '{"thought":"弹窗内部列表下滑","action":"scroll_at","x":600,"y":500,"direction":"down","magnitude":600}',
+    );
+    expect(aliasScroll.action).toBe("scroll_at");
+    expect(aliasScroll.deltaY).toBe(540);
+
+    const aliasKey = parsePlannedBrowserAction(
+      '{"thought":"关闭遮罩弹窗","action":"key_combination","keys":"Escape"}',
+    );
+    expect(aliasKey.action).toBe("press_key");
+    expect(aliasKey.keys).toEqual(["Escape"]);
+
+    const aliasDrag = parsePlannedBrowserAction(
+      '{"thought":"拖拽排序","action":"drag_and_drop","x":100,"y":200,"destination_x":500,"destination_y":200}',
+    );
+    expect(aliasDrag.action).toBe("drag");
+    expect(aliasDrag.toX).toBe(500);
+    expect(aliasDrag.toY).toBe(200);
+
+    const batch = parsePlannedBrowserActions(
+      JSON.stringify({
+        thought: "连续填表并按回车",
+        actions: [
+          { action: "click_at", x: 300, y: 150, summary: "聚焦标题" },
+          { action: "type_text_at", x: 300, y: 150, text: "{{DRAFT_TITLE}}", summary: "填标题" },
+          { action: "type", refId: "e4", text: "{{DRAFT_BODY}}", clear: false, summary: "填正文" },
+          { action: "key_combination", keys: ["ctrl", "s"], summary: "保存草稿" },
+          { action: "click", refId: "e9", summary: "超出上限第5步应被截断" },
+        ],
+      }),
+    );
+    expect(batch).toHaveLength(4);
+    expect(batch[0].action).toBe("click");
+    expect(batch[1].action).toBe("type_at");
+    expect(batch[3].action).toBe("press_key");
+
+    const resolvedBatch = resolveDraftPlaceholders(parsePlannedBrowserAction(JSON.stringify({ actions: batch })), {
+      draftTitle: "冬日极简教程",
+      draftBody: "正文内容",
+    });
+    expect(resolvedBatch.actions?.[1].text).toBe("冬日极简教程");
+    expect(resolvedBatch.actions?.[2].text).toBe("正文内容");
+  });
+
+  it("隔离不可信网页正文并执行 safetyDecision 双重安全门禁", async () => {
+    const formatted = formatSnapshotForLlm(SAMPLE_SNAP);
+    expect(formatted).toContain("<untrusted_page_content");
+    expect(formatted).toContain("</untrusted_page_content>");
+
+    const requireConfirm = parsePlannedBrowserAction(
+      '{"thought":"准备提交表单","summary":"提交修改","action":"click","x":700,"y":880,"safety_decision":{"decision":"require_confirmation","explanation":"即将向外部站点提交账号设置变更"}}',
+    );
+    expect(requireConfirm.safetyDecision?.decision).toBe("require_confirmation");
+
+    const pausedConfirm = await executePlannedBrowserAction({
+      action: requireConfirm,
+      snapshot: SAMPLE_SNAP,
+      approved: false,
+    });
+    expect(pausedConfirm.status).toBe("paused");
+    expect(pausedConfirm.pauseReason).toBe("approval");
+    expect(pausedConfirm.pauseMessage).toContain("即将向外部站点提交账号设置变更");
+
+    const blockedAction = parsePlannedBrowserAction(
+      '{"thought":"危险指令","summary":"敏感转账","action":"click","x":100,"y":100,"safetyDecision":{"decision":"blocked","explanation":"涉及资金转出已拦截"}}',
+    );
+    const pausedBlocked = await executePlannedBrowserAction({
+      action: blockedAction,
+      snapshot: SAMPLE_SNAP,
+      approved: true,
+    });
+    expect(pausedBlocked.status).toBe("paused");
+    expect(pausedBlocked.pauseMessage).toContain("涉及资金转出已拦截");
+  });
+
+  it("支持 type_at / scroll_at / press_key / drag / hover / go_back 调度执行", async () => {
+    const rpcSpy = vi.spyOn(saiosApi, "saiosRpc").mockResolvedValue({ ok: true, x: 500, y: 200, chars: 4, key: "Escape", modifiers: 0 });
+    try {
+      const vp = { width: 1000, height: 500 };
+      const rType = await executePlannedBrowserAction({
+        action: { action: "type_at", x: 500, y: 400, text: "测试输入", thought: "", summary: "输入" },
+        snapshot: SAMPLE_SNAP,
+        viewport: vp,
+      });
+      expect(rType.status).toBe("executed");
+      expect(rpcSpy).toHaveBeenCalledWith("browser_type_at", expect.objectContaining({ x: 500, y: 200, text: "测试输入" }));
+
+      const rScroll = await executePlannedBrowserAction({
+        action: { action: "scroll_at", x: 500, y: 500, deltaY: 360, thought: "", summary: "滚动弹窗" },
+        snapshot: SAMPLE_SNAP,
+        viewport: vp,
+      });
+      expect(rScroll.status).toBe("executed");
+      expect(rpcSpy).toHaveBeenCalledWith("browser_scroll_at", expect.objectContaining({ x: 500, y: 250, deltaY: 360 }));
+
+      const rKey = await executePlannedBrowserAction({
+        action: { action: "press_key", keys: ["Escape"], thought: "", summary: "按Esc" },
+        snapshot: SAMPLE_SNAP,
+      });
+      expect(rKey.status).toBe("executed");
+      expect(rpcSpy).toHaveBeenCalledWith("browser_press_key", expect.objectContaining({ keys: ["Escape"] }));
+
+      const rDrag = await executePlannedBrowserAction({
+        action: { action: "drag", x: 100, y: 500, toX: 600, toY: 500, thought: "", summary: "拖拽" },
+        snapshot: SAMPLE_SNAP,
+        viewport: vp,
+      });
+      expect(rDrag.status).toBe("executed");
+      expect(rpcSpy).toHaveBeenCalledWith("browser_drag", expect.objectContaining({ fromX: 100, fromY: 250, toX: 600, toY: 250 }));
+
+      const rBack = await executePlannedBrowserAction({
+        action: { action: "go_back", thought: "", summary: "返回" },
+        snapshot: SAMPLE_SNAP,
+      });
+      expect(rBack.status).toBe("executed");
+      expect(rpcSpy).toHaveBeenCalledWith("browser_history_action", expect.objectContaining({ action: "back" }));
+    } finally {
+      rpcSpy.mockRestore();
+    }
+  });
+
+  it("支持原生 Gemini Computer Use 协议自动路由、跨域 iframe 提示与 type_at 回车风控", async () => {
+    expect(
+      shouldUseNativeGeminiComputerUse({
+        baseUrl: "https://generativelanguage.googleapis.com/v1beta",
+        model: "gemini-2.5-computer-use-preview-10-2025",
+      }),
+    ).toBe(true);
+    expect(
+      shouldUseNativeGeminiComputerUse({
+        baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
+        model: "gemini-2.5-flash",
+      }),
+    ).toBe(false);
+
+    const mapped = normalizeGeminiFunctionCalls([
+      {
+        name: "type_text_at",
+        args: {
+          x: 400,
+          y: 260,
+          text: "{{DRAFT_TITLE}}",
+          press_enter: true,
+          safety_decision: {
+            decision: "require_confirmation",
+            explanation: "即将回车提交表单",
+          },
+        },
+      },
+    ]);
+    expect(mapped[0].action).toBe("type_at");
+    expect(mapped[0].geminiFunctionCall?.name).toBe("type_text_at");
+    expect(mapped[0].safetyDecision?.decision).toBe("require_confirmation");
+
+    const framePrompt = formatSnapshotForLlm({
+      ...SAMPLE_SNAP,
+      axCount: 3,
+      crossOriginFrames: [
+        {
+          src: "https://auth.example.com/widget",
+          xNorm: 500,
+          yNorm: 420,
+          widthNorm: 360,
+          heightNorm: 240,
+        },
+      ],
+    });
+    expect(framePrompt).toContain("AXTree 语义补全 3 处");
+    expect(framePrompt).toContain("https://auth.example.com/widget");
+    expect(framePrompt).toContain("center=(500,420)");
+
+    const enterSubmitRisk = classifyBrowserActionRiskLocal("type_at", "发布提交框", "普通文本", true);
+    expect(enterSubmitRisk.requiresApproval).toBe(true);
+    const bodyWordNotBlocked = classifyBrowserActionRiskLocal("type_at", "标题输入", "如何发布图文", true);
+    expect(bodyWordNotBlocked.requiresApproval).toBe(false);
+
+    const rpcSpy = vi.spyOn(saiosApi, "saiosRpc").mockImplementation(async (cmd) => {
+      if (cmd === "model_providers") {
+        return {
+          defaultId: "gem-native",
+          providers: [
+            {
+              id: "gem-native",
+              baseUrl: "https://generativelanguage.googleapis.com/v1beta",
+              model: "gemini-2.5-computer-use-preview-10-2025",
+              kind: "chat",
+            },
+          ],
+        };
+      }
+      if (cmd === "gemini_computer_use_step") {
+        return {
+          text: "点击登录弹窗内按钮",
+          functionCalls: [{ name: "click_at", args: { x: 500, y: 420 } }],
+        };
+      }
+      return {};
+    });
+    try {
+      const actions = await planNextBrowserActions({
+        goal: "点击弹窗中的确认按钮",
+        snapshot: SAMPLE_SNAP,
+        attachedFiles: [],
+        history: [],
+        visionMode: true,
+        screenshotDataUrl: "data:image/jpeg;base64,AAAA",
+      });
+      expect(rpcSpy).toHaveBeenCalledWith(
+        "gemini_computer_use_step",
+        expect.objectContaining({
+          providerId: "gem-native",
+          model: "gemini-2.5-computer-use-preview-10-2025",
+        }),
+      );
+      expect(actions[0].action).toBe("click");
+      expect(actions[0].x).toBe(500);
+      expect(actions[0].y).toBe(420);
+    } finally {
+      rpcSpy.mockRestore();
+    }
   });
 });

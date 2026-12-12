@@ -154,6 +154,16 @@ pub struct BrowserElementRef {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct BrowserCrossOriginFrame {
+    pub src: String,
+    pub x_norm: u32,
+    pub y_norm: u32,
+    pub width_norm: u32,
+    pub height_norm: u32,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct BrowserPageSnapshot {
     pub tab_id: String,
     pub url: String,
@@ -162,6 +172,10 @@ pub struct BrowserPageSnapshot {
     pub has_captcha_or_verify: bool,
     pub has_login_prompt: bool,
     pub elements: Vec<BrowserElementRef>,
+    #[serde(default)]
+    pub ax_count: usize,
+    #[serde(default)]
+    pub cross_origin_frames: Vec<BrowserCrossOriginFrame>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -322,10 +336,33 @@ pub fn validate_upload_file_paths(paths: &[String]) -> Result<Vec<String>, Strin
 
 /// 高危操作分类器：发布/提交/删除/支付等不可逆或外发动作必须经过用户显式批准。
 pub fn classify_action_risk(action: &str, target_label: &str, text: &str) -> BrowserActionRisk {
-    let combined = format!("{target_label} {text}").to_ascii_lowercase();
+    classify_action_risk_with_enter(action, target_label, text, false)
+}
+
+/// 扩展版高危分类器：支持 `type_at` 带回车提交时仅检查目标上下文而不误伤正文输入。
+pub fn classify_action_risk_with_enter(
+    action: &str,
+    target_label: &str,
+    text: &str,
+    press_enter: bool,
+) -> BrowserActionRisk {
     let act = action.trim().to_ascii_lowercase();
+    let check_target_only = act == "type_at" && press_enter;
+    if !matches!(act.as_str(), "click" | "submit" | "press_key") && !check_target_only {
+        return BrowserActionRisk {
+            requires_approval: false,
+            risk_level: "low".to_owned(),
+            reason: "常规浏览/填表/素材准备动作".to_owned(),
+        };
+    }
+    let combined = if check_target_only {
+        target_label.to_ascii_lowercase()
+    } else {
+        format!("{target_label} {text}").to_ascii_lowercase()
+    };
     let high_keywords_zh = [
         "发布", "发表", "群发", "立即发布", "确认发布", "提交发布", "正式发布",
+        "确认提交", "提交审核", "提交订单",
         "投稿", "立即投稿", "发布笔记", "发布作品", "发布视频", "发布文章",
         "删除", "永久删除", "清空", "注销", "解绑",
         "支付", "立即支付", "付款", "结算", "下单", "充值", "提现",
@@ -333,24 +370,22 @@ pub fn classify_action_risk(action: &str, target_label: &str, text: &str) -> Bro
     let high_keywords_en = [
         "publish", "post now", "submit order", "pay now", "checkout", "delete permanently",
     ];
-    if matches!(act.as_str(), "click" | "submit" | "press_key") {
-        for kw in high_keywords_zh {
-            if combined.contains(kw) {
-                return BrowserActionRisk {
-                    requires_approval: true,
-                    risk_level: "high".to_owned(),
-                    reason: format!("命中高危/外发动作关键词「{kw}」，需由你在确认卡点击批准后才执行。"),
-                };
-            }
+    for kw in high_keywords_zh {
+        if combined.contains(kw) {
+            return BrowserActionRisk {
+                requires_approval: true,
+                risk_level: "high".to_owned(),
+                reason: format!("命中高危/外发动作关键词「{kw}」，需由你在确认卡点击批准后才执行。"),
+            };
         }
-        for kw in high_keywords_en {
-            if combined.contains(kw) {
-                return BrowserActionRisk {
-                    requires_approval: true,
-                    risk_level: "high".to_owned(),
-                    reason: format!("命中高危/外发动作关键词「{kw}」，需由你批准后才执行。"),
-                };
-            }
+    }
+    for kw in high_keywords_en {
+        if combined.contains(kw) {
+            return BrowserActionRisk {
+                requires_approval: true,
+                risk_level: "high".to_owned(),
+                reason: format!("命中高危/外发动作关键词「{kw}」，需由你批准后才执行。"),
+            };
         }
     }
     BrowserActionRisk {
@@ -358,6 +393,75 @@ pub fn classify_action_risk(action: &str, target_label: &str, text: &str) -> Bro
         risk_level: "low".to_owned(),
         reason: "常规浏览/填表/素材准备动作".to_owned(),
     }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CdpKeySpec {
+    pub key: String,
+    pub code: String,
+    pub vk: u32,
+    pub modifiers: u32,
+}
+
+/// 将诸如 `["ctrl", "a"]`、`["Escape"]`、`["Enter"]` 的键位描述规范为 CDP `Input.dispatchKeyEvent` 参数。
+/// `modifiers` 位掩码符合 CDP 规范：`Alt=1, Ctrl=2, Meta=4, Shift=8`。
+pub fn parse_cdp_key_combo(keys: &[String]) -> Result<CdpKeySpec, String> {
+    if keys.is_empty() {
+        return Err("按键序列不能为空".to_owned());
+    }
+    let mut modifiers = 0u32;
+    let mut primary_raw: Option<String> = None;
+    for raw in keys {
+        for token in raw.split('+').map(str::trim).filter(|s| !s.is_empty()) {
+            match token.to_ascii_lowercase().as_str() {
+                "alt" | "option" | "menu" => modifiers |= 1,
+                "ctrl" | "control" => modifiers |= 2,
+                "meta" | "cmd" | "command" | "win" | "super" => modifiers |= 4,
+                "shift" => modifiers |= 8,
+                _ => primary_raw = Some(token.to_owned()),
+            }
+        }
+    }
+    let primary = primary_raw.ok_or_else(|| "缺少主键名（例如 Escape / Enter / a）".to_owned())?;
+    let low = primary.to_ascii_lowercase();
+    let (key, code, vk) = match low.as_str() {
+        "esc" | "escape" => ("Escape".to_owned(), "Escape".to_owned(), 27),
+        "enter" | "return" => ("Enter".to_owned(), "Enter".to_owned(), 13),
+        "tab" => ("Tab".to_owned(), "Tab".to_owned(), 9),
+        "backspace" => ("Backspace".to_owned(), "Backspace".to_owned(), 8),
+        "delete" | "del" => ("Delete".to_owned(), "Delete".to_owned(), 46),
+        "space" | " " => (" ".to_owned(), "Space".to_owned(), 32),
+        "arrowup" | "up" => ("ArrowUp".to_owned(), "ArrowUp".to_owned(), 38),
+        "arrowdown" | "down" => ("ArrowDown".to_owned(), "ArrowDown".to_owned(), 40),
+        "arrowleft" | "left" => ("ArrowLeft".to_owned(), "ArrowLeft".to_owned(), 37),
+        "arrowright" | "right" => ("ArrowRight".to_owned(), "ArrowRight".to_owned(), 39),
+        "pageup" => ("PageUp".to_owned(), "PageUp".to_owned(), 33),
+        "pagedown" => ("PageDown".to_owned(), "PageDown".to_owned(), 34),
+        "home" => ("Home".to_owned(), "Home".to_owned(), 36),
+        "end" => ("End".to_owned(), "End".to_owned(), 35),
+        _ if primary.chars().count() == 1 => {
+            let ch = primary.chars().next().unwrap();
+            if ch.is_ascii_alphabetic() {
+                let up = ch.to_ascii_uppercase();
+                (
+                    if modifiers & 8 != 0 { up.to_string() } else { ch.to_ascii_lowercase().to_string() },
+                    format!("Key{up}"),
+                    up as u32,
+                )
+            } else if ch.is_ascii_digit() {
+                (ch.to_string(), format!("Digit{ch}"), ch as u32)
+            } else {
+                (primary.clone(), String::new(), ch as u32)
+            }
+        }
+        _ => return Err(format!("暂不支持的按键：{primary}")),
+    };
+    Ok(CdpKeySpec {
+        key,
+        code,
+        vk,
+        modifiers,
+    })
 }
 
 // ── Windows WebView2 进程内原生 CDP 调用封装 ───────────────────────────────
@@ -454,26 +558,60 @@ async fn cdp_call_async(
 /// 兼容现代 SPA 与主流创作平台（小红书/抖音/B站/公众号/知乎）的自定义组件按钮（如 `<xhs-publish-btn>`）、
 /// 非语义 clickable Tab（如 `.creator-tab`）与富文本编辑器（TipTap/ProseMirror/Quill）。
 const SNAPSHOT_JS: &str = r#"(() => {
+  const crossOriginFrames = [];
   const collectDocs = () => {
     const list = [{ doc: document, win: window, ox: 0, oy: 0 }];
-    const queue = [{ doc: document, ox: 0, oy: 0, depth: 0 }];
-    while (queue.length > 0 && list.length < 12) {
+    const queue = [{ root: document, doc: document, win: window, ox: 0, oy: 0, depth: 0 }];
+    const vw = Math.max(100, window.innerWidth || 1280);
+    const vh = Math.max(100, window.innerHeight || 720);
+    const scanShadowHosts = (node, doc, win, ox, oy, depth) => {
+      if (depth >= 3 || list.length >= 24) return;
+      for (const el of node.querySelectorAll('*')) {
+        if (el.shadowRoot) {
+          list.push({ doc: el.shadowRoot, ownerDoc: doc, win, ox, oy, isShadow: true });
+          scanShadowHosts(el.shadowRoot, doc, win, ox, oy, depth + 1);
+        }
+      }
+    };
+    scanShadowHosts(document, document, window, 0, 0, 0);
+    while (queue.length > 0 && list.length < 24) {
       const cur = queue.shift();
       if (!cur || cur.depth >= 2) continue;
       const iframes = cur.doc.querySelectorAll('iframe');
       for (const ifr of iframes) {
+        const rect = ifr.getBoundingClientRect();
+        if (rect.width < 12 || rect.height < 12) continue;
+        const ox = cur.ox + rect.left;
+        const oy = cur.oy + rect.top;
         try {
-          const rect = ifr.getBoundingClientRect();
-          if (rect.width < 12 || rect.height < 12) continue;
           const idoc = ifr.contentDocument;
           const iwin = ifr.contentWindow;
-          if (!idoc || !iwin || !idoc.body) continue;
-          const ox = cur.ox + rect.left;
-          const oy = cur.oy + rect.top;
+          if (!idoc || !iwin || !idoc.body) {
+            if (crossOriginFrames.length < 8 && oy + rect.height >= 0 && oy <= vh) {
+              crossOriginFrames.push({
+                src: String(ifr.getAttribute('src') || 'cross-origin-iframe').slice(0, 140),
+                xNorm: Math.max(0, Math.min(1000, Math.round(((ox + rect.width / 2) / vw) * 1000))),
+                yNorm: Math.max(0, Math.min(1000, Math.round(((oy + rect.height / 2) / vh) * 1000))),
+                widthNorm: Math.max(1, Math.min(1000, Math.round((rect.width / vw) * 1000))),
+                heightNorm: Math.max(1, Math.min(1000, Math.round((rect.height / vh) * 1000))),
+              });
+            }
+            continue;
+          }
           list.push({ doc: idoc, win: iwin, ox, oy });
-          queue.push({ doc: idoc, ox, oy, depth: cur.depth + 1 });
+          scanShadowHosts(idoc, idoc, iwin, ox, oy, 0);
+          queue.push({ root: idoc, doc: idoc, win: iwin, ox, oy, depth: cur.depth + 1 });
         } catch (_e) {
-          // 跨域 iframe 自动跳过，绝不抛错
+          // 跨域 iframe 暴露归一化区域坐标给视觉模式操作，不抛错
+          if (crossOriginFrames.length < 8 && oy + rect.height >= 0 && oy <= vh) {
+            crossOriginFrames.push({
+              src: String(ifr.getAttribute('src') || 'cross-origin-iframe').slice(0, 140),
+              xNorm: Math.max(0, Math.min(1000, Math.round(((ox + rect.width / 2) / vw) * 1000))),
+              yNorm: Math.max(0, Math.min(1000, Math.round(((oy + rect.height / 2) / vh) * 1000))),
+              widthNorm: Math.max(1, Math.min(1000, Math.round((rect.width / vw) * 1000))),
+              heightNorm: Math.max(1, Math.min(1000, Math.round((rect.height / vh) * 1000))),
+            });
+          }
         }
       }
     }
@@ -695,6 +833,7 @@ const SNAPSHOT_JS: &str = r#"(() => {
   }
 
   const rawTextParts = docFrames
+    .filter((f) => !f.isShadow)
     .map((f) => (f.doc.body ? (f.doc.body.innerText || '') : ''))
     .filter((s) => s.trim().length > 0);
   const rawBody = (
@@ -722,19 +861,25 @@ const SNAPSHOT_JS: &str = r#"(() => {
     textSummary: bodyText.slice(0, 24000),
     hasCaptchaOrVerify,
     hasLoginPrompt,
-    elements
+    elements,
+    crossOriginFrames
   };
 })()"#;
 
-fn build_resolve_ref_js(ref_id: &str) -> String {
-    let ref_json = serde_json::to_string(ref_id).unwrap_or_else(|_| "\"\"".to_owned());
+fn find_ref_js_helper(ref_json: &str) -> String {
     format!(
-        r#"(() => {{
-  const findRef = (rootDoc, ox, oy, depth) => {{
-    const direct = rootDoc.querySelector('[data-yc-ref=' + {ref_json} + ']');
+        r#"const findRef = (rootNode, ox, oy, depth) => {{
+    if (!rootNode || depth > 4) return null;
+    const direct = rootNode.querySelector('[data-yc-ref=' + {ref_json} + ']');
     if (direct) return {{ el: direct, ox, oy }};
+    for (const host of rootNode.querySelectorAll('*')) {{
+      if (host.shadowRoot) {{
+        const inShadow = findRef(host.shadowRoot, ox, oy, depth + 1);
+        if (inShadow) return inShadow;
+      }}
+    }}
     if (depth >= 2) return null;
-    for (const ifr of rootDoc.querySelectorAll('iframe')) {{
+    for (const ifr of rootNode.querySelectorAll('iframe')) {{
       try {{
         const idoc = ifr.contentDocument;
         if (!idoc) continue;
@@ -744,7 +889,16 @@ fn build_resolve_ref_js(ref_id: &str) -> String {
       }} catch (_e) {{}}
     }}
     return null;
-  }};
+  }};"#
+    )
+}
+
+fn build_resolve_ref_js(ref_id: &str) -> String {
+    let ref_json = serde_json::to_string(ref_id).unwrap_or_else(|_| "\"\"".to_owned());
+    let helper = find_ref_js_helper(&ref_json);
+    format!(
+        r#"(() => {{
+  {helper}
   const hit = findRef(document, 0, 0, 0);
   if (!hit) return {{ found: false }};
   const {{ el, ox, oy }} = hit;
@@ -768,23 +922,10 @@ fn build_resolve_ref_js(ref_id: &str) -> String {
 
 fn build_focus_and_clear_js(ref_id: &str, clear: bool) -> String {
     let ref_json = serde_json::to_string(ref_id).unwrap_or_else(|_| "\"\"".to_owned());
+    let helper = find_ref_js_helper(&ref_json);
     format!(
         r#"(() => {{
-  const findRef = (rootDoc, ox, oy, depth) => {{
-    const direct = rootDoc.querySelector('[data-yc-ref=' + {ref_json} + ']');
-    if (direct) return {{ el: direct, ox, oy }};
-    if (depth >= 2) return null;
-    for (const ifr of rootDoc.querySelectorAll('iframe')) {{
-      try {{
-        const idoc = ifr.contentDocument;
-        if (!idoc) continue;
-        const r = ifr.getBoundingClientRect();
-        const found = findRef(idoc, ox + r.left, oy + r.top, depth + 1);
-        if (found) return found;
-      }} catch (_e) {{}}
-    }}
-    return null;
-  }};
+  {helper}
   const hit = findRef(document, 0, 0, 0);
   if (!hit) return {{ found: false }};
   const {{ el, ox, oy }} = hit;
@@ -1435,6 +1576,218 @@ pub async fn browser_history_action(
     }
 }
 
+#[derive(Clone, Debug)]
+struct AxInteractiveNode {
+    role: String,
+    name: String,
+    disabled: bool,
+    backend_dom_node_id: Option<i64>,
+}
+
+fn ax_str_prop(node: &Value, key: &str) -> String {
+    node.pointer(&format!("/{key}/value"))
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .unwrap_or("")
+        .to_owned()
+}
+
+fn ax_bool_prop(node: &Value, prop_name: &str) -> bool {
+    node.get("properties")
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter().any(|p| {
+                p.get("name").and_then(|n| n.as_str()) == Some(prop_name)
+                    && p.pointer("/value/value").and_then(|b| b.as_bool()) == Some(true)
+            })
+        })
+        .unwrap_or(false)
+}
+
+fn extract_ax_interactive_nodes(ax_resp: &Value) -> Vec<AxInteractiveNode> {
+    let Some(nodes) = ax_resp.get("nodes").and_then(|v| v.as_array()) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for node in nodes {
+        if node.get("ignored").and_then(|v| v.as_bool()) == Some(true) {
+            continue;
+        }
+        let role = ax_str_prop(node, "role").to_ascii_lowercase();
+        let is_interactive = matches!(
+            role.as_str(),
+            "button"
+                | "link"
+                | "textbox"
+                | "searchbox"
+                | "tab"
+                | "menuitem"
+                | "combobox"
+                | "switch"
+                | "checkbox"
+                | "radio"
+        );
+        if !is_interactive {
+            continue;
+        }
+        let name = ax_str_prop(node, "name");
+        if name.is_empty() {
+            continue;
+        }
+        out.push(AxInteractiveNode {
+            role,
+            name: name.chars().take(80).collect(),
+            disabled: ax_bool_prop(node, "disabled"),
+            backend_dom_node_id: node.get("backendDOMNodeId").and_then(|v| v.as_i64()),
+        });
+    }
+    out
+}
+
+fn quad_bounds(quad: &[f64]) -> Option<(f64, f64, f64, f64)> {
+    if quad.len() < 8 {
+        return None;
+    }
+    let xs = [quad[0], quad[2], quad[4], quad[6]];
+    let ys = [quad[1], quad[3], quad[5], quad[7]];
+    let min_x = xs.iter().copied().fold(f64::INFINITY, f64::min);
+    let max_x = xs.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    let min_y = ys.iter().copied().fold(f64::INFINITY, f64::min);
+    let max_y = ys.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    if !min_x.is_finite() || !max_x.is_finite() || !min_y.is_finite() || !max_y.is_finite() {
+        return None;
+    }
+    let width = max_x - min_x;
+    let height = max_y - min_y;
+    if width < 4.0 || height < 4.0 {
+        return None;
+    }
+    Some(((min_x + max_x) / 2.0, (min_y + max_y) / 2.0, width, height))
+}
+
+async fn enrich_elements_with_ax_tree(wv: Webview, elements: &mut Vec<BrowserElementRef>) -> usize {
+    let _ = cdp_call_async(wv.clone(), "Accessibility.enable", json!({}), 1000).await;
+    let Ok(ax_resp) = cdp_call_async(wv.clone(), "Accessibility.getFullAXTree", json!({}), 1800).await else {
+        return 0;
+    };
+    let ax_nodes = extract_ax_interactive_nodes(&ax_resp);
+    if ax_nodes.is_empty() {
+        return 0;
+    }
+
+    let mut touched = 0usize;
+    // 1. 为已有 DOM 元素补齐语义 role
+    for el in elements.iter_mut() {
+        if !el.role.is_empty() || el.label.is_empty() {
+            continue;
+        }
+        let low = el.label.to_ascii_lowercase();
+        if let Some(matched) = ax_nodes
+            .iter()
+            .find(|n| n.name.to_ascii_lowercase() == low)
+        {
+            el.role = matched.role.clone();
+            touched += 1;
+        }
+    }
+
+    // 2. 补充 DOM 选择器漏掉的可交互无障碍节点（上限 6 个，避免额外耗时）
+    let mut added = 0usize;
+    let mut next_seq = elements.len() + 1;
+    for node in ax_nodes {
+        if added >= 6 || elements.len() >= 116 {
+            break;
+        }
+        let low_name = node.name.to_ascii_lowercase();
+        let already_present = elements.iter().any(|el| {
+            let l = el.label.to_ascii_lowercase();
+            !l.is_empty() && (l == low_name || l.contains(&low_name) || low_name.contains(&l))
+        });
+        if already_present {
+            continue;
+        }
+        let Some(backend_id) = node.backend_dom_node_id else {
+            continue;
+        };
+        let Ok(box_resp) = cdp_call_async(
+            wv.clone(),
+            "DOM.getBoxModel",
+            json!({ "backendNodeId": backend_id }),
+            600,
+        )
+        .await
+        else {
+            continue;
+        };
+        let quad: Vec<f64> = box_resp
+            .pointer("/model/content")
+            .and_then(|v| v.as_array())
+            .map(|arr| arr.iter().filter_map(|x| x.as_f64()).collect())
+            .unwrap_or_default();
+        let Some((cx, cy, width, height)) = quad_bounds(&quad) else {
+            continue;
+        };
+        if cx < 0.0 || cy < 0.0 || cy > 2000.0 {
+            continue;
+        }
+        let Ok(resolved) = cdp_call_async(
+            wv.clone(),
+            "DOM.resolveNode",
+            json!({ "backendNodeId": backend_id }),
+            600,
+        )
+        .await
+        else {
+            continue;
+        };
+        let Some(object_id) = resolved.pointer("/object/objectId").and_then(|v| v.as_str()) else {
+            continue;
+        };
+        let ref_id = format!("e{next_seq}");
+        let stamped = cdp_call_async(
+            wv.clone(),
+            "Runtime.callFunctionOn",
+            json!({
+                "objectId": object_id,
+                "functionDeclaration": "function(refId) { if (this && this.setAttribute) { this.setAttribute('data-yc-ref', refId); return true; } return false; }",
+                "arguments": [{ "value": ref_id }],
+                "returnByValue": true
+            }),
+            600,
+        )
+        .await
+        .ok()
+        .and_then(|v| v.pointer("/result/value").and_then(|b| b.as_bool()))
+        .unwrap_or(false);
+        if !stamped {
+            continue;
+        }
+        next_seq += 1;
+        added += 1;
+        elements.push(BrowserElementRef {
+            ref_id,
+            tag: "ax".to_owned(),
+            role: node.role.clone(),
+            input_type: if node.role == "textbox" || node.role == "searchbox" {
+                "text".to_owned()
+            } else {
+                String::new()
+            },
+            label: node.name,
+            placeholder: String::new(),
+            value: String::new(),
+            href: String::new(),
+            x: cx.round(),
+            y: cy.round(),
+            width: width.round(),
+            height: height.round(),
+            is_file_input: false,
+            disabled: node.disabled,
+        });
+    }
+    touched + added
+}
+
 #[tauri::command]
 pub async fn browser_snapshot(
     app: AppHandle,
@@ -1446,7 +1799,7 @@ pub async fn browser_snapshot(
         .get_webview(&label)
         .ok_or_else(|| format!("内置浏览器视图 {label} 不存在"))?;
     let resp = cdp_call_async(
-        wv,
+        wv.clone(),
         "Runtime.evaluate",
         json!({
             "expression": SNAPSHOT_JS,
@@ -1472,11 +1825,18 @@ pub async fn browser_snapshot(
         .get("hasLoginPrompt")
         .and_then(|v| v.as_bool())
         .unwrap_or(false);
-    let elements: Vec<BrowserElementRef> = val
+    let mut elements: Vec<BrowserElementRef> = val
         .get("elements")
         .cloned()
         .and_then(|v| serde_json::from_value(v).ok())
         .unwrap_or_default();
+    let cross_origin_frames: Vec<BrowserCrossOriginFrame> = val
+        .get("crossOriginFrames")
+        .cloned()
+        .and_then(|v| serde_json::from_value(v).ok())
+        .unwrap_or_default();
+
+    let ax_count = enrich_elements_with_ax_tree(wv, &mut elements).await;
 
     // 顺手同步最新 URL 与标题到 tab 列表
     {
@@ -1501,6 +1861,8 @@ pub async fn browser_snapshot(
         has_captcha_or_verify,
         has_login_prompt,
         elements,
+        ax_count,
+        cross_origin_frames,
     })
 }
 
@@ -1534,22 +1896,15 @@ pub async fn browser_screenshot(
     }))
 }
 
-#[tauri::command]
-pub async fn browser_click(
-    app: AppHandle,
-    manager: tauri::State<'_, BrowserManager>,
-    ref_id: Option<String>,
+async fn resolve_target_coords(
+    wv: Webview,
+    ref_id: Option<&str>,
     x: Option<f64>,
     y: Option<f64>,
-    tab_id: Option<String>,
-) -> Result<Value, String> {
-    let (_tid, label) = manager.active_label(tab_id.as_deref())?;
-    let wv = app
-        .get_webview(&label)
-        .ok_or_else(|| format!("内置浏览器视图 {label} 不存在"))?;
-    let (cx, cy) = if let Some(ref r) = ref_id {
+) -> Result<(f64, f64), String> {
+    if let Some(r) = ref_id {
         let resp = cdp_call_async(
-            wv.clone(),
+            wv,
             "Runtime.evaluate",
             json!({ "expression": build_resolve_ref_js(r), "returnByValue": true }),
             5000,
@@ -1559,16 +1914,18 @@ pub async fn browser_click(
         if !info.get("found").and_then(|v| v.as_bool()).unwrap_or(false) {
             return Err(format!("元素 {r} 已不在当前页面，请重新获取页面快照。"));
         }
-        (
+        Ok((
             info.get("x").and_then(|v| v.as_f64()).unwrap_or(0.0),
             info.get("y").and_then(|v| v.as_f64()).unwrap_or(0.0),
-        )
+        ))
     } else if let (Some(px), Some(py)) = (x, y) {
-        (px, py)
+        Ok((px, py))
     } else {
-        return Err("请提供元素编号 refId 或坐标 (x, y)。".to_owned());
-    };
+        Err("请提供元素编号 refId 或坐标 (x, y)。".to_owned())
+    }
+}
 
+async fn dispatch_cdp_mouse_click(wv: Webview, cx: f64, cy: f64) -> Result<(), String> {
     let _ = cdp_call_async(
         wv.clone(),
         "Input.dispatchMouseEvent",
@@ -1590,7 +1947,72 @@ pub async fn browser_click(
         3000,
     )
     .await?;
+    Ok(())
+}
 
+async fn dispatch_cdp_key_spec(wv: Webview, spec: &CdpKeySpec) -> Result<(), String> {
+    let mut down_payload = json!({
+        "type": "keyDown",
+        "key": spec.key,
+        "windowsVirtualKeyCode": spec.vk,
+        "nativeVirtualKeyCode": spec.vk,
+        "modifiers": spec.modifiers,
+    });
+    let mut up_payload = json!({
+        "type": "keyUp",
+        "key": spec.key,
+        "windowsVirtualKeyCode": spec.vk,
+        "nativeVirtualKeyCode": spec.vk,
+        "modifiers": spec.modifiers,
+    });
+    if !spec.code.is_empty() {
+        down_payload["code"] = json!(spec.code);
+        up_payload["code"] = json!(spec.code);
+    }
+    let _ = cdp_call_async(wv.clone(), "Input.dispatchKeyEvent", down_payload, 3000).await?;
+    let _ = cdp_call_async(wv, "Input.dispatchKeyEvent", up_payload, 3000).await?;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn browser_click(
+    app: AppHandle,
+    manager: tauri::State<'_, BrowserManager>,
+    ref_id: Option<String>,
+    x: Option<f64>,
+    y: Option<f64>,
+    tab_id: Option<String>,
+) -> Result<Value, String> {
+    let (_tid, label) = manager.active_label(tab_id.as_deref())?;
+    let wv = app
+        .get_webview(&label)
+        .ok_or_else(|| format!("内置浏览器视图 {label} 不存在"))?;
+    let (cx, cy) = resolve_target_coords(wv.clone(), ref_id.as_deref(), x, y).await?;
+    dispatch_cdp_mouse_click(wv, cx, cy).await?;
+    Ok(json!({ "ok": true, "x": cx, "y": cy, "refId": ref_id }))
+}
+
+#[tauri::command]
+pub async fn browser_hover(
+    app: AppHandle,
+    manager: tauri::State<'_, BrowserManager>,
+    ref_id: Option<String>,
+    x: Option<f64>,
+    y: Option<f64>,
+    tab_id: Option<String>,
+) -> Result<Value, String> {
+    let (_tid, label) = manager.active_label(tab_id.as_deref())?;
+    let wv = app
+        .get_webview(&label)
+        .ok_or_else(|| format!("内置浏览器视图 {label} 不存在"))?;
+    let (cx, cy) = resolve_target_coords(wv.clone(), ref_id.as_deref(), x, y).await?;
+    let _ = cdp_call_async(
+        wv,
+        "Input.dispatchMouseEvent",
+        json!({ "type": "mouseMoved", "x": cx, "y": cy }),
+        3000,
+    )
+    .await?;
     Ok(json!({ "ok": true, "x": cx, "y": cy, "refId": ref_id }))
 }
 
@@ -1670,22 +2092,56 @@ pub async fn browser_type(
         .await?;
     }
     if press_enter.unwrap_or(false) {
-        let _ = cdp_call_async(
-            wv.clone(),
-            "Input.dispatchKeyEvent",
-            json!({ "type": "keyDown", "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13, "nativeVirtualKeyCode": 13 }),
-            3000,
-        )
-        .await;
-        let _ = cdp_call_async(
-            wv,
-            "Input.dispatchKeyEvent",
-            json!({ "type": "keyUp", "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13, "nativeVirtualKeyCode": 13 }),
-            3000,
-        )
-        .await;
+        let enter_spec = parse_cdp_key_combo(&["Enter".to_owned()])?;
+        dispatch_cdp_key_spec(wv, &enter_spec).await?;
     }
     Ok(json!({ "ok": true, "refId": ref_id, "chars": text.chars().count() }))
+}
+
+async fn yield_sleep_ms(ms: u64) {
+    let _ = tauri::async_runtime::spawn_blocking(move || {
+        std::thread::sleep(Duration::from_millis(ms));
+    })
+    .await;
+}
+
+#[tauri::command]
+pub async fn browser_type_at(
+    app: AppHandle,
+    manager: tauri::State<'_, BrowserManager>,
+    x: f64,
+    y: f64,
+    text: String,
+    clear: Option<bool>,
+    press_enter: Option<bool>,
+    tab_id: Option<String>,
+) -> Result<Value, String> {
+    let (_tid, label) = manager.active_label(tab_id.as_deref())?;
+    let wv = app
+        .get_webview(&label)
+        .ok_or_else(|| format!("内置浏览器视图 {label} 不存在"))?;
+    dispatch_cdp_mouse_click(wv.clone(), x, y).await?;
+    yield_sleep_ms(60).await;
+    if clear.unwrap_or(true) {
+        let select_all = parse_cdp_key_combo(&["ctrl".to_owned(), "a".to_owned()])?;
+        dispatch_cdp_key_spec(wv.clone(), &select_all).await?;
+        let backspace = parse_cdp_key_combo(&["Backspace".to_owned()])?;
+        dispatch_cdp_key_spec(wv.clone(), &backspace).await?;
+    }
+    if !text.is_empty() {
+        let _ = cdp_call_async(
+            wv.clone(),
+            "Input.insertText",
+            json!({ "text": text }),
+            5000,
+        )
+        .await?;
+    }
+    if press_enter.unwrap_or(false) {
+        let enter_spec = parse_cdp_key_combo(&["Enter".to_owned()])?;
+        dispatch_cdp_key_spec(wv, &enter_spec).await?;
+    }
+    Ok(json!({ "ok": true, "x": x, "y": y, "chars": text.chars().count() }))
 }
 
 #[tauri::command]
@@ -1708,6 +2164,118 @@ pub async fn browser_scroll(
     )
     .await?;
     Ok(json!({ "ok": true, "deltaY": dy }))
+}
+
+#[tauri::command]
+pub async fn browser_scroll_at(
+    app: AppHandle,
+    manager: tauri::State<'_, BrowserManager>,
+    x: Option<f64>,
+    y: Option<f64>,
+    delta_x: Option<f64>,
+    delta_y: Option<f64>,
+    tab_id: Option<String>,
+) -> Result<Value, String> {
+    let (_tid, label) = manager.active_label(tab_id.as_deref())?;
+    let wv = app
+        .get_webview(&label)
+        .ok_or_else(|| format!("内置浏览器视图 {label} 不存在"))?;
+    let dx = delta_x.unwrap_or(0.0).clamp(-4000.0, 4000.0);
+    let dy = delta_y.unwrap_or(480.0).clamp(-4000.0, 4000.0);
+    if let (Some(px), Some(py)) = (x, y) {
+        let _ = cdp_call_async(
+            wv,
+            "Input.dispatchMouseEvent",
+            json!({
+                "type": "mouseWheel",
+                "x": px,
+                "y": py,
+                "deltaX": dx,
+                "deltaY": dy
+            }),
+            4000,
+        )
+        .await?;
+        Ok(json!({ "ok": true, "x": px, "y": py, "deltaX": dx, "deltaY": dy }))
+    } else {
+        let _ = cdp_call_async(
+            wv,
+            "Runtime.evaluate",
+            json!({ "expression": format!("window.scrollBy({{ left: {dx}, top: {dy}, behavior: 'smooth' }}); window.scrollY"), "returnByValue": true }),
+            4000,
+        )
+        .await?;
+        Ok(json!({ "ok": true, "deltaX": dx, "deltaY": dy }))
+    }
+}
+
+#[tauri::command]
+pub async fn browser_press_key(
+    app: AppHandle,
+    manager: tauri::State<'_, BrowserManager>,
+    keys: Vec<String>,
+    tab_id: Option<String>,
+) -> Result<Value, String> {
+    let (_tid, label) = manager.active_label(tab_id.as_deref())?;
+    let wv = app
+        .get_webview(&label)
+        .ok_or_else(|| format!("内置浏览器视图 {label} 不存在"))?;
+    let spec = parse_cdp_key_combo(&keys)?;
+    dispatch_cdp_key_spec(wv, &spec).await?;
+    Ok(json!({ "ok": true, "key": spec.key, "modifiers": spec.modifiers }))
+}
+
+#[tauri::command]
+pub async fn browser_drag(
+    app: AppHandle,
+    manager: tauri::State<'_, BrowserManager>,
+    from_x: f64,
+    from_y: f64,
+    to_x: f64,
+    to_y: f64,
+    steps: Option<u32>,
+    tab_id: Option<String>,
+) -> Result<Value, String> {
+    let (_tid, label) = manager.active_label(tab_id.as_deref())?;
+    let wv = app
+        .get_webview(&label)
+        .ok_or_else(|| format!("内置浏览器视图 {label} 不存在"))?;
+    let step_count = steps.unwrap_or(8).clamp(2, 24);
+    let _ = cdp_call_async(
+        wv.clone(),
+        "Input.dispatchMouseEvent",
+        json!({ "type": "mouseMoved", "x": from_x, "y": from_y }),
+        3000,
+    )
+    .await?;
+    let _ = cdp_call_async(
+        wv.clone(),
+        "Input.dispatchMouseEvent",
+        json!({ "type": "mousePressed", "x": from_x, "y": from_y, "button": "left", "clickCount": 1 }),
+        3000,
+    )
+    .await?;
+    for i in 1..=step_count {
+        let t = f64::from(i) / f64::from(step_count);
+        let nx = from_x + (to_x - from_x) * t;
+        let ny = from_y + (to_y - from_y) * t;
+        let _ = cdp_call_async(
+            wv.clone(),
+            "Input.dispatchMouseEvent",
+            json!({ "type": "mouseMoved", "x": nx, "y": ny, "button": "left", "buttons": 1 }),
+            3000,
+        )
+        .await?;
+        yield_sleep_ms(16).await;
+    }
+    let _ = cdp_call_async(
+        wv,
+        "Input.dispatchMouseEvent",
+        json!({ "type": "mouseReleased", "x": to_x, "y": to_y, "button": "left", "clickCount": 1 }),
+        3000,
+    )
+    .await?;
+    Ok(json!({ "ok": true, "fromX": from_x, "fromY": from_y, "toX": to_x, "toY": to_y }))
 }
 
 #[tauri::command]
@@ -1913,8 +2481,14 @@ pub async fn browser_classify_risk(
     action: String,
     target_label: String,
     text: Option<String>,
+    press_enter: Option<bool>,
 ) -> Result<BrowserActionRisk, String> {
-    Ok(classify_action_risk(&action, &target_label, text.as_deref().unwrap_or("")))
+    Ok(classify_action_risk_with_enter(
+        &action,
+        &target_label,
+        text.as_deref().unwrap_or(""),
+        press_enter.unwrap_or(false),
+    ))
 }
 
 #[tauri::command]
@@ -2031,5 +2605,65 @@ mod tests {
     #[test]
     fn rejects_corrupt_excel_bytes_cleanly() {
         assert!(parse_excel_bytes_to_rows(b"not an excel file").is_err());
+    }
+
+    #[test]
+    fn parses_cdp_key_combos_and_modifiers() {
+        let esc = parse_cdp_key_combo(&["Escape".into()]).unwrap();
+        assert_eq!(esc.key, "Escape");
+        assert_eq!(esc.vk, 27);
+        assert_eq!(esc.modifiers, 0);
+
+        let select_all = parse_cdp_key_combo(&["ctrl".into(), "a".into()]).unwrap();
+        assert_eq!(select_all.key, "a");
+        assert_eq!(select_all.code, "KeyA");
+        assert_eq!(select_all.vk, 65);
+        assert_eq!(select_all.modifiers, 2);
+
+        let combo_plus = parse_cdp_key_combo(&["Ctrl+Shift+Enter".into()]).unwrap();
+        assert_eq!(combo_plus.key, "Enter");
+        assert_eq!(combo_plus.modifiers, 10);
+
+        assert!(parse_cdp_key_combo(&[]).is_err());
+    }
+
+    #[test]
+    fn extracts_ax_interactive_nodes_and_quad_bounds() {
+        let ax_resp = json!({
+            "nodes": [
+                {
+                    "ignored": false,
+                    "role": { "type": "role", "value": "button" },
+                    "name": { "type": "computedString", "value": "发布笔记" },
+                    "backendDOMNodeId": 42,
+                    "properties": [{ "name": "disabled", "value": { "value": false } }]
+                },
+                {
+                    "ignored": true,
+                    "role": { "type": "role", "value": "button" },
+                    "name": { "type": "computedString", "value": "隐藏按钮" },
+                    "backendDOMNodeId": 43
+                },
+                {
+                    "ignored": false,
+                    "role": { "type": "role", "value": "StaticText" },
+                    "name": { "type": "computedString", "value": "普通段落" }
+                }
+            ]
+        });
+        let extracted = extract_ax_interactive_nodes(&ax_resp);
+        assert_eq!(extracted.len(), 1);
+        assert_eq!(extracted[0].role, "button");
+        assert_eq!(extracted[0].name, "发布笔记");
+        assert_eq!(extracted[0].backend_dom_node_id, Some(42));
+
+        let bounds = quad_bounds(&[100.0, 200.0, 220.0, 200.0, 220.0, 240.0, 100.0, 240.0]).unwrap();
+        assert_eq!(bounds, (160.0, 220.0, 120.0, 40.0));
+        assert!(quad_bounds(&[0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0]).is_none());
+
+        let r_type_enter = classify_action_risk_with_enter("type_at", "确认提交按钮", "普通文本", true);
+        assert!(r_type_enter.requires_approval);
+        let r_type_body = classify_action_risk_with_enter("type_at", "标题框", "如何发布爆款笔记", true);
+        assert!(!r_type_body.requires_approval);
     }
 }

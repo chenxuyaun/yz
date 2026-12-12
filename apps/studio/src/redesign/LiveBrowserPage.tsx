@@ -42,7 +42,7 @@ import {
   deleteCustomBookmark,
   executePlannedBrowserAction,
   getAnalyticsSyncPreset,
-  planNextBrowserAction,
+  planNextBrowserActions,
   readBrowserBookmarks,
 } from "./browser/browser-agent";
 import type {
@@ -53,6 +53,7 @@ import type {
   BrowserPageSnapshot,
   BrowserPauseReason,
   BrowserStateSnapshot,
+  GeminiSafetyAckPayload,
 } from "./browser/browser-types";
 
 interface Props {
@@ -118,6 +119,14 @@ export function LiveBrowserPage({
       return true;
     }
   });
+  const [showRuler, setShowRuler] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem("yuncai:browser-vision-ruler:v1");
+      return saved === null ? true : saved === "1";
+    } catch {
+      return true;
+    }
+  });
   const [visionNote, setVisionNote] = useState("");
   const [running, setRunning] = useState(false);
   const [busyMsg, setBusyMsg] = useState("");
@@ -125,6 +134,7 @@ export function LiveBrowserPage({
   const [snapshot, setSnapshot] = useState<BrowserPageSnapshot | null>(null);
   const [latestShot, setLatestShot] = useState<string>("");
   const [steps, setSteps] = useState<BrowserAgentStepRecord[]>([]);
+  const lastViewportRef = useRef<{ width: number; height: number } | undefined>(undefined);
   const [pausedState, setPausedState] = useState<{
     reason: BrowserPauseReason;
     message: string;
@@ -514,6 +524,14 @@ export function LiveBrowserPage({
     const runStartedAt = Date.now();
     let localHistory = [...steps];
     let pendingApproved = options?.approvedAction ?? null;
+    let pendingSafetyAck: GeminiSafetyAckPayload | undefined = options?.approvedAction?.geminiFunctionCall
+      ? {
+          callName: options.approvedAction.geminiFunctionCall.name,
+          callArgs: options.approvedAction.geminiFunctionCall.args,
+          url: pausedState?.snapshot?.url || urlInput || "",
+          acknowledged: true,
+        }
+      : undefined;
 
     try {
       // 确保至少有一个激活标签页，并同步当前实际激活页
@@ -538,11 +556,11 @@ export function LiveBrowserPage({
         setSnapshot(snap);
         if (snap.url) setUrlInput(snap.url);
 
-        let action: BrowserAgentAction;
+        let plannedActions: BrowserAgentAction[];
         let approved = false;
-        let stepViewport: { width: number; height: number } | undefined;
+        let stepViewport: { width: number; height: number } | undefined = lastViewportRef.current;
         if (pendingApproved) {
-          action = pendingApproved;
+          plannedActions = [pendingApproved];
           approved = true;
           pendingApproved = null;
         } else {
@@ -557,11 +575,12 @@ export function LiveBrowserPage({
           }
           let somDataUrl: string | undefined;
           if (visionMode) {
-            setBusyMsg(`第 ${localHistory.length + 1} 步：正在采集 Set-of-Mark 视觉标注截屏…`);
+            setBusyMsg(`第 ${localHistory.length + 1} 步：正在采集 Set-of-Mark${showRuler ? " + 10×10 标尺" : ""}视觉截屏…`);
             try {
-              const som = await captureSetOfMarkScreenshot(snap);
+              const som = await captureSetOfMarkScreenshot(snap, undefined, { showRuler });
               somDataUrl = som.dataUrl;
               stepViewport = som.viewport;
+              lastViewportRef.current = som.viewport;
               setLatestShot(som.dataUrl);
             } catch {
               // 视觉截屏失败时回落纯 DOM 规划
@@ -570,7 +589,9 @@ export function LiveBrowserPage({
           setBusyMsg(`第 ${localHistory.length + 1} 步：AI 正在规划下一步网页动作${somDataUrl ? "（视觉 + DOM）" : ""}…`);
           const latestState = await browserApi.state().catch(() => null);
           if (latestState) setBrowserState(latestState);
-          action = await planNextBrowserAction({
+          const nextSafetyAck = pendingSafetyAck;
+          pendingSafetyAck = undefined;
+          plannedActions = await planNextBrowserActions({
             goal: effectiveGoalInput,
             snapshot: snap,
             attachedFiles,
@@ -581,87 +602,129 @@ export function LiveBrowserPage({
             runStartedAt,
             visionMode: Boolean(somDataUrl),
             screenshotDataUrl: somDataUrl,
+            safetyAck: nextSafetyAck,
             onVisionFallback: (note) => setVisionNote(note),
           });
         }
 
-        // 若模型规划 upload_files 时未回传 files，自动补全当前挂载的本地素材
-        if (action.action === "upload_files" && (!action.files || action.files.length === 0) && attachedFiles.length > 0) {
-          action = { ...action, files: [...attachedFiles] };
-        }
+        let lastExecutedAction: BrowserAgentAction | null = null;
+        let shouldBreakOuter = false;
+        for (let k = 0; k < plannedActions.length; k++) {
+          if (stopFlagRef.current) {
+            shouldBreakOuter = true;
+            break;
+          }
+          let action = plannedActions[k];
+          // 若模型规划 upload_files 时未回传 files，自动补全当前挂载的本地素材
+          if (action.action === "upload_files" && (!action.files || action.files.length === 0) && attachedFiles.length > 0) {
+            action = { ...action, files: [...attachedFiles] };
+          }
 
-        setBusyMsg(`第 ${localHistory.length + 1} 步：${action.summary}`);
-        const outcome = await executePlannedBrowserAction({
-          action,
-          snapshot: snap,
-          approved,
-          viewport: stepViewport,
-        });
-        void appendBrowserAgentLog(
-          "STEP",
-          `#${localHistory.length + 1} [${action.action}] ${action.summary} -> ${outcome.status}: ${outcome.detail}`,
-        );
-
-        let shotUrl: string | undefined;
-        try {
-          const shot = await browserApi.screenshot(undefined, 68);
-          shotUrl = shot.dataUrl;
-          setLatestShot(shot.dataUrl);
-        } catch {
-          // 截图失败不阻断步骤记录
-        }
-
-        const record: BrowserAgentStepRecord = {
-          id: `step-${Date.now().toString(36)}-${i}`,
-          stepNo: localHistory.length + 1,
-          action: action.action,
-          summary: action.summary,
-          thought: action.thought,
-          status:
-            outcome.status === "executed" || outcome.status === "done"
-              ? "done"
-              : outcome.status === "paused"
-                ? "paused"
-                : "failed",
-          detail: outcome.detail,
-          url: snap.url,
-          screenshotUrl: shotUrl,
-          createdAt: Date.now(),
-        };
-        localHistory = [...localHistory, record];
-        setSteps(localHistory);
-
-        if (outcome.status === "done") {
-          break;
-        }
-        if (outcome.status === "paused") {
-          setPausedState({
-            reason: outcome.pauseReason ?? "approval",
-            message: outcome.pauseMessage || outcome.detail,
-            pendingAction: outcome.pendingAction,
+          setBusyMsg(
+            plannedActions.length > 1
+              ? `第 ${localHistory.length + 1} 步（连招 ${k + 1}/${plannedActions.length}）：${action.summary}`
+              : `第 ${localHistory.length + 1} 步：${action.summary}`,
+          );
+          const outcome = await executePlannedBrowserAction({
+            action,
             snapshot: snap,
+            approved,
+            viewport: stepViewport,
           });
-          break;
+          lastExecutedAction = action;
+          void appendBrowserAgentLog(
+            "STEP",
+            `#${localHistory.length + 1} [${action.action}] ${action.summary} -> ${outcome.status}: ${outcome.detail}`,
+          );
+
+          let shotUrl: string | undefined;
+          const isTerminalOrLastInBatch =
+            outcome.status !== "executed" || k === plannedActions.length - 1;
+          if (isTerminalOrLastInBatch) {
+            try {
+              const shot = await browserApi.screenshot(undefined, 68);
+              shotUrl = shot.dataUrl;
+              setLatestShot(shot.dataUrl);
+            } catch {
+              // 截图失败不阻断步骤记录
+            }
+          }
+
+          const record: BrowserAgentStepRecord = {
+            id: `step-${Date.now().toString(36)}-${i}-${k}`,
+            stepNo: localHistory.length + 1,
+            action: action.action,
+            summary: action.summary,
+            thought: action.thought,
+            status:
+              outcome.status === "executed" || outcome.status === "done"
+                ? "done"
+                : outcome.status === "paused"
+                  ? "paused"
+                  : "failed",
+            detail: outcome.detail,
+            url: snap.url,
+            screenshotUrl: shotUrl,
+            createdAt: Date.now(),
+          };
+          localHistory = [...localHistory, record];
+          setSteps(localHistory);
+
+          if (outcome.status === "done") {
+            shouldBreakOuter = true;
+            break;
+          }
+          if (outcome.status === "paused") {
+            setPausedState({
+              reason: outcome.pauseReason ?? "approval",
+              message: outcome.pauseMessage || outcome.detail,
+              pendingAction: outcome.pendingAction,
+              snapshot: snap,
+            });
+            shouldBreakOuter = true;
+            break;
+          }
+          if (outcome.status === "failed") {
+            setErrorMsg(outcome.detail);
+            shouldBreakOuter = true;
+            break;
+          }
+
+          if (k + 1 < plannedActions.length) {
+            if (
+              action.action === "navigate" ||
+              action.action === "go_back" ||
+              action.action === "upload_files"
+            ) {
+              break;
+            }
+            const curState = await browserApi.state().catch(() => null);
+            const curTab = curState?.tabs.find((t) => t.id === curState.activeTabId);
+            if (curTab?.url && curTab.url.split("#")[0] !== snap.url.split("#")[0]) {
+              break;
+            }
+            await new Promise((r) => setTimeout(r, 220));
+          }
         }
-        if (outcome.status === "failed") {
-          setErrorMsg(outcome.detail);
+
+        if (shouldBreakOuter || !lastExecutedAction) {
           break;
         }
 
         // 等页面 DOM / 上传 / 导出下载与路由稳定后再进入下一轮观察
         const clickedExport =
-          action.action === "click" &&
+          lastExecutedAction.action === "click" &&
           /(导出|下载|export|download)/i.test(
-            `${action.summary} ${snap.elements.find((e) => e.refId === action.refId)?.label ?? ""}`,
+            `${lastExecutedAction.summary} ${snap.elements.find((e) => e.refId === lastExecutedAction.refId)?.label ?? ""}`,
           );
         const settleMs =
-          action.action === "upload_files"
+          lastExecutedAction.action === "upload_files"
             ? 3500
             : clickedExport
               ? 3000
-              : action.action === "navigate"
+              : lastExecutedAction.action === "navigate" || lastExecutedAction.action === "go_back"
                 ? 1800
-                : action.action === "extract_ops_analytics" || action.action === "import_downloaded_sheet"
+                : lastExecutedAction.action === "extract_ops_analytics" || lastExecutedAction.action === "import_downloaded_sheet"
                   ? 1200
                   : 1100;
         await new Promise((r) => setTimeout(r, settleMs));
@@ -1052,7 +1115,13 @@ export function LiveBrowserPage({
                   title: "Windows 全桌面 Computer-Use（跨软件操作剪映/微信等）",
                 },
                 { id: "queue", label: `排期队列 (${queuePendingCount})`, accent: false },
-                { id: "elements", label: `元素 (${snapshot?.elements.length ?? 0})`, accent: false },
+                {
+                  id: "elements",
+                  label: `元素 (${snapshot?.elements.length ?? 0}${
+                    (snapshot?.axCount ?? 0) > 0 ? ` · AX+${snapshot?.axCount}` : ""
+                  })`,
+                  accent: false,
+                },
               ] as const
             ).map((item) => {
               const activeTab = rightTab === item.id;
@@ -1210,7 +1279,7 @@ export function LiveBrowserPage({
                   ))}
                 </div>
 
-                <div className="flex items-center justify-between gap-2 rounded-lg border border-line/80 bg-paper-2/60 px-2.5 py-1.5 text-[11px]">
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line/80 bg-paper-2/60 px-2.5 py-1.5 text-[11px]">
                   <label className="flex cursor-pointer items-center gap-2 text-ink-2">
                     <input
                       type="checkbox"
@@ -1227,9 +1296,29 @@ export function LiveBrowserPage({
                       }}
                       className="h-3.5 w-3.5 accent-[#FF7545]"
                     />
-                    <span className="font-medium text-ink">视觉看图增强（SoM 红框 + 坐标点击）</span>
+                    <span className="font-medium text-ink">视觉看图增强（SoM + 坐标动作）</span>
                   </label>
-                  <span className="text-[10px] text-ink-3">需视觉模型，纯文本自动回落</span>
+                  {visionMode ? (
+                    <label className="flex cursor-pointer items-center gap-1.5 text-[10.5px] text-ink-2">
+                      <input
+                        type="checkbox"
+                        checked={showRuler}
+                        onChange={(e) => {
+                          const next = e.target.checked;
+                          setShowRuler(next);
+                          try {
+                            localStorage.setItem("yuncai:browser-vision-ruler:v1", next ? "1" : "0");
+                          } catch {
+                            // ignore storage errors
+                          }
+                        }}
+                        className="h-3 w-3 accent-[#FF7545]"
+                      />
+                      <span>10×10 标尺</span>
+                    </label>
+                  ) : (
+                    <span className="text-[10px] text-ink-3">需视觉模型，纯文本自动回落</span>
+                  )}
                 </div>
 
                 {visionNote && (
@@ -1307,6 +1396,17 @@ export function LiveBrowserPage({
                       <p className="mt-1 text-[11.5px] leading-relaxed text-ink-2">
                         {pausedState.message}
                       </p>
+                      {pausedState.pendingAction?.safetyDecision &&
+                        pausedState.pendingAction.safetyDecision.decision !== "regular" &&
+                        pausedState.pendingAction.safetyDecision.decision !== "allowed" && (
+                          <div className="mt-1.5 rounded-md border border-amber-500/35 bg-paper/75 px-2 py-1 text-[11px] text-amber-900">
+                            <span className="font-semibold">
+                              模型安全决策 ({pausedState.pendingAction.safetyDecision.decision})：
+                            </span>
+                            {pausedState.pendingAction.safetyDecision.explanation ||
+                              "触发模型内置安全确认策略"}
+                          </div>
+                        )}
                       <div className="mt-2.5 flex items-center gap-2">
                         {pausedState.reason === "approval" && pausedState.pendingAction ? (
                           <button
