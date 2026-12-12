@@ -117,12 +117,12 @@ describe("AI Video OS v2.2 导航契约与 WorldState 状态计算", () => {
     expect(redone.videoTrack).toHaveLength(2);
   });
 
-  it("麻枝准纯爱快闪模板初始化 8 幕场次、16 条花字角标/金句与 8 条卡点字幕", () => {
+  it("麻枝准纯爱快闪模板初始化 8 幕场次、8 条左上作品角标与 8 条底部单层台词字幕", () => {
     const tribute = createMaedaAnimeFlashProject();
     expect(tribute.title).toContain("麻枝准");
     expect(tribute.ratio).toBe("16:9");
     expect(tribute.videoOsMeta?.scenes).toHaveLength(MAEDA_TRIBUTE_BEATS.length);
-    expect(tribute.overlayTrack).toHaveLength(MAEDA_TRIBUTE_BEATS.length * 2);
+    expect(tribute.overlayTrack).toHaveLength(MAEDA_TRIBUTE_BEATS.length);
     expect(tribute.subtitleTrack).toHaveLength(MAEDA_TRIBUTE_BEATS.length);
 
     const badge = createTextOverlayClip("badge", 1.5, 2.0);

@@ -484,8 +484,17 @@ export function VideoOsTimelineStrip({
 
               return (
                 <div key={tr.key} className={rowClass}>
-                  <div className="relative h-6 w-full overflow-hidden rounded-lg bg-white/85 pr-20 pl-1">
-                    <VideoOsWaveform seed={seed} color={waveColor} peaks={rowClips[0]?.waveformPeaks} />
+                  {rowClips.length === 0 ? (
+                    <span className="px-2 text-[10.5px] text-ink-3">
+                      {tr.key === "a1"
+                        ? "A1 暂无口播（可去「声音制作」生成旁白）"
+                        : tr.key === "a2"
+                          ? "A2 暂无配乐（可去「声音制作」搜歌或导入 MP3）"
+                          : "A3 暂无音效"}
+                    </span>
+                  ) : (
+                    <div className="relative h-6 w-full overflow-hidden rounded-lg bg-white/85 pr-20 pl-1">
+                      <VideoOsWaveform seed={seed} color={waveColor} peaks={rowClips[0]?.waveformPeaks} />
                     {beatMarkers.map((b, bi) => (
                       <span
                         key={bi}
@@ -513,9 +522,10 @@ export function VideoOsTimelineStrip({
                       );
                     })}
                     <span className="pointer-events-none absolute top-1/2 right-1.5 z-10 -translate-y-1/2 rounded-md bg-white/95 px-1.5 py-0.5 text-[9.5px] font-medium text-ink-2 shadow-2xs ring-1 ring-black/6 tabular-nums-strict">
-                      {rowClips.length > 0 ? `${rowClips.length} 段音轨` : "就绪"}
+                      {rowClips.length} 段音轨
                     </span>
                   </div>
+                  )}
                 </div>
               );
             })}

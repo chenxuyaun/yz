@@ -80,25 +80,60 @@ export function resolveProjectBeatMarkers(
 }
 
 /**
- * 按检测到的一组鼓点时间戳自动卡点重排 V1 镜头时长、快剪转场与 V2 花字起止时间。
+ * 按检测到的一组鼓点时间戳自动卡点重排 V1 镜头时长、快剪转场，并按原始区间同步重排 V2 花字与 T1 字幕起止时间。
+ * 当 V1 仅有 1 条长视频且跨多个鼓点时，自动沿鼓点切分为多段快剪镜头。
  */
 export function snapV1AndOverlaysToBeats(
   state: NleProjectState,
   beats: readonly number[],
   options?: { fastCutFlash?: boolean },
-): { nextState: NleProjectState; snappedClips: number; snappedOverlays: number } {
+): { nextState: NleProjectState; snappedClips: number; snappedOverlays: number; snappedSubtitles: number } {
   const validBeats = Array.from(new Set(beats.filter((b) => Number.isFinite(b) && b > 0.2))).sort(
     (a, b) => a - b,
   );
-  if (validBeats.length === 0) {
-    return { nextState: state, snappedClips: 0, snappedOverlays: 0 };
+  if (validBeats.length === 0 || state.videoTrack.length === 0) {
+    return { nextState: state, snappedClips: 0, snappedOverlays: 0, snappedSubtitles: 0 };
   }
 
   const fastCutFlash = options?.fastCutFlash ?? true;
+  const oldLayout = computeV1TimelineLayout(state.videoTrack);
+  const oldSlots = oldLayout.slots;
   const boundaries = [0, ...validBeats];
   let snappedClips = 0;
 
-  const nextVideoTrack = state.videoTrack.map((clip, idx) => {
+  // 若 V1 只有 1 条长视频，按鼓点自动切分成多段卡点快闪镜头
+  let sourceTrack = state.videoTrack;
+  if (
+    state.videoTrack.length === 1 &&
+    state.videoTrack[0].mediaType === "video" &&
+    oldLayout.totalDurationSec > 2.8 &&
+    validBeats.length >= 2
+  ) {
+    const only = state.videoTrack[0];
+    const speed = Math.min(2, Math.max(0.5, only.speed || 1));
+    const slices: typeof state.videoTrack = [];
+    let cursorSrc = only.sourceStart;
+    for (let bi = 0; bi < boundaries.length - 1; bi++) {
+      const segDur = Math.max(0.55, Math.min(6.0, boundaries[bi + 1] - boundaries[bi]));
+      const rawNeed = ROUND2(segDur * speed);
+      if (cursorSrc + 0.5 > only.sourceEnd) break;
+      const segEnd = ROUND2(Math.min(only.sourceEnd, cursorSrc + rawNeed));
+      slices.push({
+        ...only,
+        id: bi === 0 ? only.id : `${only.id}-beat-${bi}`,
+        label: `${only.label} #${bi + 1}`,
+        sourceStart: ROUND2(cursorSrc),
+        sourceEnd: segEnd,
+      });
+      cursorSrc = segEnd;
+      if (slices.length >= 24) break;
+    }
+    if (slices.length >= 2) {
+      sourceTrack = slices;
+    }
+  }
+
+  const nextVideoTrack = sourceTrack.map((clip, idx) => {
     const startBoundary = boundaries[idx % Math.max(1, boundaries.length - 1)] ?? idx * 1.8;
     const nextBoundary =
       boundaries[(idx % Math.max(1, boundaries.length - 1)) + 1] ?? startBoundary + 1.8;
@@ -114,7 +149,7 @@ export function snapV1AndOverlaysToBeats(
 
     snappedClips += 1;
     const transitionAfter =
-      idx === state.videoTrack.length - 1
+      idx === sourceTrack.length - 1
         ? ("none" as const)
         : fastCutFlash
           ? idx % 2 === 0
@@ -132,32 +167,61 @@ export function snapV1AndOverlaysToBeats(
     };
   });
 
-  // 根据新 V1 切分点，吸附每个 V2 花字到最近的鼓点/切点并防止超出总长
-  const { slots, totalDurationSec } = computeV1TimelineLayout(nextVideoTrack);
-  let snappedOverlays = 0;
-  const nextOverlays = (state.overlayTrack ?? []).map((ov, idx) => {
-    let targetStart = ov.timelineStart;
-    if (slots.length > 0 && idx < slots.length) {
-      targetStart = slots[idx].timelineStart;
-    } else {
+  const newLayout = computeV1TimelineLayout(nextVideoTrack);
+  const newSlots = newLayout.slots;
+  const totalDurationSec = newLayout.totalDurationSec;
+
+  // 将原时间线区间 [start, end] 映射到新的对应 V1 镜头区间，避免多花字按数组下标错位或 T1 字幕脱节
+  const remapIntervalToSlots = (origStart: number, origEnd: number): { start: number; end: number } => {
+    if (oldSlots.length === 0 || newSlots.length === 0) {
+      return { start: origStart, end: origEnd };
+    }
+    const mid = (origStart + origEnd) / 2;
+    let slotIdx = oldSlots.findIndex((s) => mid >= s.timelineStart - 0.05 && mid <= s.timelineEnd + 0.05);
+    if (slotIdx < 0) {
       let bestDist = Infinity;
-      for (const b of validBeats) {
-        const d = Math.abs(b - ov.timelineStart);
+      oldSlots.forEach((s, i) => {
+        const sMid = (s.timelineStart + s.timelineEnd) / 2;
+        const d = Math.abs(mid - sMid);
         if (d < bestDist) {
           bestDist = d;
-          targetStart = b;
+          slotIdx = i;
         }
-      }
+      });
     }
-    const clampedDur =
-      totalDurationSec > 0.6
-        ? ROUND2(Math.max(0.5, Math.min(ov.durationSec, Math.max(0.6, totalDurationSec - targetStart))))
-        : ov.durationSec;
+    const oldSlot = oldSlots[Math.max(0, Math.min(oldSlots.length - 1, slotIdx))];
+    const newSlot = newSlots[Math.max(0, Math.min(newSlots.length - 1, slotIdx))];
+    const oldSpan = Math.max(0.2, oldSlot.effectiveDuration);
+    const newSpan = Math.max(0.4, newSlot.effectiveDuration);
+    const relOffset = Math.max(0, Math.min(0.85, (origStart - oldSlot.timelineStart) / oldSpan));
+    const mappedStart = relOffset <= 0.16 ? newSlot.timelineStart : ROUND2(newSlot.timelineStart + relOffset * newSpan);
+    const origDur = Math.max(0.4, origEnd - origStart);
+    const mappedDur = Math.max(0.45, Math.min(newSlot.timelineEnd - mappedStart, (origDur / oldSpan) * newSpan));
+    return {
+      start: ROUND2(Math.max(0, mappedStart)),
+      end: ROUND2(Math.min(totalDurationSec, mappedStart + mappedDur)),
+    };
+  };
+
+  let snappedOverlays = 0;
+  const nextOverlays = (state.overlayTrack ?? []).map((ov) => {
+    const mapped = remapIntervalToSlots(ov.timelineStart, ov.timelineStart + ov.durationSec);
     snappedOverlays += 1;
     return {
       ...ov,
-      timelineStart: ROUND2(Math.max(0, targetStart)),
-      durationSec: clampedDur,
+      timelineStart: mapped.start,
+      durationSec: ROUND2(Math.max(0.45, mapped.end - mapped.start)),
+    };
+  });
+
+  let snappedSubtitles = 0;
+  const nextSubtitles = (state.subtitleTrack ?? []).map((sub) => {
+    const mapped = remapIntervalToSlots(sub.start, sub.end);
+    snappedSubtitles += 1;
+    return {
+      ...sub,
+      start: mapped.start,
+      end: ROUND2(Math.max(mapped.start + 0.45, mapped.end)),
     };
   });
 
@@ -166,8 +230,10 @@ export function snapV1AndOverlaysToBeats(
       ...state,
       videoTrack: nextVideoTrack,
       overlayTrack: nextOverlays,
+      subtitleTrack: nextSubtitles,
     },
     snappedClips,
     snappedOverlays,
+    snappedSubtitles,
   };
 }

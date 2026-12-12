@@ -3,17 +3,22 @@
  * - 时间线编辑：左栏片段/字幕定位导航 + `<VideoOsMonitorBox>` 监视器 + 右栏片段变换/调色/字幕样式精细面板 + 8 轨 `<VideoOsTimelineStrip mode="full" />`；
  * - 声音制作：真实调用 `narrateNleTts` 合成 AI 口播并自动写入字幕 + `generateNleBgmPreset` 合成配乐与音效 + 3 音轨音量/闪避/淡入淡出调控与波形。
  */
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { motion } from "motion/react";
 import {
   Captions,
+  Download,
   FileAudio,
+  Globe,
   Layers,
   LoaderCircle,
   Mic,
   Music2,
+  Pause,
+  Play,
   Plus,
   Scissors,
+  Search,
   Sliders,
   Sparkles,
   Trash2,
@@ -28,11 +33,14 @@ import {
   transcribeAutoCutMedia,
 } from "../autocut/autocut-api";
 import {
+  downloadNleMusicTrack,
   extractNleAudioPeaks,
   generateNleBgmPreset,
   importNleMediaFile,
   narrateNleTts,
   pickNleMediaFiles,
+  searchNleMusicLibrary,
+  type NleMusicLibraryTrack,
 } from "../nle/nle-api";
 import {
   detectBeatTimestampsFromPeaks,
@@ -119,6 +127,28 @@ export function VideoOsTimelineAudioView({
   const [bgmGenerating, setBgmGenerating] = useState(false);
   const [audioOpBusy, setAudioOpBusy] = useState(false);
   const [leftTab, setLeftTab] = useState<"clips" | "subs" | "overlays">("clips");
+  const [lastBeatSummary, setLastBeatSummary] = useState<{ beats: number; clips: number } | null>(null);
+
+  // 在线免版权音乐库检索与试听状态
+  const [musicQuery, setMusicQuery] = useState("日漫纯爱钢琴");
+  const [musicSource, setMusicSource] = useState<"all" | "openverse" | "archive">("all");
+  const [musicSearching, setMusicSearching] = useState(false);
+  const [musicResults, setMusicResults] = useState<NleMusicLibraryTrack[]>([]);
+  const [musicEffectiveQuery, setMusicEffectiveQuery] = useState("");
+  const [musicWarning, setMusicWarning] = useState("");
+  const [downloadingTrackId, setDownloadingTrackId] = useState<string | null>(null);
+  const [previewingTrackId, setPreviewingTrackId] = useState<string | null>(null);
+  const previewAudioRef = useRef<HTMLAudioElement | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (previewAudioRef.current) {
+        previewAudioRef.current.pause();
+        previewAudioRef.current.src = "";
+        previewAudioRef.current = null;
+      }
+    };
+  }, []);
 
   const handleImportSubtitleFile = async () => {
     try {
@@ -289,7 +319,11 @@ export function VideoOsTimelineAudioView({
   const handleBeatSyncTimeline = async () => {
     const leadClip = state.bgmTrack[0] ?? state.voiceoverTrack[0];
     if (!leadClip) {
-      ctx.onError("请先在配乐或口播轨道导入/生成音频后再执行鼓点卡点");
+      ctx.onError("请先在配乐或口播轨道导入/下载音频后再执行鼓点卡点");
+      return;
+    }
+    if (state.videoTrack.length === 0) {
+      ctx.onError("当前 V1 主轨还没有画面镜头，请先去「分镜与故事板 → 按分场剧本批量补齐画面」或「资产库」加入镜头后再卡点");
       return;
     }
     setAudioOpBusy(true);
@@ -305,6 +339,9 @@ export function VideoOsTimelineAudioView({
         return;
       }
       const absBeats = beats.map((b) => leadClip.timelineStart + b);
+      const snappedCount = snapV1AndOverlaysToBeats(state, absBeats, {
+        fastCutFlash: true,
+      }).snappedClips;
       ctx.onCommitState((prev) => {
         const synced = snapV1AndOverlaysToBeats(prev, absBeats, { fastCutFlash: true });
         return {
@@ -317,13 +354,92 @@ export function VideoOsTimelineAudioView({
           ),
         };
       }, `音乐鼓点卡点 (${beats.length} 拍)`);
+      setLastBeatSummary({ beats: beats.length, clips: snappedCount });
       ctx.onNotify(
-        `已识别 ${beats.length} 个强鼓点并完成 V1 镜头快切（flash/zoom）与 V2 花字节拍对齐`,
+        `已识别 ${beats.length} 个强鼓点并完成 ${snappedCount} 镜 V1 快切、V2 花字与 T1 字幕全轨对齐`,
       );
     } catch (err) {
       ctx.onError(err instanceof Error ? err.message : String(err));
     } finally {
       setAudioOpBusy(false);
+    }
+  };
+
+  const handleSearchOnlineMusic = async (overrideQuery?: string) => {
+    const q = (overrideQuery ?? musicQuery).trim();
+    if (!q || musicSearching) return;
+    if (overrideQuery !== undefined) setMusicQuery(overrideQuery);
+    setMusicSearching(true);
+    setMusicWarning("");
+    try {
+      const res = await searchNleMusicLibrary(q, musicSource, 1);
+      setMusicResults(res.tracks);
+      setMusicEffectiveQuery(res.effectiveQuery);
+      if (res.tracks.length === 0) {
+        setMusicWarning(res.warnings[0] || "暂未搜到匹配曲目，建议换英文关键词如 emotional piano / anime piano 重试。");
+      } else if (res.warnings.length > 0) {
+        setMusicWarning(`部分源提示：${res.warnings[0]}`);
+      }
+    } catch (err) {
+      setMusicWarning(err instanceof Error ? err.message : String(err));
+    } finally {
+      setMusicSearching(false);
+    }
+  };
+
+  const handleTogglePreviewTrack = (track: NleMusicLibraryTrack) => {
+    if (previewingTrackId === track.id) {
+      previewAudioRef.current?.pause();
+      setPreviewingTrackId(null);
+      return;
+    }
+    if (!previewAudioRef.current) {
+      previewAudioRef.current = new Audio();
+      previewAudioRef.current.addEventListener("ended", () => setPreviewingTrackId(null));
+      previewAudioRef.current.addEventListener("error", () => {
+        setPreviewingTrackId(null);
+        setMusicWarning("当前外链试听流受阻，可直接点「+ 入轨 A2」由桌面端拉取到本地播放");
+      });
+    }
+    previewAudioRef.current.pause();
+    previewAudioRef.current.src = track.streamUrl;
+    setPreviewingTrackId(track.id);
+    void previewAudioRef.current.play().catch(() => {
+      setPreviewingTrackId(null);
+      setMusicWarning("当前浏览器内核拦截了外链试听，可直接点「+ 入轨 A2」下载到本地使用");
+    });
+  };
+
+  const handleDownloadTrackToA2 = async (track: NleMusicLibraryTrack) => {
+    if (downloadingTrackId) return;
+    setDownloadingTrackId(track.id);
+    try {
+      const dl = await downloadNleMusicTrack(track.streamUrl, track.title);
+      ctx.onCommitState((prev) => ({
+        ...prev,
+        bgmTrack: [
+          ...prev.bgmTrack,
+          {
+            id: makeNleId("bgm"),
+            sourcePath: dl.sourcePath,
+            label: dl.label,
+            timelineStart: 0,
+            sourceStart: 0,
+            sourceEnd: Math.max(4, Math.min(dl.durationSec, Math.max(24, totalDurationSec || 24))),
+            sourceDuration: dl.durationSec,
+            volume: 0.58,
+            fadeIn: 0.5,
+            fadeOut: 1.0,
+            duckOnSpeech: true,
+            waveformPeaks: dl.waveformPeaks,
+          },
+        ],
+      }), `导入在线配乐「${dl.label}」`);
+      ctx.onNotify(`已下载「${dl.label}」（${dl.durationSec.toFixed(1)}s）到 A2 配乐轨，可直接点击「按音乐鼓点卡点排镜」`);
+    } catch (err) {
+      ctx.onError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setDownloadingTrackId(null);
     }
   };
 
@@ -998,8 +1114,130 @@ export function VideoOsTimelineAudioView({
             <div className="border-t border-black/6 pt-3">
               <div className="mb-1.5 flex items-center justify-between text-[12px] font-semibold text-ink">
                 <span className="flex items-center gap-1.5">
+                  <Globe className="h-3.5 w-3.5 text-[#FF7545]" />
+                  在线免版权音乐库（搜歌 · 试听 · 入轨 A2）
+                </span>
+                <select
+                  value={musicSource}
+                  onChange={(e) => setMusicSource(e.target.value as "all" | "openverse" | "archive")}
+                  className="rounded-lg bg-paper-2 px-1.5 py-0.5 text-[10.5px] font-normal text-ink-2"
+                >
+                  <option value="all">Openverse + Archive</option>
+                  <option value="openverse">仅 Openverse</option>
+                  <option value="archive">仅 Internet Archive</option>
+                </select>
+              </div>
+              <div className="flex gap-1.5">
+                <input
+                  type="text"
+                  value={musicQuery}
+                  onChange={(e) => setMusicQuery(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") void handleSearchOnlineMusic();
+                  }}
+                  placeholder="搜日漫纯爱钢琴 / anime piano / sad piano..."
+                  className="tactile-input min-w-0 flex-1 rounded-xl bg-paper-2 px-2.5 py-1.5 text-[11.5px] text-ink"
+                />
+                <button
+                  type="button"
+                  disabled={musicSearching || !musicQuery.trim()}
+                  onClick={() => void handleSearchOnlineMusic()}
+                  className="tactile-press inline-flex shrink-0 items-center gap-1 rounded-xl bg-[#17191D] px-3 py-1.5 text-[11.5px] font-semibold text-white disabled:opacity-50"
+                >
+                  {musicSearching ? (
+                    <LoaderCircle className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Search className="h-3.5 w-3.5" />
+                  )}
+                  搜歌
+                </button>
+              </div>
+              <div className="mt-1.5 flex flex-wrap gap-1">
+                {["日漫纯爱钢琴", "悲伤催泪钢琴", "治愈温柔钢琴", "clannad piano", "轻快鼓点"].map((kw) => (
+                  <button
+                    key={kw}
+                    type="button"
+                    onClick={() => void handleSearchOnlineMusic(kw)}
+                    className="rounded-full bg-paper-2 px-2 py-0.5 text-[10.5px] text-ink-2 hover:bg-[#FFF4EE] hover:text-[#D95525]"
+                  >
+                    {kw}
+                  </button>
+                ))}
+              </div>
+              {musicEffectiveQuery && musicResults.length > 0 && (
+                <div className="mt-1.5 text-[10.5px] text-ink-3">
+                  检索词「{musicEffectiveQuery}」命中 {musicResults.length} 首（免 Key CC 协议曲库）
+                </div>
+              )}
+              {musicWarning && (
+                <div className="mt-1.5 rounded-lg bg-amber-50 px-2 py-1 text-[10.5px] text-amber-800">
+                  {musicWarning}
+                </div>
+              )}
+              {musicResults.length > 0 && (
+                <div className="mt-2 max-h-[190px] space-y-1.5 overflow-y-auto pr-1">
+                  {musicResults.map((tr) => {
+                    const isPlayingPreview = previewingTrackId === tr.id;
+                    const isDl = downloadingTrackId === tr.id;
+                    return (
+                      <div
+                        key={tr.id}
+                        className="flex items-center justify-between gap-2 rounded-xl bg-paper-2/75 px-2.5 py-1.5 ring-1 ring-black/5"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate text-[11.5px] font-medium text-ink">{tr.title}</div>
+                          <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-ink-3">
+                            <span className="truncate max-w-[110px]">{tr.creator}</span>
+                            {typeof tr.durationSec === "number" && (
+                              <span className="tabular-nums-strict">
+                                {formatNleTimecode(tr.durationSec).slice(0, 5)}
+                              </span>
+                            )}
+                            <span className="rounded bg-white px-1 py-px text-[9.5px] text-ink-2">
+                              {tr.license} · {tr.source}
+                            </span>
+                          </div>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => handleTogglePreviewTrack(tr)}
+                            className="tactile-press inline-flex items-center gap-0.5 rounded-lg bg-white px-2 py-1 text-[10.5px] font-medium text-ink ring-1 ring-black/8"
+                            title={isPlayingPreview ? "停止试听" : "在线试听"}
+                          >
+                            {isPlayingPreview ? (
+                              <Pause className="h-3 w-3 text-[#FF7545]" />
+                            ) : (
+                              <Play className="h-3 w-3" />
+                            )}
+                            {isPlayingPreview ? "停" : "试听"}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={Boolean(downloadingTrackId)}
+                            onClick={() => void handleDownloadTrackToA2(tr)}
+                            className="tactile-press inline-flex items-center gap-0.5 rounded-lg bg-[#FF7545] px-2 py-1 text-[10.5px] font-semibold text-white disabled:opacity-50"
+                          >
+                            {isDl ? (
+                              <LoaderCircle className="h-3 w-3 animate-spin" />
+                            ) : (
+                              <Download className="h-3 w-3" />
+                            )}
+                            入轨 A2
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            <div className="border-t border-black/6 pt-3">
+              <div className="mb-1.5 flex items-center justify-between text-[12px] font-semibold text-ink">
+                <span className="flex items-center gap-1.5">
                   <Music2 className="h-3.5 w-3.5 text-[#7959F5]" />
-                  配乐导入 & 合成音效
+                  本地导入 & 极简合成音效
                 </span>
                 <button
                   type="button"
@@ -1065,15 +1303,26 @@ export function VideoOsTimelineAudioView({
               <h3 className="text-[13px] font-semibold text-ink">
                 工程音轨与闪避调控（口播 {state.voiceoverTrack.length} 段 · 配乐/音效 {state.bgmTrack.length} 段）
               </h3>
-              <button
-                type="button"
-                disabled={audioOpBusy || (state.bgmTrack.length === 0 && state.voiceoverTrack.length === 0)}
-                onClick={() => void handleBeatSyncTimeline()}
-                className="tactile-press inline-flex items-center gap-1 rounded-xl bg-[#7959F5] px-3 py-1.5 text-[11.5px] font-semibold text-white disabled:opacity-45"
-              >
-                <Sparkles className="h-3.5 w-3.5" />
-                按音乐鼓点卡点排镜
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                {lastBeatSummary && (
+                  <button
+                    type="button"
+                    onClick={() => ctx.onNavigate("timeline")}
+                    className="tactile-press rounded-xl bg-emerald-50 px-2.5 py-1.5 text-[11px] font-medium text-emerald-700 ring-1 ring-emerald-200"
+                  >
+                    已对齐 {lastBeatSummary.beats} 拍 / {lastBeatSummary.clips} 镜 · 去时间线查看 →
+                  </button>
+                )}
+                <button
+                  type="button"
+                  disabled={audioOpBusy || (state.bgmTrack.length === 0 && state.voiceoverTrack.length === 0)}
+                  onClick={() => void handleBeatSyncTimeline()}
+                  className="tactile-press inline-flex items-center gap-1 rounded-xl bg-[#7959F5] px-3 py-1.5 text-[11.5px] font-semibold text-white disabled:opacity-45"
+                >
+                  <Sparkles className="h-3.5 w-3.5" />
+                  按音乐鼓点卡点排镜
+                </button>
+              </div>
             </div>
             <div className="max-h-[310px] space-y-2 overflow-y-auto pr-1">
               {[

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createEmptyNleProject, createTextOverlayClip } from "./nle-engine";
+import { computeV1TimelineLayout, createEmptyNleProject, createTextOverlayClip } from "./nle-engine";
 import {
   detectBeatTimestampsFromPeaks,
   resolveProjectBeatMarkers,
@@ -62,7 +62,11 @@ describe("nle-beat-sync 鼓点检测与多轨自动卡点", () => {
           thumbs: [],
         },
       ],
-      overlayTrack: [createTextOverlayClip("badge", 0.3, 2.0), createTextOverlayClip("quote_bar", 2.9, 2.0)],
+      overlayTrack: [createTextOverlayClip("badge", 0.3, 2.0), createTextOverlayClip("quote_bar", 5.2, 2.0)],
+      subtitleTrack: [
+        { id: "s1", start: 0, end: 5, text: "第一幕台词" },
+        { id: "s2", start: 5, end: 10, text: "第二幕台词" },
+      ],
       bgmTrack: [
         {
           id: "b1",
@@ -87,8 +91,12 @@ describe("nle-beat-sync 鼓点检测与多轨自动卡点", () => {
     const res = snapV1AndOverlaysToBeats(state, markers, { fastCutFlash: true });
     expect(res.snappedClips).toBe(2);
     expect(res.snappedOverlays).toBe(2);
+    expect(res.snappedSubtitles).toBe(2);
     expect(res.nextState.videoTrack[0]?.transitionAfter).toBe("flash");
     expect(res.nextState.videoTrack[0]?.sourceEnd).toBeCloseTo(markers[0], 1);
     expect(res.nextState.overlayTrack[0]?.timelineStart).toBe(0);
+    // 第二幕的花字与字幕应跟随第 2 镜新起点（含转场叠化后的实际 slots[1].timelineStart）对齐，不再留在旧时间 5s 处
+    const syncedSlots = computeV1TimelineLayout(res.nextState.videoTrack).slots;
+    expect(res.nextState.subtitleTrack[1]?.start).toBeCloseTo(syncedSlots[1]!.timelineStart, 1);
   });
 });

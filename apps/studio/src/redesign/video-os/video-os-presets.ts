@@ -111,18 +111,12 @@ export function createMaedaAnimeFlashProject(): NleProjectState {
     badge.y = 0.12;
     overlayTrack.push(badge);
 
-    // 核心台词金句闪屏
-    const quoteBar = createTextOverlayClip("quote_bar", start + 0.2, Math.max(0.8, dur - 0.35));
-    quoteBar.text = beat.quote;
-    quoteBar.label = `金句 · ${beat.work.split(" ")[0]}`;
-    quoteBar.y = 0.78;
-    overlayTrack.push(quoteBar);
-
+    // 底部仅保留单层台词字幕（避免与底部花字在画面下方叠字撞车）
     subtitleTrack.push({
       id: makeNleId("sub"),
       start,
       end: Math.round((start + dur) * 100) / 100,
-      text: `${beat.work} — ${beat.quote}`,
+      text: beat.quote,
     });
   });
 

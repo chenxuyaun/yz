@@ -97,6 +97,54 @@ export async function generateNleBgmPreset(
   });
 }
 
+export interface NleMusicLibraryTrack {
+  id: string;
+  title: string;
+  creator: string;
+  durationSec?: number | null;
+  license: string;
+  source: string;
+  streamUrl: string;
+  detailUrl: string;
+  filetype: string;
+  tags: string[];
+}
+
+export interface NleMusicSearchResponse {
+  tracks: NleMusicLibraryTrack[];
+  effectiveQuery: string;
+  warnings: string[];
+}
+
+export interface NleDownloadedMusicResult {
+  sourcePath: string;
+  label: string;
+  durationSec: number;
+  waveformPeaks: number[];
+}
+
+export async function searchNleMusicLibrary(
+  query: string,
+  source: "all" | "openverse" | "archive" = "all",
+  page = 1,
+): Promise<NleMusicSearchResponse> {
+  return saiosRpc<NleMusicSearchResponse>("nle_search_music_library", {
+    query,
+    source,
+    page,
+  });
+}
+
+export async function downloadNleMusicTrack(
+  url: string,
+  title?: string,
+): Promise<NleDownloadedMusicResult> {
+  return saiosRpc<NleDownloadedMusicResult>("nle_download_music_track", {
+    url,
+    title: title ?? null,
+  });
+}
+
 export async function extractNleClipThumbs(
   sourcePath: string,
   count = 6,

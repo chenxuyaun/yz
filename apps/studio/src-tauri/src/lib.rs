@@ -4491,6 +4491,8 @@ pub fn run() {
             nle::nle_narrate_tts,
             nle::nle_vision_highlight_scan,
             nle::nle_render,
+            nle::nle_search_music_library,
+            nle::nle_download_music_track,
             editorial_fetch_article_html,
             browser_engine::browser_state,
             browser_engine::browser_open_tab,
