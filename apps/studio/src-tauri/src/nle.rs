@@ -2122,16 +2122,17 @@ pub fn expand_music_search_query(raw: &str) -> String {
     let low = clean.to_ascii_lowercase();
     let mut tokens: Vec<&str> = Vec::new();
     let mappings: &[(&[&str], &[&str])] = &[
-        (&["鸟之诗", "air", "clannad", "麻枝准", "key"], &["anime", "piano"]),
+        (&["鸟之诗"], &["Tori", "no", "Uta"]),
+        (&["麻枝准"], &["visual", "novel", "piano"]),
+        (&["八音盒", "音乐盒", "风铃"], &["music", "box"]),
+        (&["悲伤", "催泪", "虐", "伤感"], &["sad", "piano"]),
+        (&["弦乐", "小提琴"], &["sad", "violin"]),
+        (&["治愈", "温柔", "温暖", "日常"], &["warm", "gentle", "piano"]),
         (&["日漫", "动漫", "二次元", "番剧"], &["anime", "piano"]),
         (&["纯爱", "恋", "浪漫", "甜蜜"], &["emotional", "piano"]),
-        (&["悲伤", "催泪", "虐", "伤感"], &["sad", "piano"]),
-        (&["治愈", "温柔", "温暖", "日常"], &["warm", "piano"]),
-        (&["八音盒", "风铃"], &["music", "box"]),
-        (&["鼓点", "踩点", "燃", "节奏", "快闪"], &["upbeat", "beat"]),
+        (&["鼓点", "踩点", "燃", "节奏", "快闪", "轻快"], &["upbeat", "beat"]),
         (&["钢琴"], &["piano"]),
-        (&["弦乐", "小提琴"], &["strings"]),
-        (&["雨"], &["rain"]),
+        (&["雨"], &["ambient", "rain"]),
     ];
     for (kws, en_words) in mappings {
         if kws.iter().any(|k| low.contains(k) || clean.contains(k)) {
@@ -2140,13 +2141,13 @@ pub fn expand_music_search_query(raw: &str) -> String {
                     tokens.push(w);
                 }
             }
+            break;
         }
     }
     if tokens.is_empty() {
         clean.to_owned()
     } else {
-        // Keep queries concise (<= 2 high-signal tokens) because Openverse AND-matches space-separated terms.
-        tokens.truncate(2);
+        tokens.truncate(3);
         tokens.join(" ")
     }
 }
@@ -2408,10 +2409,12 @@ pub fn search_music_library_blocking(
 
     let (mut tracks, mut warnings) = run_query(&effective_query);
 
-    // Broaden multi-word queries automatically when overly narrow.
+    // Broaden generic mood/instrument queries when overly narrow, without distorting song titles.
     if tracks.is_empty() {
         let words: Vec<&str> = effective_query.split_whitespace().collect();
-        if words.len() > 1 {
+        if words.len() > 1
+            && matches!(words.last().copied(), Some("piano" | "violin" | "beat" | "rain"))
+        {
             let fallback_q = words.last().copied().unwrap_or("piano");
             let (fb_tracks, fb_warns) = run_query(fallback_q);
             if !fb_tracks.is_empty() {
@@ -3025,7 +3028,10 @@ mod tests {
     #[test]
     fn expands_music_queries_and_parses_openverse_json() {
         assert_eq!(expand_music_search_query("日漫纯爱钢琴"), "anime piano");
+        assert_eq!(expand_music_search_query("鸟之诗"), "Tori no Uta");
+        assert_eq!(expand_music_search_query("八音盒纯音乐"), "music box");
         assert_eq!(expand_music_search_query("悲伤催泪钢琴"), "sad piano");
+        assert_eq!(expand_music_search_query("治愈温柔钢琴"), "warm gentle piano");
         assert_eq!(expand_music_search_query("轻快鼓点"), "upbeat beat");
 
         let sample = serde_json::json!({

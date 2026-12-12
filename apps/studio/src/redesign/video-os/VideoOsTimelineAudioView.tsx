@@ -381,7 +381,10 @@ export function VideoOsTimelineAudioView({
       setMusicResults(res.tracks);
       setMusicEffectiveQuery(res.effectiveQuery);
       if (res.tracks.length === 0) {
-        setMusicWarning(res.warnings[0] || "暂未搜到匹配曲目，建议换英文关键词如 emotional piano / anime piano 重试。");
+        setMusicWarning(
+          res.warnings[0] ||
+            `免版权 CC 曲库未收录「${q}」（如商业/动漫原声带版权曲）；可点上方风格词搜相似氛围，或点下方「导入 MP3/WAV 配乐」使用本地文件。`,
+        );
       } else if (res.warnings.length > 0) {
         setMusicWarning(`部分源提示：${res.warnings[0]}`);
       }
@@ -1234,7 +1237,7 @@ export function VideoOsTimelineAudioView({
                 </button>
               </div>
               <div className="mt-1.5 flex flex-wrap gap-1">
-                {["日漫纯爱钢琴", "悲伤催泪钢琴", "治愈温柔钢琴", "clannad piano", "轻快鼓点"].map((kw) => (
+                {["日漫纯爱钢琴", "八音盒纯音乐", "悲伤小提琴", "治愈温柔钢琴", "轻快鼓点"].map((kw) => (
                   <button
                     key={kw}
                     type="button"
