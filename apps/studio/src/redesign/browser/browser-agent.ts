@@ -135,6 +135,34 @@ export const BUILTIN_BROWSER_BOOKMARKS: BrowserBookmark[] = [
     category: "资料与灵感检索",
     builtin: true,
   },
+  {
+    id: "bm-mixkit-piano",
+    name: "Mixkit 免费配乐",
+    url: "https://mixkit.co/free-stock-music/instrument/piano/",
+    category: "免版权视频/配乐素材",
+    builtin: true,
+  },
+  {
+    id: "bm-dova",
+    name: "DOVA 日系配乐",
+    url: "https://dova-s.jp/",
+    category: "免版权视频/配乐素材",
+    builtin: true,
+  },
+  {
+    id: "bm-pixabay-music",
+    name: "Pixabay 音乐",
+    url: "https://pixabay.com/music/",
+    category: "免版权视频/配乐素材",
+    builtin: true,
+  },
+  {
+    id: "bm-sakugabooru",
+    name: "Sakugabooru 动画切片",
+    url: "https://www.sakugabooru.com/post?tags=clannad",
+    category: "免版权视频/配乐素材",
+    builtin: true,
+  },
 ];
 
 export function readBrowserBookmarks(): BrowserBookmark[] {

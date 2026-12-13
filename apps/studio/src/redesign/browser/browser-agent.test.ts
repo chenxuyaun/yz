@@ -85,8 +85,10 @@ const SAMPLE_SNAP: BrowserPageSnapshot = {
 };
 
 describe("内置浏览器 AI 执行器、安全门禁与对话路由", () => {
-  it("内置常用创作平台书签并支持自定义增删", () => {
-    expect(BUILTIN_BROWSER_BOOKMARKS.length).toBeGreaterThanOrEqual(7);
+  it("内置常用创作平台与免版权音视频素材书签并支持自定义增删", () => {
+    expect(BUILTIN_BROWSER_BOOKMARKS.length).toBeGreaterThanOrEqual(11);
+    expect(BUILTIN_BROWSER_BOOKMARKS.some((b) => b.url.includes("mixkit.co"))).toBe(true);
+    expect(BUILTIN_BROWSER_BOOKMARKS.some((b) => b.url.includes("sakugabooru.com"))).toBe(true);
     const added = addCustomBookmark("我的测试站", "https://example.com");
     expect(added[0].name).toBe("我的测试站");
     const afterDel = deleteCustomBookmark(added[0].id);

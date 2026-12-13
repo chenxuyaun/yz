@@ -32,6 +32,7 @@ import { useCloseProtection } from "../../saios/close-protection";
 import type { BrowserHandoffPayload } from "../browser/browser-types";
 import {
   allowNleMediaFiles,
+  extractNleAudioPeaks,
   importNleMediaFile,
   listNleProjects,
   loadNleProjectById,
@@ -103,7 +104,7 @@ export function VideoOsWorkspace({
   incomingNleProject,
   onProjectsChanged,
   onOpenSettings,
-  onSendToBrowser: _onSendToBrowser,
+  onSendToBrowser,
 }: Props) {
   const [route, setRoute] = useState<VideoOsRoute>("dashboard");
   const [projects, setProjects] = useState<NleProjectState[]>([]);
@@ -249,7 +250,7 @@ export function VideoOsWorkspace({
     return () => controller.abort();
   }, [incomingProjectId]);
 
-  // 外部直接送入单视频文件
+  // 外部直接送入单视频/音频文件（含内置浏览器下载一键入轨）
   useEffect(() => {
     if (!incomingVideoPath?.path) return;
     const key = `${incomingVideoPath.path}:${incomingVideoPath.nonce}`;
@@ -257,14 +258,22 @@ export function VideoOsWorkspace({
     lastIncomingVideoRef.current = key;
     void (async () => {
       try {
-        const asset = await importNleMediaFile(incomingVideoPath.path);
+        let asset = await importNleMediaFile(incomingVideoPath.path);
+        if (asset.mediaType === "audio" && (!asset.waveformPeaks || asset.waveformPeaks.length < 8)) {
+          const peaks = await extractNleAudioPeaks(asset.sourcePath, 96).catch(() => []);
+          if (peaks.length >= 8) asset = { ...asset, waveformPeaks: peaks };
+        }
         commitState((prev) => {
           const exists = prev.assets.some((x) => x.sourcePath === asset.sourcePath);
           const withAsset = exists ? prev : { ...prev, assets: [...prev.assets, asset] };
           return appendAssetToState(withAsset, asset);
-        }, `导入外部视频「${asset.name}」`);
-        setRoute("director");
-        setNotice(`已导入「${incomingVideoPath.title || asset.name}」并进入导演工作台`);
+        }, `导入外部媒体「${asset.name}」`);
+        setRoute(asset.mediaType === "audio" ? "audio" : "assets");
+        setNotice(
+          asset.mediaType === "audio"
+            ? `已导入配乐「${incomingVideoPath.title || asset.name}」到 A2 轨道`
+            : `已导入视频「${incomingVideoPath.title || asset.name}」到资产库与 V1`,
+        );
       } catch (err) {
         setErrorMsg(err instanceof Error ? err.message : String(err));
       }
@@ -478,6 +487,14 @@ export function VideoOsWorkspace({
     onNavigate: setRoute,
     onCommitState: commitState,
     onOpenProject: (p) => void handleOpenProject(p),
+    onOpenBrowserUrl: onSendToBrowser
+      ? (url, goal) =>
+          onSendToBrowser({
+            targetUrl: url || "https://mixkit.co/free-stock-music/instrument/piano/",
+            goal: goal || "浏览或下载免费配乐/无字幕动画切片后一键导入云章剪辑",
+            sourceLabel: "AI 视频剪辑台",
+          })
+      : undefined,
     onNotify: (msg) => {
       setErrorMsg("");
       setNotice(msg);

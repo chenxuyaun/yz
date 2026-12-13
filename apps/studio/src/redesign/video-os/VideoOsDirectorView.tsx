@@ -26,6 +26,12 @@ import {
   produceFullAutoNleProject,
   type AutoProduceProgress,
 } from "../nle/nle-auto-producer";
+import { scanNleSmartCutShots } from "../nle/nle-api";
+import {
+  composeSmartMashupFromShots,
+  detectBeatTimestampsFromPeaks,
+} from "../nle/nle-beat-sync";
+import { isTauriEnv } from "../../saios/saios-api";
 import {
   computeTotalProjectDuration,
   computeV1TimelineLayout,
@@ -40,6 +46,7 @@ import type {
   NleDirectorContextAnchor,
   NleEditableSnapshot,
   NleFitMode,
+  NleProjectState,
   NleTransitionKind,
   NleVideoClip,
 } from "../nle/nle-types";
@@ -64,9 +71,9 @@ interface Props {
 }
 
 const QUICK_DIRECTOR_PROMPTS = [
+  "按自然镜边界与音乐起伏智能混剪全片",
   "把当前镜头延长 2 秒并顺延后续音画",
   "全片加上暖调胶片色彩与平滑推进转场",
-  "自动对齐画面节奏与口播呼吸气口",
   "为中段补充一条轻柔情绪底噪配乐",
 ];
 
@@ -178,30 +185,51 @@ export function VideoOsDirectorView({
     setAutoBusy(true);
     setAutoProg(null);
     try {
+      const hasRealClips = state.assets.some((a) => a.mediaType === "video");
       const res = await produceFullAutoNleProject(
         {
           topicOrScript: topic,
           ratio: state.ratio,
           subtitlePreset: state.subtitlePreset,
           existingAssets: state.assets,
-          visualMode: "ai_images",
+          visualMode: hasRealClips ? "reuse_assets" : "ai_images",
         },
         (p) => setAutoProg(p),
       );
+      let finalProject: NleProjectState = {
+        ...res.project,
+        projectId: state.projectId,
+        bgmTrack: res.project.bgmTrack.length > 0 ? res.project.bgmTrack : state.bgmTrack,
+        videoOsMeta: {
+          ...meta,
+          creationIntent: topic,
+        },
+      };
+      if (hasRealClips && isTauriEnv()) {
+        const videoPaths = state.assets.filter((a) => a.mediaType === "video").map((a) => a.sourcePath);
+        const scan = await scanNleSmartCutShots(videoPaths, topic, true).catch(() => null);
+        if (scan && scan.shots.length > 0) {
+          const leadBgm = finalProject.bgmTrack[0] ?? finalProject.voiceoverTrack[0];
+          const peaks = leadBgm?.waveformPeaks ?? [];
+          const span = leadBgm ? Math.max(4, leadBgm.sourceEnd - leadBgm.sourceStart) : 16;
+          const beats =
+            peaks.length >= 8
+              ? detectBeatTimestampsFromPeaks(peaks, span, { minGapSec: 0.55 }).map(
+                  (b) => (leadBgm?.timelineStart ?? 0) + b,
+                )
+              : [2.4, 4.8, 7.2, 9.6, 12.0, 14.4];
+          finalProject = composeSmartMashupFromShots(finalProject, scan.shots, beats, peaks, {
+            fastCutFlash: true,
+          }).nextState;
+        }
+      }
       ctx.onCommitState(
-        (prev) => ({
-          ...res.project,
-          projectId: prev.projectId,
-          videoOsMeta: {
-            ...meta,
-            creationIntent: topic,
-          },
-        }),
-        `AI 全自动一键成片 (${res.project.videoTrack.length} 镜)`,
+        () => finalProject,
+        `AI 全自动一键成片 (${finalProject.videoTrack.length} 镜)`,
       );
       setAutoPanelOpen(false);
       ctx.onNotify(
-        `已完成一键全自动成片：${res.project.videoTrack.length} 镜画面、${res.project.voiceoverTrack.length} 段配音、${res.project.subtitleTrack.length} 条字幕`,
+        `已完成一键全自动成片：${finalProject.videoTrack.length} 镜画面、${finalProject.voiceoverTrack.length} 段配音、${finalProject.subtitleTrack.length} 条字幕`,
       );
     } catch (err) {
       ctx.onError(err instanceof Error ? err.message : String(err));

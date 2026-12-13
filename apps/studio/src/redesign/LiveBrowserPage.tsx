@@ -7,8 +7,10 @@ import {
   Bookmark,
   Camera,
   CheckCircle2,
+  Download,
   ExternalLink,
   FileUp,
+  Film,
   Globe,
   LoaderCircle,
   Maximize2,
@@ -49,12 +51,15 @@ import type {
   BrowserAgentAction,
   BrowserAgentStepRecord,
   BrowserBookmark,
+  BrowserDownloadInfo,
   BrowserHandoffPayload,
   BrowserPageSnapshot,
   BrowserPauseReason,
   BrowserStateSnapshot,
   GeminiSafetyAckPayload,
 } from "./browser/browser-types";
+
+const MEDIA_DOWNLOAD_EXT_RE = /\.(mp3|wav|ogg|m4a|flac|aac|mp4|mov|mkv|webm|avi|png|jpe?g|webp)$/i;
 
 interface Props {
   active: boolean;
@@ -63,6 +68,7 @@ interface Props {
   incomingHandoff?: BrowserHandoffPayload | null;
   queueSyncNonce?: number;
   onSendSummaryToChat?: (text: string) => void;
+  onImportMediaToVideoOs?: (filePath: string, fileName: string) => void;
 }
 
 const DEFAULT_EMPTY_STATE: BrowserStateSnapshot = {
@@ -83,8 +89,10 @@ export function LiveBrowserPage({
   incomingHandoff,
   queueSyncNonce = 0,
   onSendSummaryToChat,
+  onImportMediaToVideoOs,
 }: Props) {
   const [browserState, setBrowserState] = useState<BrowserStateSnapshot>(DEFAULT_EMPTY_STATE);
+  const [capturedMediaDownload, setCapturedMediaDownload] = useState<BrowserDownloadInfo | null>(null);
   const [urlInput, setUrlInput] = useState("https://creator.xiaohongshu.com/publish/publish");
   const [bookmarks, setBookmarks] = useState<BrowserBookmark[]>(() => readBrowserBookmarks());
   const [rightTab, setRightTab] = useState<"agent" | "desktop" | "queue" | "elements">("agent");
@@ -179,21 +187,33 @@ export function LiveBrowserPage({
     }
   }, [isDesktop, measureHostBounds]);
 
-  // 订阅后端浏览器实时状态事件
+  // 订阅后端浏览器实时状态事件与媒体下载捕获事件
   useEffect(() => {
     if (!isDesktop) return;
     let unlisten: (() => void) | null = null;
+    let unlistenDl: (() => void) | null = null;
     let mounted = true;
+    const maybeCaptureDownload = (dl?: BrowserDownloadInfo | null) => {
+      if (!dl || !dl.success || !dl.path || !MEDIA_DOWNLOAD_EXT_RE.test(dl.fileName || dl.path)) {
+        return;
+      }
+      setCapturedMediaDownload((prev) =>
+        prev && prev.path === dl.path && prev.finishedAt === dl.finishedAt ? prev : dl,
+      );
+    };
     void browserApi
       .state()
       .then((s) => {
-        if (mounted) setBrowserState(s);
+        if (!mounted) return;
+        setBrowserState(s);
+        maybeCaptureDownload(s.lastDownload);
       })
       .catch(() => {});
     void browserApi
       .listenState((s) => {
         if (!mounted) return;
         setBrowserState(s);
+        maybeCaptureDownload(s.lastDownload);
         const activeTab = s.tabs.find((t) => t.id === s.activeTabId);
         if (activeTab?.url && !urlInputFocusedRef.current) {
           setUrlInput(activeTab.url);
@@ -204,9 +224,20 @@ export function LiveBrowserPage({
         else fn();
       })
       .catch(() => {});
+    void browserApi
+      .listenDownload((dl) => {
+        if (!mounted) return;
+        maybeCaptureDownload(dl);
+      })
+      .then((fn) => {
+        if (mounted) unlistenDl = fn;
+        else fn();
+      })
+      .catch(() => {});
     return () => {
       mounted = false;
       unlisten?.();
+      unlistenDl?.();
     };
   }, [isDesktop]);
 
@@ -1022,6 +1053,42 @@ export function LiveBrowserPage({
             </div>
           ))}
         </div>
+        {/* 媒体下载完成快捷入轨条（放于 header 内避免被原生 WebView2 HWND 遮挡） */}
+        {capturedMediaDownload && onImportMediaToVideoOs && (
+          <div className="mt-2 flex items-center justify-between gap-2 rounded-xl border border-[#FF7545]/35 bg-[#FFF6F2] px-3 py-1.5 text-[12px]">
+            <div className="flex min-w-0 items-center gap-2">
+              <Download className="h-3.5 w-3.5 shrink-0 text-[#FF7545]" />
+              <span className="truncate font-medium text-ink">
+                已捕获下载「{capturedMediaDownload.fileName}」
+              </span>
+              <span className="hidden truncate text-[11px] text-ink-3 sm:inline">
+                （自动落盘云章下载目录，可直接导入 A2 配乐或 V1 剪辑）
+              </span>
+            </div>
+            <div className="flex shrink-0 items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  const dl = capturedMediaDownload;
+                  setCapturedMediaDownload(null);
+                  onImportMediaToVideoOs(dl.path, dl.fileName);
+                }}
+                className="tactile-press inline-flex items-center gap-1 rounded-lg bg-[#FF7545] px-2.5 py-1 text-[11.5px] font-semibold text-white"
+              >
+                <Film className="h-3.5 w-3.5" />
+                一键导入视频剪辑
+              </button>
+              <button
+                type="button"
+                onClick={() => setCapturedMediaDownload(null)}
+                className="rounded-lg p-1 text-ink-3 hover:text-ink"
+                title="关闭提示"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
       </header>
 
       {/* 主体：左侧原生内嵌 WebView2 容器 + 右侧 AI 执行与作品直传控制台 */}

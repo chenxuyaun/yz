@@ -4,9 +4,15 @@
  * 原则：大模型只决策并调用结构化时间线工具，绝不手拼 FFmpeg 命令；
  * 所有改动均通过 `nle-engine.ts` 纯函数落地并生成可审计的 `NleDirectorToolImpact` 与 Undo 快照。
  */
+import { isTauriEnv } from "../../saios/saios-api";
 import { chatComplete } from "../../lib/api-chat";
 import { alignVideoTrackToVoiceoverPacing } from "./nle-auto-producer";
-import { generateNleBgmPreset } from "./nle-api";
+import { generateNleBgmPreset, scanNleSmartCutShots } from "./nle-api";
+import {
+  composeSmartMashupFromShots,
+  detectBeatTimestampsFromPeaks,
+  snapV1AndOverlaysToBeats,
+} from "./nle-beat-sync";
 import {
   auditNleTimelineHealth,
   computeV1TimelineLayout,
@@ -516,6 +522,52 @@ export async function executeDirectorToolCall(
       };
     }
 
+    case "beat_sync_mashup": {
+      const candidatePaths = Array.from(
+        new Set(
+          [
+            ...state.videoTrack.map((c) => c.sourcePath),
+            ...state.assets
+              .filter((a) => a.mediaType === "video" || a.mediaType === "image")
+              .map((a) => a.sourcePath),
+          ].filter(Boolean),
+        ),
+      );
+      if (candidatePaths.length === 0) {
+        return {
+          nextState: state,
+          impact: { tool: call.name, summary: "未找到可用视频或图片素材，跳过智能混剪" },
+          observation: "当前工程没有可用视觉素材。",
+        };
+      }
+      const leadAudio = state.bgmTrack[0] ?? state.voiceoverTrack[0];
+      const peaks = leadAudio?.waveformPeaks ?? [];
+      const audioSpan = leadAudio ? Math.max(2, leadAudio.sourceEnd - leadAudio.sourceStart) : 16;
+      const beats =
+        peaks.length >= 8
+          ? detectBeatTimestampsFromPeaks(peaks, audioSpan, { minGapSec: 0.55 }).map(
+              (b) => (leadAudio?.timelineStart ?? 0) + b,
+            )
+          : [2.4, 4.8, 7.2, 9.6, 12.0, 14.4];
+
+      const scanRes = isTauriEnv()
+        ? await scanNleSmartCutShots(candidatePaths, state.title || "日漫纯爱混剪", true).catch(() => null)
+        : null;
+      const synced =
+        scanRes && scanRes.shots.length > 0
+          ? composeSmartMashupFromShots(state, scanRes.shots, beats, peaks, { fastCutFlash: true })
+          : snapV1AndOverlaysToBeats(state, beats, { fastCutFlash: true });
+      const summary =
+        scanRes && scanRes.shots.length > 0
+          ? `已完成自然镜切分（${scanRes.shots.length} 镜 · ${scanRes.source}），避开内切点重排 ${synced.snappedClips} 镜`
+          : `已按音频能量起伏完成 ${synced.snappedClips} 镜平滑卡点`;
+      return {
+        nextState: synced.nextState,
+        impact: { tool: call.name, summary },
+        observation: `${summary}，新总时长 ${computeV1TimelineLayout(synced.nextState.videoTrack).totalDurationSec.toFixed(2)}s。`,
+      };
+    }
+
     default:
       return {
         nextState: state,
@@ -588,8 +640,10 @@ export async function runDeterministicDirectorFallback(
     });
   }
 
-  // 5) 对齐口播
-  if (/对齐口播|对齐配音|按口播对齐/.test(prompt)) {
+  // 5) 智能自然镜混剪 / 去生硬卡点
+  if (/混剪|自然镜|不生硬|去生硬|平滑卡点|音乐鼓点|卡点排镜/.test(prompt)) {
+    calls.push({ name: "beat_sync_mashup", args: {} });
+  } else if (/对齐口播|对齐配音|按口播对齐/.test(prompt)) {
     calls.push({ name: "sync_voiceover_and_sfx", args: { action: "align_v1_to_vo" } });
   }
 
@@ -638,6 +692,7 @@ export async function runAiDirectorTurn(params: {
     '5. add_or_edit_text_overlay {"action":"add|edit|remove", "id?":"...", "style?":"headline|badge|quote_bar|lower_third", "text?":"...", "timelineStart?":0, "durationSec?":3.2, "x?":0.5, "y?":0.16, "scale?":0.8}',
     '6. sync_voiceover_and_sfx {"action":"add_sfx|align_v1_to_vo|adjust_volume", "preset?":"sfx_boom|sfx_whoosh|sfx_pop|sfx_ding|warm_piano|lofi_pulse|tense_pad", "timelineStart?":0, "target?":"bgm|voiceover", "volume?":0.6}',
     '7. update_subtitle_cue {"cueId?":"...", "index?":1, "text?":"...", "preset?":"douyin|xhs|cinema|classic", "mode?":"burn|sidecar|none"}',
+    '8. beat_sync_mashup {} —— 先对视频做 FFmpeg 自然镜边界切分与视觉挑镜，再按音乐能量起伏完成不跨切点平滑卡点混剪',
     "",
     "必须严格输出单个 JSON 对象（不要 Markdown 代码块）：",
     '{"thought":"简短思考","toolCalls":[{"name":"...","args":{...}}],"reply":"向导演汇报已做了什么调整、对后续音画产生什么影响、建议下一步","done":true}',

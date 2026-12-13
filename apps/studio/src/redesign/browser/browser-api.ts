@@ -6,6 +6,7 @@ import { isTauriEnv, saiosRpc } from "../../saios/saios-api";
 import type {
   BrowserActionRisk,
   BrowserBounds,
+  BrowserDownloadInfo,
   BrowserPageSnapshot,
   BrowserStateSnapshot,
 } from "./browser-types";
@@ -199,6 +200,15 @@ export const browserApi = {
   ): Promise<UnlistenFn> => {
     if (!isTauriEnv()) return () => {};
     return listen<BrowserStateSnapshot>("browser:state", (ev) => {
+      if (ev.payload) handler(ev.payload);
+    });
+  },
+
+  listenDownload: async (
+    handler: (info: BrowserDownloadInfo) => void,
+  ): Promise<UnlistenFn> => {
+    if (!isTauriEnv()) return () => {};
+    return listen<BrowserDownloadInfo>("browser:download", (ev) => {
       if (ev.payload) handler(ev.payload);
     });
   },

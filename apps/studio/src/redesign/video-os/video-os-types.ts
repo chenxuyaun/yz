@@ -77,6 +77,7 @@ export interface VideoOsViewContext {
   onNavigate: (route: VideoOsRoute) => void;
   onCommitState: (updater: (prev: NleProjectState) => NleProjectState, versionNote?: string) => void;
   onOpenProject: (project: NleProjectState) => void;
+  onOpenBrowserUrl?: (url?: string, goal?: string) => void;
   onNotify: (msg: string) => void;
   onError: (err: string) => void;
 }

@@ -9,6 +9,7 @@ import {
   Check,
   Film,
   FolderPlus,
+  Globe,
   History,
   Image as ImageIcon,
   LayoutGrid,
@@ -30,13 +31,18 @@ import {
   creativeRuntime,
   type AssetCollectionRecord,
 } from "../../runtime/contracts/creative-runtime";
-import { saiosAssetUrl } from "../../saios/saios-api";
+import { isTauriEnv, saiosAssetUrl } from "../../saios/saios-api";
 import { listLibraryVideoFiles } from "../autocut/autocut-api";
 import {
+  extractNleAudioPeaks,
   importNleMediaFile,
   pickNleMediaFiles,
-  scanNleVisionHighlights,
+  scanNleSmartCutShots,
 } from "../nle/nle-api";
+import {
+  composeSmartMashupFromShots,
+  detectBeatTimestampsFromPeaks,
+} from "../nle/nle-beat-sync";
 import { generateShotImageViaJobs } from "../nle/nle-auto-producer";
 import {
   appendAssetToState,
@@ -235,42 +241,86 @@ export function VideoOsAssetsGenerateView({ ctx, viewMode }: Props) {
       const goal =
         meta.creationIntent ||
         (meta.projectType?.includes("动漫")
-          ? "提取情绪张力高光名场面与快速卡点镜头"
+          ? "提取情绪张力高光名场面与无跨切点连续镜头"
           : "抽取画面高光与主体核心动作片段");
-      const res = await scanNleVisionHighlights([asset.sourcePath], goal);
-      const list = res.highlights ?? [];
-      if (list.length === 0) {
-        ctx.onNotify("未检测到独立高光区间，已保留完整素材供手工裁剪");
+      const res = await scanNleSmartCutShots([asset.sourcePath], goal, true);
+      const list = (res.shots ?? []).filter((s) => s.score >= 0.35 && s.outSec > s.inSec + 0.45);
+      const picked = [...list].sort((a, b) => b.score - a.score).slice(0, 6);
+      if (picked.length === 0) {
+        ctx.onNotify("未检测到独立高光自然镜，已保留完整素材供手工裁剪");
         return;
       }
       ctx.onCommitState((prev) => {
-        const addedClips = list.map((h, idx) => {
-          const inSec = Math.max(0, h.inSec);
-          const outSec = Math.max(inSec + 0.8, Math.min(asset.durationSec || h.outSec, h.outSec));
+        const addedClips = picked.map((sh, idx) => {
+          const pad = sh.durationSec > 1.0 ? 0.08 : 0.02;
+          const inSec = Math.round((sh.inSec + pad) * 100) / 100;
+          const outSec = Math.round(Math.min(sh.outSec - pad, inSec + 3.2) * 100) / 100;
           return {
             id: makeNleId("vclip"),
             assetId: asset.id,
             sourcePath: asset.sourcePath,
             mediaType: "video" as const,
-            label: h.label || `${asset.name} 高光 #${idx + 1}`,
+            label: sh.label || `${asset.name} 镜#${idx + 1}`,
             sourceStart: inSec,
-            sourceEnd: outSec,
-            sourceDuration: asset.durationSec || outSec,
+            sourceEnd: Math.max(inSec + 0.6, outSec),
+            sourceDuration: asset.durationSec || sh.outSec,
             speed: 1,
             volume: asset.hasAudio ? 0.8 : 0,
             fit: recommendedFitForAsset(prev.ratio, asset.width, asset.height),
-            transitionAfter: (idx === list.length - 1 ? "none" : idx % 2 === 0 ? "flash" : "zoom") as
-              | "none"
-              | "flash"
-              | "zoom",
-            transitionDuration: 0.35,
+            transitionAfter: (idx === picked.length - 1
+              ? "none"
+              : sh.energy === "intense"
+                ? "flash"
+                : "none") as "none" | "flash",
+            transitionDuration: sh.energy === "intense" ? 0.18 : 0,
             hasAudio: asset.hasAudio,
-            thumbs: asset.thumbs,
+            thumbs: sh.thumbPath ? [sh.thumbPath] : asset.thumbs,
           };
         });
         return { ...prev, videoTrack: [...prev.videoTrack, ...addedClips] };
-      }, `高光混剪抽取 ${list.length} 镜`);
-      ctx.onNotify(`已从「${asset.name}」自动抽取出 ${list.length} 个高光快剪镜头`);
+      }, `自然镜高光抽取 ${picked.length} 镜`);
+      ctx.onNotify(`已从「${asset.name}」按自然镜切点抽取 ${picked.length} 个不跨切点高光镜头（${res.source}）`);
+    } catch (err) {
+      ctx.onError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setScanningHighlights(false);
+    }
+  };
+
+  const handleSmartMashupAllAssets = async () => {
+    const visualAssets = state.assets.filter((a) => a.mediaType === "video" || a.mediaType === "image");
+    if (visualAssets.length === 0 || scanningHighlights) {
+      ctx.onError("请先导入至少 1 条视频或图片素材后再执行全库自然镜混剪");
+      return;
+    }
+    setScanningHighlights(true);
+    try {
+      const scan = await scanNleSmartCutShots(
+        visualAssets.map((a) => a.sourcePath),
+        meta.creationIntent || state.title || "日漫纯爱高光混剪",
+        true,
+      );
+      const leadAudio = state.bgmTrack[0] ?? state.voiceoverTrack[0];
+      let peaks = leadAudio?.waveformPeaks ?? [];
+      if (leadAudio && peaks.length < 8 && isTauriEnv()) {
+        peaks = await extractNleAudioPeaks(leadAudio.sourcePath, 96).catch(() => []);
+      }
+      const audioSpan = leadAudio ? Math.max(4, leadAudio.sourceEnd - leadAudio.sourceStart) : 16;
+      const beats =
+        peaks.length >= 8
+          ? detectBeatTimestampsFromPeaks(peaks, audioSpan, { minGapSec: 0.55 }).map(
+              (b) => (leadAudio?.timelineStart ?? 0) + b,
+            )
+          : [2.4, 4.8, 7.2, 9.6, 12.0, 14.4];
+
+      const preview = composeSmartMashupFromShots(state, scan.shots, beats, peaks, { fastCutFlash: true });
+      const count = preview.snappedClips;
+      ctx.onCommitState((prev) => {
+        const res = composeSmartMashupFromShots(prev, scan.shots, beats, peaks, { fastCutFlash: true });
+        return res.nextState;
+      }, `全库自然镜智能混剪 (${scan.shots.length} 候选镜)`);
+      ctx.onNotify(`已从 ${visualAssets.length} 个素材识别 ${scan.shots.length} 个自然镜，智能编排 ${count} 镜入 V1`);
+      ctx.onNavigate("timeline");
     } catch (err) {
       ctx.onError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -432,6 +482,33 @@ export function VideoOsAssetsGenerateView({ ctx, viewMode }: Props) {
               );
             })}
           </div>
+          {state.assets.some((a) => a.mediaType === "video" || a.mediaType === "image") && (
+            <button
+              type="button"
+              disabled={scanningHighlights}
+              onClick={() => void handleSmartMashupAllAssets()}
+              className="tactile-press flex items-center gap-1.5 rounded-xl bg-[#7959F5] px-3 py-1.5 text-[12px] font-semibold text-white disabled:opacity-50"
+              title="按 FFmpeg 自然镜切点 + VLM 视觉评分自动交错混剪所有资产到 V1"
+            >
+              {scanningHighlights ? (
+                <LoaderCircle className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Sparkles className="h-3.5 w-3.5" />
+              )}
+              全库自然镜混剪
+            </button>
+          )}
+          {ctx.onOpenBrowserUrl && (
+            <button
+              type="button"
+              onClick={() => ctx.onOpenBrowserUrl?.("https://www.sakugabooru.com/post?tags=clannad", "下载无字幕动画切片后一键导入云章剪辑")}
+              className="tactile-press flex items-center gap-1.5 rounded-xl bg-paper-2 px-3 py-1.5 text-[12px] font-medium text-ink hover:text-[#FF7545]"
+              title="打开内置浏览器下载无字幕动画原画切片或免费配乐"
+            >
+              <Globe className="h-3.5 w-3.5 text-[#FF7545]" />
+              内置浏览器找素材
+            </button>
+          )}
           <button
             type="button"
             onClick={() => void handleOpenLibrary()}

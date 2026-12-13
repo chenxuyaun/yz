@@ -312,7 +312,7 @@ export default function LiveDialoguePage({ initialBotId }: { initialBotId?: stri
   const [creatorFlowMounted, setCreatorFlowMounted] = useState(true);
   const [autoCutMounted, setAutoCutMounted] = useState(false);
   const [autoCutIncomingProject, setAutoCutIncomingProject] = useState<{ id: string; nonce: string } | null>(null);
-  const [autoCutIncomingVideo] = useState<{ path: string; title?: string; nonce: string } | null>(null);
+  const [autoCutIncomingVideo, setAutoCutIncomingVideo] = useState<{ path: string; title?: string; nonce: string } | null>(null);
   const [autoCutIncomingNle, setAutoCutIncomingNle] = useState<{ project: NleProjectState; nonce: string } | null>(null);
   const [studioMode, setStudioMode] = useState<"editorial" | "legacy-video">("editorial");
   const [editorialIncomingDeck, setEditorialIncomingDeck] = useState<{ id: string; nonce: string } | null>(null);
@@ -1668,7 +1668,11 @@ export default function LiveDialoguePage({ initialBotId }: { initialBotId?: stri
         )}
         {storyVideoMounted && <div className={`h-full min-h-0 min-w-0 flex-1 ${activeView === "story-video" ? "flex" : "hidden"}`}><LiveStoryVideoPage active={activeView === "story-video"} onOpenSettings={openSystemSettings} incomingStylePreset={storyStylePreset} openCheckupNonce={checkupRequestNonce} onSendToBrowser={openInBrowser} onSendToNleProject={sendProjectToNle} /></div>}
         {handrawMounted && <div className={`h-full min-h-0 min-w-0 flex-1 ${activeView === "handraw" ? "flex" : "hidden"}`}><LiveHandrawPage incomingFocus={handrawFocus} worksSyncNonce={handrawWorksSyncNonce} onOpenQuickShot={() => { setQuickShotTheme(""); setQuickShotOpen(true); }} onOpenPalette={() => setPaletteOpen(true)} onUsePromptInChat={usePromptInChat} onApplyStoryStyle={applyHandrawStyleToStory} onSendToBrowser={openInBrowser} onQueueUpdated={handleBrowserQueueUpdated} /></div>}
-        {browserMounted && <div className={`h-full min-h-0 min-w-0 flex-1 ${activeView === "browser" ? "flex" : "hidden"}`}><LiveBrowserPage active={activeView === "browser"} obscured={paletteOpen || quickShotOpen || drawerOpen || Boolean(previewPath)} incomingHandoff={browserHandoff} queueSyncNonce={browserQueueSyncNonce} onSendSummaryToChat={(summary) => {
+        {browserMounted && <div className={`h-full min-h-0 min-w-0 flex-1 ${activeView === "browser" ? "flex" : "hidden"}`}><LiveBrowserPage active={activeView === "browser"} obscured={paletteOpen || quickShotOpen || drawerOpen || Boolean(previewPath)} incomingHandoff={browserHandoff} queueSyncNonce={browserQueueSyncNonce} onImportMediaToVideoOs={(filePath, fileName) => {
+          setAutoCutMounted(true);
+          setAutoCutIncomingVideo({ path: filePath, title: fileName, nonce: crypto.randomUUID() });
+          void changeView("autocut");
+        }} onSendSummaryToChat={(summary) => {
           setCreatorFlowMounted(true);
           setCreatorIncomingTopic({
             topicId: `browser-${Date.now()}`,

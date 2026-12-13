@@ -1366,14 +1366,27 @@ export function VideoOsTimelineAudioView({
                   <Music2 className="h-3.5 w-3.5 text-[#7959F5]" />
                   本地导入 & 极简合成音效
                 </span>
-                <button
-                  type="button"
-                  onClick={() => void handleImportExternalBgm()}
-                  className="tactile-press inline-flex items-center gap-1 rounded-lg bg-[#FFF4EE] px-2 py-1 text-[11px] font-medium text-[#D95525]"
-                >
-                  <FileAudio className="h-3 w-3" />
-                  导入 MP3/WAV 配乐
-                </button>
+                <div className="flex items-center gap-1.5">
+                  {ctx.onOpenBrowserUrl && (
+                    <button
+                      type="button"
+                      onClick={() => ctx.onOpenBrowserUrl?.("https://mixkit.co/free-stock-music/instrument/piano/", "下载 Mixkit / DOVA 免费配乐并一键导入 A2")}
+                      className="tactile-press inline-flex items-center gap-1 rounded-lg bg-paper-2 px-2 py-1 text-[11px] font-medium text-ink-2 hover:text-[#FF7545]"
+                      title="在云章内置浏览器中打开 Mixkit / DOVA 下载免费 MP3"
+                    >
+                      <Globe className="h-3 w-3 text-[#FF7545]" />
+                      去浏览器下歌
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => void handleImportExternalBgm()}
+                    className="tactile-press inline-flex items-center gap-1 rounded-lg bg-[#FFF4EE] px-2 py-1 text-[11px] font-medium text-[#D95525]"
+                  >
+                    <FileAudio className="h-3 w-3" />
+                    导入 MP3/WAV 配乐
+                  </button>
+                </div>
               </div>
               <div className="grid grid-cols-2 gap-1.5">
                 {BGM_PRESETS.map((p) => (

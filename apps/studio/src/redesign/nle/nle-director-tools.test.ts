@@ -131,4 +131,33 @@ describe("nle-director-tools ReAct & deterministic ripple editing", () => {
     expect(res.nextState.overlayTrack).toHaveLength(1);
     expect(res.nextState.overlayTrack[0].text).toBe("巅峰对决");
   });
+
+  it("routes smart mashup and beat-sync prompts cleanly through beat_sync_mashup fallback", async () => {
+    const st = createEmptyNleProject("智能混剪导演路由测试");
+    st.videoTrack = [makeClip({ id: "v1", label: "主片段", sourceStart: 0, sourceEnd: 8, sourceDuration: 8 })];
+    st.bgmTrack = [
+      {
+        id: "b1",
+        sourcePath: "D:/piano.mp3",
+        label: "piano",
+        timelineStart: 0,
+        sourceStart: 0,
+        sourceEnd: 8,
+        sourceDuration: 8,
+        volume: 0.6,
+        fadeIn: 0.2,
+        fadeOut: 0.4,
+        duckOnSpeech: false,
+        waveformPeaks: Array.from({ length: 48 }, (_, i) => (i > 0 && i % 10 === 0 ? 0.94 : 0.18)),
+      },
+    ];
+    const res = await runAiDirectorTurn({
+      userPrompt: "按自然镜边界与音乐起伏智能混剪全片",
+      state: st,
+      deps: { customLlm: async () => null },
+    });
+    expect(res.usedFallback).toBe(true);
+    expect(res.impacts.some((i) => i.tool === "beat_sync_mashup")).toBe(true);
+    expect(res.nextState.videoTrack.length).toBeGreaterThanOrEqual(2);
+  });
 });
