@@ -47,6 +47,7 @@ import {
 import { isTauriEnv, saiosAssetUrl } from "../../saios/saios-api";
 import {
   composeSmartMashupFromShots,
+  computeEnergyArcSegments,
   detectBeatTimestampsFromPeaks,
   snapV1AndOverlaysToBeats,
 } from "../nle/nle-beat-sync";
@@ -122,6 +123,16 @@ export function VideoOsTimelineAudioView({
   const { state, shotIndex, currentTime, playing } = ctx;
   const { slots, totalDurationSec } = computeV1TimelineLayout(state.videoTrack);
   const activeClip = state.videoTrack[shotIndex] ?? state.videoTrack[0] ?? null;
+
+  const leadAudioClip = state.bgmTrack[0] ?? state.voiceoverTrack[0] ?? null;
+  const energyArcSegments = (() => {
+    const peaks = leadAudioClip?.waveformPeaks ?? [];
+    if (peaks.length < 4) return [];
+    const span = leadAudioClip
+      ? Math.max(1, leadAudioClip.sourceEnd - leadAudioClip.sourceStart)
+      : Math.max(4, totalDurationSec);
+    return computeEnergyArcSegments(peaks, span, 28);
+  })();
 
   const [ttsText, setTtsText] = useState(
     state.subtitleTrack.map((s) => s.text).join("。") ||
@@ -1569,6 +1580,59 @@ export function VideoOsTimelineAudioView({
             </div>
           </section>
         </div>
+      )}
+
+      {/* 音乐能量热力节奏带（Beat Energy Arc） */}
+      {energyArcSegments.length > 0 && (
+        <section className="tactile-card rounded-[16px] border border-black/6 bg-white px-4 py-2.5">
+          <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+            <div className="flex items-center gap-2 font-semibold text-ink">
+              <Music2 className="h-3.5 w-3.5 text-[#FF7545]" />
+              <span>音乐能量热力节奏带 · {leadAudioClip?.label || "主配乐"}</span>
+            </div>
+            <div className="flex items-center gap-3 text-[10.5px] text-ink-2">
+              <span className="inline-flex items-center gap-1">
+                <i className="inline-block h-2 w-2 rounded-full bg-sky-500" />
+                抒情长镜
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <i className="inline-block h-2 w-2 rounded-full bg-amber-500" />
+                中速推进
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <i className="inline-block h-2 w-2 rounded-full bg-[#FF7545]" />
+                高燃快切
+              </span>
+            </div>
+          </div>
+          <div className="flex h-5 items-end gap-1 rounded-lg bg-paper-2/80 px-1.5 py-1">
+            {energyArcSegments.map((seg, idx) => {
+              const barCls =
+                seg.level === "intense"
+                  ? "bg-[#FF7545]"
+                  : seg.level === "medium"
+                    ? "bg-amber-400"
+                    : "bg-sky-400";
+              const heightPct = Math.round(Math.max(24, seg.normalized * 100));
+              const isNearPlayhead =
+                currentTime >= seg.startSec && currentTime < seg.endSec;
+              return (
+                <button
+                  key={`${seg.startSec}-${idx}`}
+                  type="button"
+                  onClick={() => ctx.onSeekTo(seg.startSec)}
+                  title={`${seg.startSec.toFixed(1)}s–${seg.endSec.toFixed(1)}s · ${
+                    seg.level === "intense" ? "高燃" : seg.level === "medium" ? "中速" : "抒情"
+                  }`}
+                  className={`flex-1 rounded-xs transition-transform hover:scale-y-110 ${barCls} ${
+                    isNearPlayhead ? "ring-1 ring-[#17191D]" : "opacity-85"
+                  }`}
+                  style={{ height: `${heightPct}%` }}
+                />
+              );
+            })}
+          </div>
+        </section>
       )}
 
       {/* 8 轨全展开时间线 */}

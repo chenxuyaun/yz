@@ -26,6 +26,28 @@ export interface BrowserDownloadInfo {
   success: boolean;
 }
 
+export interface BrowserDownloadEntry {
+  path: string;
+  fileName: string;
+  kind: "video" | "audio" | "image" | "other" | string;
+  sizeBytes: number;
+  modifiedMs: number;
+}
+
+export interface BrowserSniffedMediaItem {
+  id: string;
+  url: string;
+  kind: "video" | "audio" | "image";
+  title: string;
+  thumbUrl?: string;
+  durationLabel?: string;
+  resolutionLabel?: string;
+  formatLabel: string;
+  sourceHost: string;
+  localPath?: string;
+  sizeBytes?: number;
+}
+
 export interface BrowserStateSnapshot {
   available: boolean;
   visible: boolean;
@@ -96,7 +118,7 @@ export interface BrowserHandoffPayload {
   goal?: string;
   autoRun?: boolean;
   sourceLabel?: string;
-  openTab?: "agent" | "queue" | "elements";
+  openTab?: "agent" | "collector" | "queue" | "elements";
   nonce: string;
 }
 

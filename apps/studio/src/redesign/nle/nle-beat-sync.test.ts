@@ -3,6 +3,7 @@ import { computeV1TimelineLayout, createEmptyNleProject, createTextOverlayClip }
 import {
   buildEnergyAwareBeatWindows,
   composeSmartMashupFromShots,
+  computeEnergyArcSegments,
   detectBeatTimestampsFromPeaks,
   resolveProjectBeatMarkers,
   snapV1AndOverlaysToBeats,
@@ -149,5 +150,63 @@ describe("nle-beat-sync 鼓点检测与多轨自动卡点", () => {
     }
     // 尽量交错不同源文件
     expect(res.nextState.videoTrack[0]!.sourcePath).not.toBe(res.nextState.videoTrack[1]!.sourcePath);
+  });
+
+  it("computeEnergyArcSegments 将波形包络切分为抒情/中速/高燃连续弧段", () => {
+    const peaks = [
+      ...Array.from({ length: 12 }, () => 0.14),
+      ...Array.from({ length: 12 }, () => 0.42),
+      ...Array.from({ length: 12 }, () => 0.92),
+    ];
+    const segs = computeEnergyArcSegments(peaks, 12.0, 12);
+    expect(segs).toHaveLength(12);
+    expect(segs[0]!.level).toBe("calm");
+    expect(segs[segs.length - 1]!.level).toBe("intense");
+    expect(segs[0]!.startSec).toBe(0);
+    expect(segs[segs.length - 1]!.endSec).toBe(12);
+  });
+
+  it("composeSmartMashupFromShots 尊重 pinnedKeys 优先占拍与 excludedKeys 剔除过滤", () => {
+    const base = createEmptyNleProject("接触表人机共驾测试");
+    const shots = [
+      {
+        sourcePath: "D:/clips/a.mp4",
+        label: "剔除坏镜头",
+        inSec: 0,
+        outSec: 3,
+        durationSec: 3,
+        score: 0.98,
+        energy: "intense" as const,
+      },
+      {
+        sourcePath: "D:/clips/b.mp4",
+        label: "手工Pin镜头",
+        inSec: 1.5,
+        outSec: 4.5,
+        durationSec: 3,
+        score: 0.55,
+        energy: "calm" as const,
+      },
+      {
+        sourcePath: "D:/clips/c.mp4",
+        label: "普通镜头",
+        inSec: 0.5,
+        outSec: 3.5,
+        durationSec: 3,
+        score: 0.62,
+        energy: "medium" as const,
+      },
+    ];
+    const peaks = Array.from({ length: 40 }, (_, i) => (i > 20 ? 0.9 : 0.25));
+    const beats = [2.0, 4.0, 6.0];
+    const res = composeSmartMashupFromShots(base, shots, beats, peaks, {
+      pinnedKeys: new Set(["D:/clips/b.mp4#1.50"]),
+      excludedKeys: new Set(["D:/clips/a.mp4#0.00"]),
+    });
+
+    const labels = res.nextState.videoTrack.map((v) => v.label);
+    expect(labels).not.toContain("剔除坏镜头");
+    expect(labels).toContain("手工Pin镜头");
+    expect(res.nextState.videoTrack[0]!.label).toBe("手工Pin镜头");
   });
 });

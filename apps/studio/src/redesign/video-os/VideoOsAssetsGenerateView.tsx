@@ -38,11 +38,16 @@ import {
   importNleMediaFile,
   pickNleMediaFiles,
   scanNleSmartCutShots,
+  type NleShotSegment,
 } from "../nle/nle-api";
 import {
   composeSmartMashupFromShots,
   detectBeatTimestampsFromPeaks,
 } from "../nle/nle-beat-sync";
+import {
+  HoverScrubThumb,
+  VideoOsShotContactSheet,
+} from "./VideoOsShotContactSheet";
 import { generateShotImageViaJobs } from "../nle/nle-auto-producer";
 import {
   appendAssetToState,
@@ -116,6 +121,12 @@ export function VideoOsAssetsGenerateView({ ctx, viewMode }: Props) {
   const [libraryLoading, setLibraryLoading] = useState(false);
   const [scanningHighlights, setScanningHighlights] = useState(false);
   const [refAssetIds, setRefAssetIds] = useState<string[]>([]);
+  const [contactSheetOpen, setContactSheetOpen] = useState(false);
+  const [contactSheetTitle, setContactSheetTitle] = useState("");
+  const [contactSheetShots, setContactSheetShots] = useState<NleShotSegment[]>([]);
+  const [contactSheetLoading, setContactSheetLoading] = useState(false);
+  const [pinnedShotKeys, setPinnedShotKeys] = useState<Set<string>>(() => new Set());
+  const [excludedShotKeys, setExcludedShotKeys] = useState<Set<string>>(() => new Set());
 
   const loadCollections = async () => {
     try {
@@ -328,6 +339,72 @@ export function VideoOsAssetsGenerateView({ ctx, viewMode }: Props) {
     }
   };
 
+  const handleOpenContactSheet = async (targetAssets: NleMediaAsset[], title: string) => {
+    const visuals = targetAssets.filter((a) => a.mediaType === "video" || a.mediaType === "image");
+    if (visuals.length === 0) {
+      ctx.onError("请先导入视频或图片素材后再拆解胶片接触表");
+      return;
+    }
+    setContactSheetTitle(title);
+    setContactSheetShots([]);
+    setPinnedShotKeys(new Set());
+    setExcludedShotKeys(new Set());
+    setContactSheetOpen(true);
+    setContactSheetLoading(true);
+    try {
+      const scan = await scanNleSmartCutShots(
+        visuals.map((a) => a.sourcePath),
+        meta.creationIntent || state.title || "日漫纯爱高光混剪",
+        true,
+      );
+      setContactSheetShots(scan.shots ?? []);
+    } catch (err) {
+      ctx.onError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setContactSheetLoading(false);
+    }
+  };
+
+  const handleCommitContactSheetMashup = async () => {
+    if (contactSheetShots.length === 0) return;
+    setScanningHighlights(true);
+    try {
+      const leadAudio = state.bgmTrack[0] ?? state.voiceoverTrack[0];
+      let peaks = leadAudio?.waveformPeaks ?? [];
+      if (leadAudio && peaks.length < 8 && isTauriEnv()) {
+        peaks = await extractNleAudioPeaks(leadAudio.sourcePath, 96).catch(() => []);
+      }
+      const audioSpan = leadAudio ? Math.max(4, leadAudio.sourceEnd - leadAudio.sourceStart) : 16;
+      const beats =
+        peaks.length >= 8
+          ? detectBeatTimestampsFromPeaks(peaks, audioSpan, { minGapSec: 0.55 }).map(
+              (b) => (leadAudio?.timelineStart ?? 0) + b,
+            )
+          : [2.4, 4.8, 7.2, 9.6, 12.0, 14.4];
+
+      const options = {
+        fastCutFlash: true,
+        pinnedKeys: pinnedShotKeys,
+        excludedKeys: excludedShotKeys,
+      };
+      const preview = composeSmartMashupFromShots(state, contactSheetShots, beats, peaks, options);
+      const count = preview.snappedClips;
+      ctx.onCommitState((prev) => {
+        const res = composeSmartMashupFromShots(prev, contactSheetShots, beats, peaks, options);
+        return res.nextState;
+      }, `接触表精选混剪 (${count} 镜)`);
+      setContactSheetOpen(false);
+      ctx.onNotify(
+        `已按接触表 Pin(${pinnedShotKeys.size})/剔除(${excludedShotKeys.size}) 偏好编排 ${count} 镜入 V1`,
+      );
+      ctx.onNavigate("timeline");
+    } catch (err) {
+      ctx.onError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setScanningHighlights(false);
+    }
+  };
+
   const handleDeleteAsset = (assetId: string) => {
     ctx.onCommitState(
       (prev) => ({
@@ -483,20 +560,37 @@ export function VideoOsAssetsGenerateView({ ctx, viewMode }: Props) {
             })}
           </div>
           {state.assets.some((a) => a.mediaType === "video" || a.mediaType === "image") && (
-            <button
-              type="button"
-              disabled={scanningHighlights}
-              onClick={() => void handleSmartMashupAllAssets()}
-              className="tactile-press flex items-center gap-1.5 rounded-xl bg-[#7959F5] px-3 py-1.5 text-[12px] font-semibold text-white disabled:opacity-50"
-              title="按 FFmpeg 自然镜切点 + VLM 视觉评分自动交错混剪所有资产到 V1"
-            >
-              {scanningHighlights ? (
-                <LoaderCircle className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <Sparkles className="h-3.5 w-3.5" />
-              )}
-              全库自然镜混剪
-            </button>
+            <>
+              <button
+                type="button"
+                disabled={scanningHighlights || contactSheetLoading}
+                onClick={() =>
+                  void handleOpenContactSheet(
+                    state.assets.filter((a) => a.mediaType === "video" || a.mediaType === "image"),
+                    state.title || "全库素材",
+                  )
+                }
+                className="tactile-press flex items-center gap-1.5 rounded-xl bg-white px-3 py-1.5 text-[12px] font-medium text-ink ring-1 ring-black/8 hover:text-[#7959F5] disabled:opacity-50"
+                title="展开自然镜胶片接触表，人工 Pin 必留或剔除片段后再智能排镜"
+              >
+                <LayoutGrid className="h-3.5 w-3.5 text-[#7959F5]" />
+                自然镜胶片拆解
+              </button>
+              <button
+                type="button"
+                disabled={scanningHighlights}
+                onClick={() => void handleSmartMashupAllAssets()}
+                className="tactile-press flex items-center gap-1.5 rounded-xl bg-[#7959F5] px-3 py-1.5 text-[12px] font-semibold text-white disabled:opacity-50"
+                title="按 FFmpeg 自然镜切点 + VLM 视觉评分自动交错混剪所有资产到 V1"
+              >
+                {scanningHighlights ? (
+                  <LoaderCircle className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Sparkles className="h-3.5 w-3.5" />
+                )}
+                全库自然镜混剪
+              </button>
+            </>
           )}
           {ctx.onOpenBrowserUrl && (
             <button
@@ -657,19 +751,14 @@ export function VideoOsAssetsGenerateView({ ctx, viewMode }: Props) {
                         selected ? "ring-[#FF7545]" : "ring-black/6"
                       }`}
                     >
-                      <div className="relative aspect-video bg-[#17191D]">
-                        {thumb ? (
-                          <img src={saiosAssetUrl(thumb)} alt={a.name} className="h-full w-full object-cover" />
-                        ) : (
-                          <div className="flex h-full items-center justify-center text-white/50">
-                            {a.mediaType === "audio" ? (
-                              <Music2 className="h-6 w-6" />
-                            ) : (
-                              <Film className="h-6 w-6" />
-                            )}
-                          </div>
-                        )}
-                        <span className="absolute left-2 top-2 rounded-full bg-black/70 px-2 py-0.5 text-[10px] text-white">
+                      <div className="relative">
+                        <HoverScrubThumb
+                          thumbs={a.thumbs}
+                          fallbackSrc={thumb}
+                          mediaType={a.mediaType}
+                          alt={a.name}
+                        />
+                        <span className="pointer-events-none absolute left-2 top-2 rounded-full bg-black/70 px-2 py-0.5 text-[10px] text-white">
                           {a.mediaType === "video" ? "视频" : a.mediaType === "image" ? "图像" : "音频"}
                         </span>
                       </div>
@@ -777,19 +866,30 @@ export function VideoOsAssetsGenerateView({ ctx, viewMode }: Props) {
                 </div>
                 <div className="mt-auto space-y-2">
                   {selectedAsset.mediaType === "video" && (
-                    <button
-                      type="button"
-                      disabled={scanningHighlights}
-                      onClick={() => void handleVisionHighlightCut(selectedAsset)}
-                      className="tactile-press flex w-full items-center justify-center gap-1.5 rounded-xl bg-[#7959F5] py-2 text-[12px] font-semibold text-white disabled:opacity-50"
-                    >
-                      {scanningHighlights ? (
-                        <LoaderCircle className="h-3.5 w-3.5 animate-spin" />
-                      ) : (
-                        <Sparkles className="h-3.5 w-3.5" />
-                      )}
-                      {scanningHighlights ? "正在视觉扫描高光镜头..." : "视觉高光智能混剪入 V1"}
-                    </button>
+                    <div className="grid grid-cols-1 gap-1.5">
+                      <button
+                        type="button"
+                        disabled={scanningHighlights}
+                        onClick={() => void handleVisionHighlightCut(selectedAsset)}
+                        className="tactile-press flex w-full items-center justify-center gap-1.5 rounded-xl bg-[#7959F5] py-2 text-[12px] font-semibold text-white disabled:opacity-50"
+                      >
+                        {scanningHighlights ? (
+                          <LoaderCircle className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Sparkles className="h-3.5 w-3.5" />
+                        )}
+                        {scanningHighlights ? "正在视觉扫描高光镜头..." : "视觉高光智能混剪入 V1"}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={contactSheetLoading}
+                        onClick={() => void handleOpenContactSheet([selectedAsset], selectedAsset.name)}
+                        className="tactile-press flex w-full items-center justify-center gap-1.5 rounded-xl bg-paper-2 py-1.5 text-[11.5px] font-medium text-ink ring-1 ring-black/6 hover:text-[#7959F5]"
+                      >
+                        <LayoutGrid className="h-3.5 w-3.5 text-[#7959F5]" />
+                        打开自然镜胶片接触表（Pin / 剔除）
+                      </button>
+                    </div>
                   )}
                   {selectedAsset.mediaType !== "audio" && (
                     <div className="grid grid-cols-2 gap-1.5">
@@ -1265,6 +1365,49 @@ export function VideoOsAssetsGenerateView({ ctx, viewMode }: Props) {
           </motion.div>
         )}
       </AnimatePresence>
+
+      <VideoOsShotContactSheet
+        open={contactSheetOpen}
+        title={contactSheetTitle}
+        shots={contactSheetShots}
+        pinnedKeys={pinnedShotKeys}
+        excludedKeys={excludedShotKeys}
+        loading={contactSheetLoading}
+        onTogglePin={(key) => {
+          setPinnedShotKeys((prev) => {
+            const next = new Set(prev);
+            if (next.has(key)) next.delete(key);
+            else next.add(key);
+            return next;
+          });
+          setExcludedShotKeys((prev) => {
+            if (!prev.has(key)) return prev;
+            const next = new Set(prev);
+            next.delete(key);
+            return next;
+          });
+        }}
+        onToggleExclude={(key) => {
+          setExcludedShotKeys((prev) => {
+            const next = new Set(prev);
+            if (next.has(key)) next.delete(key);
+            else next.add(key);
+            return next;
+          });
+          setPinnedShotKeys((prev) => {
+            if (!prev.has(key)) return prev;
+            const next = new Set(prev);
+            next.delete(key);
+            return next;
+          });
+        }}
+        onResetMarks={() => {
+          setPinnedShotKeys(new Set());
+          setExcludedShotKeys(new Set());
+        }}
+        onClose={() => setContactSheetOpen(false)}
+        onCommitMashup={() => void handleCommitContactSheetMashup()}
+      />
     </div>
   );
 }

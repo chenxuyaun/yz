@@ -37,7 +37,12 @@ import {
   listNleProjects,
   loadNleProjectById,
   saveNleProject,
+  scanNleSmartCutShots,
 } from "../nle/nle-api";
+import {
+  composeSmartMashupFromShots,
+  detectBeatTimestampsFromPeaks,
+} from "../nle/nle-beat-sync";
 import {
   applyNleSnapshot,
   appendAssetToState,
@@ -77,6 +82,11 @@ interface Props {
   active?: boolean;
   incomingProjectId?: { id: string; nonce: string } | null;
   incomingVideoPath?: { path: string; title?: string; nonce: string } | null;
+  incomingMediaBatch?: {
+    items: Array<{ path: string; name: string }>;
+    autoMashup: boolean;
+    nonce: string;
+  } | null;
   incomingNleProject?: { project: NleProjectState; nonce: string } | null;
   onProjectsChanged?: () => void;
   onOpenSettings?: () => void;
@@ -101,6 +111,7 @@ export function VideoOsWorkspace({
   active = true,
   incomingProjectId,
   incomingVideoPath,
+  incomingMediaBatch,
   incomingNleProject,
   onProjectsChanged,
   onOpenSettings,
@@ -126,7 +137,12 @@ export function VideoOsWorkspace({
 
   const lastIncomingProjectRef = useRef<string>("");
   const lastIncomingVideoRef = useRef<string>("");
+  const lastIncomingBatchRef = useRef<string>("");
   const lastIncomingNleRef = useRef<string>("");
+  const stateRef = useRef<NleProjectState>(state);
+  useEffect(() => {
+    stateRef.current = state;
+  }, [state]);
   const lastTickRef = useRef<number>(0);
   const rafRef = useRef<number>(0);
 
@@ -279,6 +295,83 @@ export function VideoOsWorkspace({
       }
     })();
   }, [commitState, incomingVideoPath]);
+
+  // 外部批量媒体送入（来自内置浏览器「视觉媒体拾取台」）
+  useEffect(() => {
+    if (!incomingMediaBatch?.items?.length) return;
+    const key = `${incomingMediaBatch.nonce}:${incomingMediaBatch.items.length}`;
+    if (lastIncomingBatchRef.current === key) return;
+    lastIncomingBatchRef.current = key;
+    void (async () => {
+      try {
+        setNotice(`正在导入浏览器拾取的 ${incomingMediaBatch.items.length} 份媒体…`);
+        const imported: Awaited<ReturnType<typeof importNleMediaFile>>[] = [];
+        for (const item of incomingMediaBatch.items) {
+          let asset = await importNleMediaFile(item.path);
+          if (asset.mediaType === "audio" && (!asset.waveformPeaks || asset.waveformPeaks.length < 8)) {
+            const peaks = await extractNleAudioPeaks(asset.sourcePath, 96).catch(() => []);
+            if (peaks.length >= 8) asset = { ...asset, waveformPeaks: peaks };
+          }
+          imported.push(asset);
+        }
+        if (imported.length === 0) return;
+
+        const audioAssets = imported.filter((a) => a.mediaType === "audio");
+        const visualAssets = imported.filter((a) => a.mediaType === "video" || a.mediaType === "image");
+
+        commitState((prev) => {
+          let next = prev;
+          for (const asset of imported) {
+            if (!next.assets.some((x) => x.sourcePath === asset.sourcePath)) {
+              next = { ...next, assets: [...next.assets, asset] };
+            }
+            if (asset.mediaType === "audio" || !incomingMediaBatch.autoMashup) {
+              next = appendAssetToState(next, asset);
+            }
+          }
+          return next;
+        }, `批量导入浏览器媒体 (${imported.length} 份)`);
+
+        if (incomingMediaBatch.autoMashup && visualAssets.length > 0) {
+          const cur = stateRef.current;
+          const scan = await scanNleSmartCutShots(
+            visualAssets.map((a) => a.sourcePath),
+            cur.videoOsMeta?.creationIntent || cur.title || "日漫纯爱高光混剪",
+            true,
+          );
+          const leadAudio = audioAssets[0] ?? cur.bgmTrack[0] ?? cur.voiceoverTrack[0];
+          const peaks = leadAudio?.waveformPeaks ?? [];
+          const leadClip =
+            leadAudio && "sourceEnd" in leadAudio && "sourceStart" in leadAudio
+              ? (leadAudio as { sourceEnd: number; sourceStart: number })
+              : null;
+          const audioSpan = leadClip
+            ? Math.max(4, leadClip.sourceEnd - leadClip.sourceStart)
+            : Math.max(6, (leadAudio as { durationSec?: number } | undefined)?.durationSec ?? 16);
+          const beats =
+            peaks.length >= 8
+              ? detectBeatTimestampsFromPeaks(peaks, audioSpan, { minGapSec: 0.55 })
+              : [2.2, 4.4, 6.6, 8.8, 11.0, 13.2];
+
+          const preview = composeSmartMashupFromShots(cur, scan.shots, beats, peaks, { fastCutFlash: true });
+          const snappedCount = preview.snappedClips;
+          commitState((prev) => {
+            const res = composeSmartMashupFromShots(prev, scan.shots, beats, peaks, { fastCutFlash: true });
+            return res.nextState;
+          }, `浏览器一键智能混剪 (${scan.shots.length} 自然镜)`);
+          setRoute("director");
+          setNotice(
+            `已导入 ${imported.length} 份媒体并识别 ${scan.shots.length} 个自然镜，智能混剪 ${snappedCount} 镜入 V1`,
+          );
+        } else {
+          setRoute(visualAssets.length > 0 ? "assets" : "audio");
+          setNotice(`已将浏览器拾取的 ${imported.length} 份媒体收进当前工程`);
+        }
+      } catch (err) {
+        setErrorMsg(err instanceof Error ? err.message : String(err));
+      }
+    })();
+  }, [commitState, incomingMediaBatch]);
 
   // 图文工坊 / 剧集工坊直接送入多轨工程
   useEffect(() => {
@@ -492,6 +585,7 @@ export function VideoOsWorkspace({
           onSendToBrowser({
             targetUrl: url || "https://mixkit.co/free-stock-music/instrument/piano/",
             goal: goal || "浏览或下载免费配乐/无字幕动画切片后一键导入云章剪辑",
+            openTab: "collector",
             sourceLabel: "AI 视频剪辑台",
           })
       : undefined,

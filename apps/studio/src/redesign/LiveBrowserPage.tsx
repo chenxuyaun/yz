@@ -34,6 +34,7 @@ import { extractAnalyticsFromPageOrPaste } from "./ops-analytics/ops-analytics-p
 import type { OpsParsePreviewItem } from "./ops-analytics/ops-analytics-types";
 import { TACTILE_SPRING } from "./utils/tactile-motion";
 import { browserApi } from "./browser/browser-api";
+import { BrowserMediaCollectorPanel } from "./browser/BrowserMediaCollectorPanel";
 import { BrowserPublishQueuePanel } from "./browser/BrowserPublishQueuePanel";
 import { DesktopControlPanel } from "./browser/DesktopControlPanel";
 import { readPublishQueue, type PublishQueueItem } from "./browser/publish-queue";
@@ -69,6 +70,7 @@ interface Props {
   queueSyncNonce?: number;
   onSendSummaryToChat?: (text: string) => void;
   onImportMediaToVideoOs?: (filePath: string, fileName: string) => void;
+  onBatchImportToVideoOs?: (items: Array<{ path: string; name: string }>, autoMashup: boolean) => void;
 }
 
 const DEFAULT_EMPTY_STATE: BrowserStateSnapshot = {
@@ -90,12 +92,13 @@ export function LiveBrowserPage({
   queueSyncNonce = 0,
   onSendSummaryToChat,
   onImportMediaToVideoOs,
+  onBatchImportToVideoOs,
 }: Props) {
   const [browserState, setBrowserState] = useState<BrowserStateSnapshot>(DEFAULT_EMPTY_STATE);
   const [capturedMediaDownload, setCapturedMediaDownload] = useState<BrowserDownloadInfo | null>(null);
   const [urlInput, setUrlInput] = useState("https://creator.xiaohongshu.com/publish/publish");
   const [bookmarks, setBookmarks] = useState<BrowserBookmark[]>(() => readBrowserBookmarks());
-  const [rightTab, setRightTab] = useState<"agent" | "desktop" | "queue" | "elements">("agent");
+  const [rightTab, setRightTab] = useState<"agent" | "collector" | "desktop" | "queue" | "elements">("agent");
   const [queuePendingCount, setQueuePendingCount] = useState<number>(
     () => readPublishQueue().filter((i) => i.status === "queued" || i.status === "awaiting_approval").length,
   );
@@ -1171,21 +1174,27 @@ export function LiveBrowserPage({
 
         {/* 右侧：AI 网页执行器 + 发版排期队列 + 元素索引（共享 layoutId 滑块） */}
         <aside className="flex w-[370px] shrink-0 flex-col border-l border-line bg-paper">
-          <div className="flex items-center gap-1 border-b border-line px-3 py-2.5">
+          <div className="flex flex-wrap items-center gap-1 border-b border-line px-2.5 py-2">
             {(
               [
                 { id: "agent", label: "AI 执行台", accent: false },
+                {
+                  id: "collector",
+                  label: "素材拾取",
+                  accent: false,
+                  title: "自动嗅探当前网页视频/配乐与已下载目录，视觉卡片试听并批量入轨",
+                },
                 {
                   id: "desktop",
                   label: "桌面接管",
                   accent: true,
                   title: "Windows 全桌面 Computer-Use（跨软件操作剪映/微信等）",
                 },
-                { id: "queue", label: `排期队列 (${queuePendingCount})`, accent: false },
+                { id: "queue", label: `排期 (${queuePendingCount})`, accent: false },
                 {
                   id: "elements",
                   label: `元素 (${snapshot?.elements.length ?? 0}${
-                    (snapshot?.axCount ?? 0) > 0 ? ` · AX+${snapshot?.axCount}` : ""
+                    (snapshot?.axCount ?? 0) > 0 ? `·AX+${snapshot?.axCount}` : ""
                   })`,
                   accent: false,
                 },
@@ -1203,7 +1212,7 @@ export function LiveBrowserPage({
                       void handleRefreshSnapshot();
                     }
                   }}
-                  className={`tactile-press relative rounded-[9px] px-2 py-1 text-[11.5px] font-medium ${
+                  className={`tactile-press relative rounded-[9px] px-2 py-1 text-[11px] font-medium ${
                     activeTab ? "text-white" : "text-ink-2 hover:bg-paper-2"
                   }`}
                 >
@@ -1564,6 +1573,21 @@ export function LiveBrowserPage({
                   ))}
                 </div>
               )}
+            </div>
+          ) : rightTab === "collector" ? (
+            <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+              <BrowserMediaCollectorPanel
+                isDesktop={isDesktop}
+                currentPageUrl={activeTab?.url || urlInput}
+                lastDownload={capturedMediaDownload ?? browserState.lastDownload ?? null}
+                onBatchImportToVideoOs={(items, autoMashup) => {
+                  if (onBatchImportToVideoOs) {
+                    onBatchImportToVideoOs(items, autoMashup);
+                  } else if (items[0]) {
+                    onImportMediaToVideoOs?.(items[0].path, items[0].name);
+                  }
+                }}
+              />
             </div>
           ) : rightTab === "desktop" ? (
             <div className="flex-1 overflow-y-auto">

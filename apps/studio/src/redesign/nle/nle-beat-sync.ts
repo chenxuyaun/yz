@@ -253,6 +253,55 @@ function remapTracksToNewV1Slots(
   return { nextVideoTrack, nextOverlays, nextSubtitles, totalDurationSec };
 }
 
+export interface EnergyArcSegment {
+  startSec: number;
+  endSec: number;
+  level: BeatEnergyLevel;
+  normalized: number;
+}
+
+/**
+ * 将音频波形包络聚合为时间线顶部「能量热力弧（Energy Arc）」分段，区分抒情(calm)/中速(medium)/高燃(intense)段落。
+ */
+export function computeEnergyArcSegments(
+  peaks: readonly number[],
+  durationSec: number,
+  segmentCount = 24,
+): EnergyArcSegment[] {
+  if (!Array.isArray(peaks) || peaks.length < 4 || !Number.isFinite(durationSec) || durationSec <= 0.3) {
+    return [];
+  }
+  const bins = Math.max(4, Math.min(48, Math.round(segmentCount), peaks.length));
+  const med = computeMedian(peaks);
+  const calmThresh = Math.max(0.22, med * 0.88);
+  const intenseThresh = Math.max(0.45, med * 1.24);
+  const segDur = durationSec / bins;
+  const segments: EnergyArcSegment[] = [];
+
+  for (let b = 0; b < bins; b++) {
+    const startIdx = Math.floor((b / bins) * peaks.length);
+    const endIdx = Math.max(startIdx + 1, Math.floor(((b + 1) / bins) * peaks.length));
+    let sum = 0;
+    let peak = 0;
+    for (let i = startIdx; i < endIdx; i++) {
+      const v = peaks[i] ?? 0;
+      sum += v;
+      if (v > peak) peak = v;
+    }
+    const avg = sum / Math.max(1, endIdx - startIdx);
+    const score = avg * 0.65 + peak * 0.35;
+    const level: BeatEnergyLevel =
+      score >= intenseThresh ? "intense" : score <= calmThresh ? "calm" : "medium";
+    segments.push({
+      startSec: ROUND2(b * segDur),
+      endSec: ROUND2((b + 1) * segDur),
+      level,
+      normalized: ROUND2(Math.min(1, Math.max(0.08, score))),
+    });
+  }
+  return segments;
+}
+
 /**
  * 基于 FFmpeg 自然镜边界与评分结果，为每个音乐能量窗口挑选不跨原片内切点的连续片段，彻底消除生硬重切与盲剪抽搐。
  */
@@ -261,7 +310,11 @@ export function composeSmartMashupFromShots(
   shots: readonly NleShotSegment[],
   beats: readonly number[],
   peaks: readonly number[] = [],
-  options?: { fastCutFlash?: boolean },
+  options?: {
+    fastCutFlash?: boolean;
+    pinnedKeys?: ReadonlySet<string>;
+    excludedKeys?: ReadonlySet<string>;
+  },
 ): { nextState: NleProjectState; snappedClips: number; snappedOverlays: number; snappedSubtitles: number } {
   const leadAudio = state.bgmTrack[0] ?? state.voiceoverTrack[0];
   const audioSpan = leadAudio
@@ -284,8 +337,14 @@ export function composeSmartMashupFromShots(
     if (!templateByPath.has(clip.sourcePath)) templateByPath.set(clip.sourcePath, clip);
   }
 
-  const healthyShots = shots.filter((s) => s.score >= 0.35 && s.outSec > s.inSec + 0.45);
-  const pool = healthyShots.length > 0 ? healthyShots : shots;
+  const keyOf = (s: Pick<NleShotSegment, "sourcePath" | "inSec">) =>
+    `${s.sourcePath}#${s.inSec.toFixed(2)}`;
+  const activeShots = options?.excludedKeys?.size
+    ? shots.filter((s) => !options.excludedKeys!.has(keyOf(s)))
+    : shots;
+  const candidateShots = activeShots.length > 0 ? activeShots : shots;
+  const healthyShots = candidateShots.filter((s) => s.score >= 0.35 && s.outSec > s.inSec + 0.45);
+  const pool = healthyShots.length > 0 ? healthyShots : candidateShots;
   const usedCounts = new Map<number, number>();
   let lastSourcePath = "";
   const nextVideoTrack: NleVideoClip[] = [];
@@ -297,11 +356,12 @@ export function composeSmartMashupFromShots(
     for (let si = 0; si < pool.length; si++) {
       const sh = pool[si]!;
       const used = usedCounts.get(si) ?? 0;
+      const pinBoost = options?.pinnedKeys?.has(keyOf(sh)) ? 2.0 : 0;
       const energyBonus = sh.energy === win.energy ? 0.42 : 0;
       const spanBonus = sh.durationSec >= win.durationSec * 0.85 ? 0.35 : -0.25;
       const repeatPenalty = used * 1.45;
       const sameFilePenalty = pool.length > 1 && sh.sourcePath === lastSourcePath ? 0.65 : 0;
-      const s = sh.score * 2.0 + energyBonus + spanBonus - repeatPenalty - sameFilePenalty;
+      const s = sh.score * 2.0 + pinBoost + energyBonus + spanBonus - repeatPenalty - sameFilePenalty;
       if (s > bestScore) {
         bestScore = s;
         bestIdx = si;

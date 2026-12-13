@@ -2548,6 +2548,278 @@ pub async fn browser_read_downloaded_file(
     })
 }
 
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BrowserDownloadEntry {
+    pub path: String,
+    pub file_name: String,
+    pub kind: String,
+    pub size_bytes: u64,
+    pub modified_ms: u64,
+}
+
+pub(crate) fn classify_media_kind(name_or_url: &str) -> &'static str {
+    let clean = name_or_url
+        .split('?')
+        .next()
+        .unwrap_or(name_or_url)
+        .trim()
+        .to_ascii_lowercase();
+    if clean.ends_with(".mp4")
+        || clean.ends_with(".mov")
+        || clean.ends_with(".mkv")
+        || clean.ends_with(".webm")
+        || clean.ends_with(".avi")
+        || clean.ends_with(".m4v")
+    {
+        "video"
+    } else if clean.ends_with(".mp3")
+        || clean.ends_with(".wav")
+        || clean.ends_with(".ogg")
+        || clean.ends_with(".m4a")
+        || clean.ends_with(".aac")
+        || clean.ends_with(".flac")
+    {
+        "audio"
+    } else if clean.ends_with(".png")
+        || clean.ends_with(".jpg")
+        || clean.ends_with(".jpeg")
+        || clean.ends_with(".webp")
+    {
+        "image"
+    } else {
+        "other"
+    }
+}
+
+fn guess_media_ext(url: &str, content_type: &str) -> &'static str {
+    let clean_url = url.split('?').next().unwrap_or(url).to_ascii_lowercase();
+    for ext in ["mp4", "webm", "mov", "mkv", "mp3", "wav", "ogg", "m4a", "aac", "png", "jpg", "webp"] {
+        if clean_url.ends_with(&format!(".{ext}")) {
+            return ext;
+        }
+    }
+    let ctype = content_type.to_ascii_lowercase();
+    if ctype.contains("video/webm") {
+        "webm"
+    } else if ctype.contains("video/") {
+        "mp4"
+    } else if ctype.contains("wav") {
+        "wav"
+    } else if ctype.contains("ogg") {
+        "ogg"
+    } else if ctype.contains("aac") || ctype.contains("audio/mp4") {
+        "m4a"
+    } else if ctype.contains("audio/") {
+        "mp3"
+    } else if ctype.contains("png") {
+        "png"
+    } else if ctype.contains("webp") {
+        "webp"
+    } else if ctype.contains("jpeg") || ctype.contains("jpg") {
+        "jpg"
+    } else {
+        "mp4"
+    }
+}
+
+fn sanitize_dl_stem(raw: &str) -> String {
+    let cleaned: String = raw
+        .trim()
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.') || ('\u{4E00}'..='\u{9FFF}').contains(&c) {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let trimmed = cleaned.trim_matches('_');
+    if trimmed.is_empty() {
+        "media".to_owned()
+    } else {
+        trimmed.chars().take(36).collect()
+    }
+}
+
+#[tauri::command]
+pub async fn browser_list_downloads(
+    app: tauri::AppHandle,
+    manager: tauri::State<'_, BrowserManager>,
+) -> Result<Vec<BrowserDownloadEntry>, String> {
+    let dl_dir = {
+        let g = manager.inner.lock().unwrap();
+        g.downloads_dir.clone()
+    };
+    let entries = tauri::async_runtime::spawn_blocking(move || -> Result<Vec<BrowserDownloadEntry>, String> {
+        if !dl_dir.is_dir() {
+            return Ok(Vec::new());
+        }
+        let mut out = Vec::new();
+        let Ok(rd) = std::fs::read_dir(&dl_dir) else {
+            return Ok(Vec::new());
+        };
+        for item in rd.flatten() {
+            let p = item.path();
+            if !p.is_file() {
+                continue;
+            }
+            let file_name = p
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("")
+                .to_owned();
+            let kind = classify_media_kind(&file_name);
+            if kind == "other" {
+                continue;
+            }
+            let Ok(meta) = item.metadata() else {
+                continue;
+            };
+            if meta.len() < 512 {
+                continue;
+            }
+            let modified_ms = meta
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_millis() as u64)
+                .unwrap_or(0);
+            out.push(BrowserDownloadEntry {
+                path: p.to_string_lossy().into_owned(),
+                file_name,
+                kind: kind.to_owned(),
+                size_bytes: meta.len(),
+                modified_ms,
+            });
+        }
+        out.sort_by(|a, b| b.modified_ms.cmp(&a.modified_ms));
+        out.truncate(40);
+        Ok(out)
+    })
+    .await
+    .map_err(|e| format!("读取浏览器下载列表线程失败：{e}"))??;
+
+    #[cfg(feature = "protocol-asset")]
+    {
+        use tauri::Manager;
+        let scope = app.asset_protocol_scope();
+        for entry in &entries {
+            let _ = scope.allow_file(Path::new(&entry.path));
+        }
+    }
+    Ok(entries)
+}
+
+#[tauri::command]
+pub async fn browser_fetch_media_to_downloads(
+    app: tauri::AppHandle,
+    manager: tauri::State<'_, BrowserManager>,
+    url: String,
+    title: Option<String>,
+    referer: Option<String>,
+) -> Result<BrowserDownloadEntry, String> {
+    let clean_url = url.trim().to_owned();
+    yz_kernel::validate_credential_url(&clean_url, false)?;
+
+    let dl_dir = {
+        let g = manager.inner.lock().unwrap();
+        g.downloads_dir.clone()
+    };
+
+    let entry = tauri::async_runtime::spawn_blocking(move || -> Result<BrowserDownloadEntry, String> {
+        use sha2::{Digest, Sha256};
+        use std::io::Read as _;
+
+        std::fs::create_dir_all(&dl_dir).map_err(|e| format!("创建浏览器下载目录失败：{e}"))?;
+        let mut hasher = Sha256::new();
+        hasher.update(clean_url.as_bytes());
+        let hash = format!("{:x}", hasher.finalize());
+        let short_hash = &hash[..10];
+        let stem = sanitize_dl_stem(title.as_deref().unwrap_or("web-media"));
+
+        // 复用已缓存的同名同 URL 媒体，避免重复拉取
+        if let Ok(rd) = std::fs::read_dir(&dl_dir) {
+            let prefix = format!("grab-{short_hash}-");
+            for item in rd.flatten() {
+                let p = item.path();
+                if p.is_file() {
+                    if let Some(name) = p.file_name().and_then(|n| n.to_str()) {
+                        if name.starts_with(&prefix) {
+                            if let Ok(meta) = item.metadata() {
+                                if meta.len() >= 1024 {
+                                    let modified_ms = meta
+                                        .modified()
+                                        .ok()
+                                        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                                        .map(|d| d.as_millis() as u64)
+                                        .unwrap_or(0);
+                                    return Ok(BrowserDownloadEntry {
+                                        path: p.to_string_lossy().into_owned(),
+                                        file_name: name.to_owned(),
+                                        kind: classify_media_kind(name).to_owned(),
+                                        size_bytes: meta.len(),
+                                        modified_ms,
+                                    });
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        let mut req = ureq::get(&clean_url)
+            .set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) YunCaiStudio/0.1")
+            .timeout(std::time::Duration::from_secs(45));
+        if let Some(ref_url) = referer.as_deref().map(str::trim).filter(|s| s.starts_with("http")) {
+            req = req.set("Referer", ref_url);
+        }
+        let resp = req.call().map_err(|e| format!("拉取网页媒体失败：{e}"))?;
+        let ctype = resp.header("Content-Type").unwrap_or("").to_owned();
+        let ext = guess_media_ext(&clean_url, &ctype);
+
+        const MAX_MEDIA_BYTES: usize = 48 * 1024 * 1024;
+        let mut buf = Vec::new();
+        let mut reader = resp.into_reader().take((MAX_MEDIA_BYTES + 1) as u64);
+        reader
+            .read_to_end(&mut buf)
+            .map_err(|e| format!("读取媒体字节流失败：{e}"))?;
+        if buf.len() > MAX_MEDIA_BYTES {
+            return Err("该媒体文件超过 48MB 上限，建议在网页中直接点击下载后从「已下载」区导入".to_owned());
+        }
+        if buf.len() < 1024 {
+            return Err("抓到的媒体内容过小或为受保护页面，请在页面点原下载按钮后再导入".to_owned());
+        }
+
+        let file_name = format!("grab-{short_hash}-{stem}.{ext}");
+        let out_path = dl_dir.join(&file_name);
+        std::fs::write(&out_path, &buf).map_err(|e| format!("保存抓获媒体失败：{e}"))?;
+        let modified_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0);
+
+        Ok(BrowserDownloadEntry {
+            path: out_path.to_string_lossy().into_owned(),
+            file_name: file_name.clone(),
+            kind: classify_media_kind(&file_name).to_owned(),
+            size_bytes: buf.len() as u64,
+            modified_ms,
+        })
+    })
+    .await
+    .map_err(|e| format!("网页媒体抓取线程失败：{e}"))??;
+
+    #[cfg(feature = "protocol-asset")]
+    {
+        use tauri::Manager;
+        let _ = app.asset_protocol_scope().allow_file(Path::new(&entry.path));
+    }
+    Ok(entry)
+}
+
 #[tauri::command]
 pub async fn browser_parse_excel_base64(bytes_base64: String) -> Result<Vec<Vec<String>>, String> {
     use base64::Engine as _;
@@ -2665,5 +2937,16 @@ mod tests {
         assert!(r_type_enter.requires_approval);
         let r_type_body = classify_action_risk_with_enter("type_at", "标题框", "如何发布爆款笔记", true);
         assert!(!r_type_body.requires_approval);
+    }
+
+    #[test]
+    fn classifies_media_kinds_and_extensions() {
+        assert_eq!(classify_media_kind("https://cdn.example.com/clip.mp4?token=1"), "video");
+        assert_eq!(classify_media_kind("song-01.MP3"), "audio");
+        assert_eq!(classify_media_kind("poster.webp"), "image");
+        assert_eq!(classify_media_kind("report.xlsx"), "other");
+        assert_eq!(guess_media_ext("https://example.com/a?x=1", "audio/mpeg"), "mp3");
+        assert_eq!(guess_media_ext("https://example.com/v.webm", "application/octet-stream"), "webm");
+        assert_eq!(sanitize_dl_stem("CLANNAD / 01?"), "CLANNAD___01");
     }
 }

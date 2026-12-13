@@ -313,6 +313,11 @@ export default function LiveDialoguePage({ initialBotId }: { initialBotId?: stri
   const [autoCutMounted, setAutoCutMounted] = useState(false);
   const [autoCutIncomingProject, setAutoCutIncomingProject] = useState<{ id: string; nonce: string } | null>(null);
   const [autoCutIncomingVideo, setAutoCutIncomingVideo] = useState<{ path: string; title?: string; nonce: string } | null>(null);
+  const [autoCutIncomingBatch, setAutoCutIncomingBatch] = useState<{
+    items: Array<{ path: string; name: string }>;
+    autoMashup: boolean;
+    nonce: string;
+  } | null>(null);
   const [autoCutIncomingNle, setAutoCutIncomingNle] = useState<{ project: NleProjectState; nonce: string } | null>(null);
   const [studioMode, setStudioMode] = useState<"editorial" | "legacy-video">("editorial");
   const [editorialIncomingDeck, setEditorialIncomingDeck] = useState<{ id: string; nonce: string } | null>(null);
@@ -1659,6 +1664,7 @@ export default function LiveDialoguePage({ initialBotId }: { initialBotId?: stri
               active={activeView === "autocut"}
               incomingProjectId={autoCutIncomingProject}
               incomingVideoPath={autoCutIncomingVideo}
+              incomingMediaBatch={autoCutIncomingBatch}
               incomingNleProject={autoCutIncomingNle}
               onProjectsChanged={() => setCreatorDraftsNonce((n) => n + 1)}
               onOpenSettings={openSystemSettings}
@@ -1671,6 +1677,10 @@ export default function LiveDialoguePage({ initialBotId }: { initialBotId?: stri
         {browserMounted && <div className={`h-full min-h-0 min-w-0 flex-1 ${activeView === "browser" ? "flex" : "hidden"}`}><LiveBrowserPage active={activeView === "browser"} obscured={paletteOpen || quickShotOpen || drawerOpen || Boolean(previewPath)} incomingHandoff={browserHandoff} queueSyncNonce={browserQueueSyncNonce} onImportMediaToVideoOs={(filePath, fileName) => {
           setAutoCutMounted(true);
           setAutoCutIncomingVideo({ path: filePath, title: fileName, nonce: crypto.randomUUID() });
+          void changeView("autocut");
+        }} onBatchImportToVideoOs={(items, autoMashup) => {
+          setAutoCutMounted(true);
+          setAutoCutIncomingBatch({ items, autoMashup, nonce: crypto.randomUUID() });
           void changeView("autocut");
         }} onSendSummaryToChat={(summary) => {
           setCreatorFlowMounted(true);

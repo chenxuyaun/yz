@@ -6,6 +6,7 @@ import { isTauriEnv, saiosRpc } from "../../saios/saios-api";
 import type {
   BrowserActionRisk,
   BrowserBounds,
+  BrowserDownloadEntry,
   BrowserDownloadInfo,
   BrowserPageSnapshot,
   BrowserStateSnapshot,
@@ -191,6 +192,20 @@ export const browserApi = {
     bytesBase64: string;
     sheetRows?: string[][] | null;
   }> => saiosRpc("browser_read_downloaded_file", { path: path ?? null }),
+
+  listDownloads: (): Promise<BrowserDownloadEntry[]> =>
+    saiosRpc("browser_list_downloads"),
+
+  fetchMediaToDownloads: (params: {
+    url: string;
+    title?: string;
+    referer?: string;
+  }): Promise<BrowserDownloadEntry> =>
+    saiosRpc("browser_fetch_media_to_downloads", {
+      url: params.url,
+      title: params.title ?? null,
+      referer: params.referer ?? null,
+    }),
 
   parseExcelBase64: (bytesBase64: string): Promise<string[][]> =>
     saiosRpc("browser_parse_excel_base64", { bytesBase64 }),
