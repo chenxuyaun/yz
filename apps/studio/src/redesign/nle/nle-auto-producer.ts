@@ -12,8 +12,10 @@ import { queryJob, submitJob } from "../../lib/api-jobs";
 import type { EditorialCardPage, EditorialDeck } from "../editorial-studio/editorial-types";
 import type { StoryDetailResponse, StoryShotView } from "../story-video-api";
 import {
+  generateNleI2vClip,
   importNleMediaFile,
   narrateNleTts,
+  probeNleVideoService,
   type NleNarrateCueItem,
   type NleNarrateResponse,
 } from "./nle-api";
@@ -33,7 +35,7 @@ import type {
   NleVideoClip,
 } from "./nle-types";
 
-export type AutoProduceVisualMode = "ai_images" | "reuse_assets";
+export type AutoProduceVisualMode = "ai_images" | "ai_videos" | "reuse_assets";
 export type AutoProduceStage = "planning" | "narrating" | "imaging" | "assembling" | "done";
 
 export interface AutoProduceShotSpec {
@@ -80,6 +82,16 @@ export interface AutoProduceDeps {
   generateImage?: (
     prompt: string,
     ratio: NleRatio,
+    signal?: AbortSignal,
+    sourceImages?: string[],
+  ) => Promise<{ ok: boolean; path?: string; error?: string }>;
+  generateVideoClip?: (
+    request: {
+      prompt: string;
+      firstFramePath?: string;
+      ratio: NleRatio;
+      durationSec?: number;
+    },
     signal?: AbortSignal,
   ) => Promise<{ ok: boolean; path?: string; error?: string }>;
   importMedia?: (path: string) => Promise<NleMediaAsset>;
@@ -330,16 +342,20 @@ export async function generateShotImageViaJobs(
   prompt: string,
   ratio: NleRatio,
   signal?: AbortSignal,
+  sourceImages?: string[],
 ): Promise<{ ok: boolean; path?: string; error?: string }> {
   if (!inTauri) {
     return { ok: false, error: "AI 生图需要在桌面端运行" };
   }
   try {
+    const cleanRefs = (sourceImages ?? []).map((s) => s.trim()).filter(Boolean);
     const ids = await submitJob({
       prompt,
       ratio: mapRatioForImageJob(ratio),
-      longEdge: 1024,
+      longEdge: 1280,
       count: 1,
+      ...(cleanRefs[0] ? { sourceImage: cleanRefs[0] } : {}),
+      ...(cleanRefs.length > 0 ? { sourceImages: cleanRefs } : {}),
     });
     const jobId = ids?.[0];
     if (!jobId) {
@@ -474,8 +490,37 @@ export async function produceFullAutoNleProject(
   const narrate = deps?.narrateTts ?? narrateNleTts;
   const importMedia = deps?.importMedia ?? importNleMediaFile;
   const genImage = deps?.generateImage ?? generateShotImageViaJobs;
+  const genVideo =
+    deps?.generateVideoClip ??
+    (async (req, sig) => {
+      if (!inTauri) return { ok: false, error: "AI 视频生成需要在桌面端运行" };
+      if (sig?.aborted) return { ok: false, error: "已取消生成" };
+      try {
+        const res = await generateNleI2vClip({
+          prompt: req.prompt,
+          firstFramePath: req.firstFramePath,
+          ratio: req.ratio,
+          durationSec: req.durationSec,
+        });
+        return { ok: true, path: res.videoPath };
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err) };
+      }
+    });
   const visualMode: AutoProduceVisualMode = input.visualMode ?? "ai_images";
   const warnings: string[] = [];
+  let videoEngineReady = false;
+  if (visualMode === "ai_videos") {
+    if (deps?.generateVideoClip) {
+      videoEngineReady = true;
+    } else if (inTauri) {
+      const status = await probeNleVideoService().catch(() => null);
+      videoEngineReady = Boolean(status?.configured);
+    }
+    if (!videoEngineReady) {
+      warnings.push("未配置外部视频模型，自动退回高清关键帧 + 2×超采样运镜");
+    }
+  }
 
   if (signal?.aborted) throw new Error("已取消全自动出片");
 
@@ -548,6 +593,10 @@ export async function produceFullAutoNleProject(
 
   // Step 3: 逐镜匹配/生成视觉画面
   const reusableVisuals = (input.existingAssets ?? []).filter((a) => a.mediaType !== "audio");
+  const continuityRefs = reusableVisuals
+    .filter((a) => a.mediaType === "image")
+    .slice(0, 2)
+    .map((a) => a.sourcePath);
   const shotAssets: Array<NleMediaAsset | null> = [];
   const visualOutcomes: AutoProduceVisualOutcome[] = [];
   let reuseCursor = 0;
@@ -555,18 +604,45 @@ export async function produceFullAutoNleProject(
   for (let i = 0; i < totalShots; i++) {
     if (signal?.aborted) throw new Error("已取消全自动出片");
     const shot = plan.shots[i];
-    if (visualMode === "ai_images") {
+    if (visualMode === "ai_images" || visualMode === "ai_videos") {
       onProgress?.({
         stage: "imaging",
         current: i + 1,
         total: totalShots,
-        message: `正在为第 ${i + 1}/${totalShots} 镜生成配图：${shot.label}`,
+        message:
+          visualMode === "ai_videos" && videoEngineReady
+            ? `正在生成第 ${i + 1}/${totalShots} 镜 AI 动态视频：${shot.label}`
+            : `正在为第 ${i + 1}/${totalShots} 镜生成配图：${shot.label}`,
       });
       const fullPrompt = `${plan.visualStylePrompt}. ${shot.imagePrompt}`.trim();
-      const imgRes = await genImage(fullPrompt, targetRatio, signal);
+      const prevImgRef = shotAssets
+        .slice()
+        .reverse()
+        .find((a) => a?.mediaType === "image")?.sourcePath;
+      const refsForShot = prevImgRef ? [prevImgRef] : continuityRefs;
+      const imgRes = await genImage(fullPrompt, targetRatio, signal, refsForShot);
       if (imgRes.ok && imgRes.path) {
+        let finalPath = imgRes.path;
+        if (visualMode === "ai_videos" && videoEngineReady) {
+          const vidRes = await genVideo(
+            {
+              prompt: `${shot.label}, ${fullPrompt}`,
+              firstFramePath: imgRes.path,
+              ratio: targetRatio,
+              durationSec: 5,
+            },
+            signal,
+          );
+          if (vidRes.ok && vidRes.path) {
+            finalPath = vidRes.path;
+          } else {
+            warnings.push(
+              `镜头「${shot.label}」I2V 视频生成降级为首帧动效：${vidRes.error || "未知原因"}`,
+            );
+          }
+        }
         try {
-          const imported = await importMedia(imgRes.path);
+          const imported = await importMedia(finalPath);
           shotAssets.push(imported);
           visualOutcomes.push({
             shotId: shot.id,
@@ -576,7 +652,7 @@ export async function produceFullAutoNleProject(
           continue;
         } catch (err) {
           warnings.push(
-            `镜头「${shot.label}」生成图入库失败：${err instanceof Error ? err.message : String(err)}`,
+            `镜头「${shot.label}」生成文件入库失败：${err instanceof Error ? err.message : String(err)}`,
           );
         }
       } else {

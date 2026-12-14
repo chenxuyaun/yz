@@ -4492,6 +4492,8 @@ pub fn run() {
             nle::nle_vision_highlight_scan,
             nle::nle_smart_cut_scan,
             nle::nle_render,
+            nle::nle_probe_video_service,
+            nle::nle_generate_i2v_clip,
             nle::nle_search_music_library,
             nle::nle_download_music_track,
             editorial_fetch_article_html,

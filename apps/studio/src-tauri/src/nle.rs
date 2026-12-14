@@ -1697,15 +1697,21 @@ pub fn build_nle_filter_graph(
 
         if is_img {
             let frames = ((out_dur * fps as f64).round() as u32).max(1);
-            let fit_tag = build_clip_spatial_stage(
-                &format!("[{input_idx}:v]"),
-                idx,
-                clip,
-                width,
-                height,
-                &mut parts,
-            );
             if has_image_motion(clip) {
+                // 等比 2x 过采样空间再做 zoompan 下采样，保持目标画幅比例同时彻底消除先缩再放发糊
+                let os_scale = (3840.0_f64 / width.max(height).max(1) as f64)
+                    .min(2.0)
+                    .max(1.0);
+                let os_w = ((width as f64 * os_scale).round() as u32).max(width) & !1;
+                let os_h = ((height as f64 * os_scale).round() as u32).max(height) & !1;
+                let fit_tag = build_clip_spatial_stage(
+                    &format!("[{input_idx}:v]"),
+                    idx,
+                    clip,
+                    os_w,
+                    os_h,
+                    &mut parts,
+                );
                 let motion_filter = match clip.motion_preset.as_deref().unwrap_or("none") {
                     "zoom_in" => format!(
                         "zoompan=z='min(1.16,1+0.16*on/{frames})':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames}:s={width}x{height}:fps={fps}"
@@ -1721,11 +1727,19 @@ pub fn build_nle_filter_graph(
                     ),
                 };
                 parts.push(format!(
-                    "{fit_tag}{motion_filter}{eq_chain},setsar=1,settb=1/90000,format=yuv420p[v{idx}]"
+                    "{fit_tag}{motion_filter},unsharp=3:3:0.30:3:3:0.0{eq_chain},setsar=1,settb=1/90000,format=yuv420p[v{idx}]"
                 ));
             } else {
+                let fit_tag = build_clip_spatial_stage(
+                    &format!("[{input_idx}:v]"),
+                    idx,
+                    clip,
+                    width,
+                    height,
+                    &mut parts,
+                );
                 parts.push(format!(
-                    "{fit_tag}fps={fps}{eq_chain},setsar=1,settb=1/90000,format=yuv420p[v{idx}]"
+                    "{fit_tag}fps={fps},unsharp=3:3:0.30:3:3:0.0{eq_chain},setsar=1,settb=1/90000,format=yuv420p[v{idx}]"
                 ));
             }
             parts.push(format!(
@@ -1747,7 +1761,7 @@ pub fn build_nle_filter_graph(
                 &mut parts,
             );
             parts.push(format!(
-                "{fit_tag}fps={fps}{eq_chain},setsar=1,settb=1/90000,format=yuv420p[v{idx}]"
+                "{fit_tag}fps={fps},unsharp=3:3:0.30:3:3:0.0{eq_chain},setsar=1,settb=1/90000,format=yuv420p[v{idx}]"
             ));
             if clip_has_audio.get(idx).copied().unwrap_or(false) && clip.volume > 0.005 {
                 let vol = clip.volume.clamp(0.0, 2.0);
@@ -1909,6 +1923,22 @@ pub fn build_nle_filter_graph(
             ));
         }
         "[aout]".to_owned()
+    };
+
+    // 音频母带 EBU R128 响度归一化（确保口播、BGM、原片音频混音后响度均衡不爆音）
+    let has_real_audio = !req.bgm_clips.is_empty()
+        || !req.voiceover_clips.is_empty()
+        || clip_has_audio
+            .iter()
+            .zip(req.clips.iter())
+            .any(|(has, c)| *has && c.volume > 0.005);
+    let final_audio_label = if has_real_audio {
+        parts.push(format!(
+            "{final_audio_label}loudnorm=I=-16:TP=-1.5:LRA=11[amaster]"
+        ));
+        "[amaster]".to_owned()
+    } else {
+        final_audio_label
     };
 
     // V2 贴纸 / 画中画叠加层（置于 T1 字幕与花字 ASS 烧录下方；text 类型走 ASS 渲染不占 -i）
@@ -2163,7 +2193,7 @@ pub fn nle_render_video(
         "-preset",
         "medium",
         "-crf",
-        "20",
+        "18",
         "-pix_fmt",
         "yuv420p",
         "-vsync",
@@ -2953,6 +2983,391 @@ pub async fn nle_download_music_track(
     Ok(res)
 }
 
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NleVideoServiceStatus {
+    pub configured: bool,
+    pub provider_label: String,
+    pub protocol: String,
+    pub model: String,
+    pub mock_mode: bool,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NleGenerateI2vRequest {
+    pub prompt: String,
+    #[serde(default)]
+    pub first_frame_path: Option<String>,
+    #[serde(default)]
+    pub last_frame_path: Option<String>,
+    #[serde(default)]
+    pub ratio: Option<String>,
+    #[serde(default)]
+    pub duration_sec: Option<u32>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NleGenerateI2vResult {
+    pub video_path: String,
+    pub provider_label: String,
+    pub model: String,
+    pub protocol: String,
+    pub duration_sec: f64,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+}
+
+enum NleVideoTarget {
+    Seedance(crate::models::VideoServiceRecord),
+    SiliconFlow(crate::models::VideoServiceRecord),
+    Muse(crate::muse_video::MuseVideoConfig),
+}
+
+fn resolve_nle_video_target(root: &Path) -> Option<NleVideoTarget> {
+    use yz_story_video::providers::{
+        detect_video_protocol, DEFAULT_SILICONFLOW_WAN_I2V_MODEL, DEFAULT_VOLCENGINE_SEEDANCE_MODEL,
+        PROTOCOL_SILICONFLOW_WAN, PROTOCOL_VOLCENGINE_SEEDANCE,
+    };
+    if let Some(m) = crate::resolve_muse_video_config(root) {
+        match detect_video_protocol(&m.base_url, &m.model) {
+            Some(PROTOCOL_VOLCENGINE_SEEDANCE) => {
+                return Some(NleVideoTarget::Seedance(crate::models::VideoServiceRecord {
+                    id: m.provider_id.unwrap_or_else(|| "ark".to_owned()),
+                    label: m.label,
+                    base_url: m.base_url,
+                    model: m.model,
+                    key: m.key,
+                }));
+            }
+            Some(PROTOCOL_SILICONFLOW_WAN) => {
+                return Some(NleVideoTarget::SiliconFlow(crate::models::VideoServiceRecord {
+                    id: m.provider_id.unwrap_or_else(|| "siliconflow".to_owned()),
+                    label: m.label,
+                    base_url: m.base_url,
+                    model: m.model,
+                    key: m.key,
+                }));
+            }
+            _ => return Some(NleVideoTarget::Muse(m)),
+        }
+    }
+    if let Some(s) = crate::models::provider_by_host_with_key(
+        root,
+        "volces.com",
+        DEFAULT_VOLCENGINE_SEEDANCE_MODEL,
+    ) {
+        return Some(NleVideoTarget::Seedance(s));
+    }
+    if let Some(sf) = crate::models::provider_by_host_with_key(
+        root,
+        "siliconflow",
+        DEFAULT_SILICONFLOW_WAN_I2V_MODEL,
+    ) {
+        return Some(NleVideoTarget::SiliconFlow(sf));
+    }
+    None
+}
+
+pub fn probe_video_service_blocking(root: &Path) -> NleVideoServiceStatus {
+    use yz_story_video::providers::{
+        PROTOCOL_MUSE_VIDEO, PROTOCOL_SILICONFLOW_WAN, PROTOCOL_VOLCENGINE_SEEDANCE,
+    };
+    let mock_mode = matches!(
+        std::env::var("YZ_FORCE_MOCK").as_deref(),
+        Ok("1") | Ok("true")
+    ) || crate::provider_mode::is_mock(root);
+    match resolve_nle_video_target(root) {
+        Some(NleVideoTarget::Seedance(rec)) => NleVideoServiceStatus {
+            configured: true,
+            provider_label: rec.label,
+            protocol: PROTOCOL_VOLCENGINE_SEEDANCE.to_owned(),
+            model: rec.model,
+            mock_mode,
+        },
+        Some(NleVideoTarget::SiliconFlow(rec)) => NleVideoServiceStatus {
+            configured: true,
+            provider_label: rec.label,
+            protocol: PROTOCOL_SILICONFLOW_WAN.to_owned(),
+            model: rec.model,
+            mock_mode,
+        },
+        Some(NleVideoTarget::Muse(cfg)) => NleVideoServiceStatus {
+            configured: true,
+            provider_label: cfg.label,
+            protocol: PROTOCOL_MUSE_VIDEO.to_owned(),
+            model: cfg.model,
+            mock_mode,
+        },
+        None => NleVideoServiceStatus {
+            configured: mock_mode,
+            provider_label: if mock_mode {
+                "本地演练视频通道 (Mock H.264)".to_owned()
+            } else {
+                "未配置外部视频模型".to_owned()
+            },
+            protocol: if mock_mode { "mock" } else { "none" }.to_owned(),
+            model: if mock_mode {
+                "mock-moving-bar-h264".to_owned()
+            } else {
+                String::new()
+            },
+            mock_mode,
+        },
+    }
+}
+
+pub fn generate_i2v_clip_blocking(
+    root: &Path,
+    req: &NleGenerateI2vRequest,
+) -> Result<NleGenerateI2vResult, String> {
+    use yz_story_video::providers::{
+        download_video_verified, encode_image_file_as_data_uri, seedance_poll, seedance_submit,
+        siliconflow_poll, siliconflow_submit, SiliconFlowWanConfig, VideoGenerateRequest,
+        VideoPollOutcome, VideoReferenceInput, VolcengineSeedanceConfig, PROTOCOL_MUSE_VIDEO,
+        PROTOCOL_SILICONFLOW_WAN, PROTOCOL_VOLCENGINE_SEEDANCE,
+    };
+
+    let clean_prompt = req.prompt.trim();
+    if clean_prompt.is_empty() {
+        return Err("视频生成提示词不能为空".to_owned());
+    }
+    let ratio = req
+        .ratio
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| matches!(*s, "16:9" | "9:16" | "1:1"))
+        .unwrap_or("16:9")
+        .to_owned();
+    let duration_sec = req.duration_sec.unwrap_or(5).clamp(4, 10);
+
+    let out_dir = root.join("videos");
+    std::fs::create_dir_all(&out_dir).map_err(|e| format!("建生成视频目录失败：{e}"))?;
+    let out_mp4 = out_dir.join(format!("gen-i2v-{}.mp4", &uuid::Uuid::new_v4().simple().to_string()[..10]));
+
+    let mock_mode = matches!(
+        std::env::var("YZ_FORCE_MOCK").as_deref(),
+        Ok("1") | Ok("true")
+    ) || crate::provider_mode::is_mock(root);
+
+    if mock_mode {
+        let ffmpeg = ffmpeg_path()?;
+        let st = run_hidden_cmd(&ffmpeg)
+            .args([
+                "-y",
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc2=size=640x360:rate=24:duration=2",
+                "-c:v",
+                "libx264",
+                "-pix_fmt",
+                "yuv420p",
+                "-movflags",
+                "+faststart",
+            ])
+            .arg(&out_mp4)
+            .status()
+            .map_err(|e| format!("演练视频生成失败：{e}"))?;
+        if !st.success() || !out_mp4.is_file() {
+            return Err("演练视频生成未成功".to_owned());
+        }
+        let probe = probe_media(&out_mp4)?;
+        return Ok(NleGenerateI2vResult {
+            video_path: out_mp4.to_string_lossy().into_owned(),
+            provider_label: "本地演练视频通道 (Mock H.264)".to_owned(),
+            model: "mock-moving-bar-h264".to_owned(),
+            protocol: "mock".to_owned(),
+            duration_sec: probe.duration_sec,
+            width: probe.width,
+            height: probe.height,
+        });
+    }
+
+    let target = resolve_nle_video_target(root).ok_or_else(|| {
+        "尚未配置可用 AI 视频生成服务，请先在「系统设置 → 模型中心」配置火山方舟 Seedance、硅基流动 Wan2.2 或 Muse 视频服务。".to_owned()
+    })?;
+
+    let mut references = Vec::new();
+    let first_frame = req
+        .first_frame_path
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && Path::new(s).is_file())
+        .map(str::to_owned);
+    if let Some(ref fp) = first_frame {
+        references.push(VideoReferenceInput {
+            role: "first_frame".to_owned(),
+            image_data_uri_or_url: encode_image_file_as_data_uri(Path::new(fp))?,
+        });
+    }
+    if let Some(lp) = req
+        .last_frame_path
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && Path::new(s).is_file())
+    {
+        references.push(VideoReferenceInput {
+            role: "last_frame".to_owned(),
+            image_data_uri_or_url: encode_image_file_as_data_uri(Path::new(lp))?,
+        });
+    }
+
+    let (provider_label, model, protocol, job_id) = match &target {
+        NleVideoTarget::Seedance(rec) => {
+            let cfg = VolcengineSeedanceConfig {
+                base_url: rec.base_url.clone(),
+                api_key: rec.key.clone(),
+            };
+            let vreq = VideoGenerateRequest {
+                model: rec.model.clone(),
+                prompt: clean_prompt.to_owned(),
+                negative_prompt: Some("blurry, low quality, distorted face, static freeze, watermark, text".to_owned()),
+                ratio: ratio.clone(),
+                duration_sec,
+                generate_audio: false,
+                references,
+            };
+            let res = seedance_submit(&cfg, &vreq)?;
+            (
+                rec.label.clone(),
+                rec.model.clone(),
+                PROTOCOL_VOLCENGINE_SEEDANCE.to_owned(),
+                res.upstream_job_id,
+            )
+        }
+        NleVideoTarget::SiliconFlow(rec) => {
+            let cfg = SiliconFlowWanConfig {
+                base_url: rec.base_url.clone(),
+                api_key: rec.key.clone(),
+            };
+            let vreq = VideoGenerateRequest {
+                model: rec.model.clone(),
+                prompt: clean_prompt.to_owned(),
+                negative_prompt: Some("blurry, low quality, distorted face, static freeze, watermark, text".to_owned()),
+                ratio: ratio.clone(),
+                duration_sec,
+                generate_audio: false,
+                references,
+            };
+            let res = siliconflow_submit(&cfg, &vreq)?;
+            (
+                rec.label.clone(),
+                rec.model.clone(),
+                PROTOCOL_SILICONFLOW_WAN.to_owned(),
+                res.upstream_job_id,
+            )
+        }
+        NleVideoTarget::Muse(cfg) => {
+            let landscape = ratio != "9:16";
+            let res = crate::muse_video::submit(
+                cfg,
+                clean_prompt,
+                duration_sec,
+                landscape,
+                first_frame.as_deref().map(Path::new),
+            )?;
+            (
+                cfg.label.clone(),
+                cfg.model.clone(),
+                PROTOCOL_MUSE_VIDEO.to_owned(),
+                res.id,
+            )
+        }
+    };
+
+    let started = Instant::now();
+    let max_wait = Duration::from_secs(240);
+    let download_url = loop {
+        if started.elapsed() > max_wait {
+            return Err(format!("{provider_label} 生成超时（超过 240s），请稍后在任务列表或重试"));
+        }
+        std::thread::sleep(Duration::from_secs(2));
+        let outcome = match &target {
+            NleVideoTarget::Seedance(rec) => seedance_poll(
+                &VolcengineSeedanceConfig {
+                    base_url: rec.base_url.clone(),
+                    api_key: rec.key.clone(),
+                },
+                &job_id,
+            )?,
+            NleVideoTarget::SiliconFlow(rec) => siliconflow_poll(
+                &SiliconFlowWanConfig {
+                    base_url: rec.base_url.clone(),
+                    api_key: rec.key.clone(),
+                },
+                &job_id,
+            )?,
+            NleVideoTarget::Muse(cfg) => match crate::muse_video::poll_detailed(cfg, &out_dir, &job_id)? {
+                crate::muse_video::MusePollOutcome::Queued => VideoPollOutcome::Pending { progress: None },
+                crate::muse_video::MusePollOutcome::Running(p) => VideoPollOutcome::Running { progress: p },
+                crate::muse_video::MusePollOutcome::Succeeded { path } => VideoPollOutcome::Succeeded {
+                    download_url: format!("local://{path}"),
+                },
+                crate::muse_video::MusePollOutcome::Failed(e)
+                | crate::muse_video::MusePollOutcome::DownloadFailed { error: e, .. } => {
+                    VideoPollOutcome::Failed { error: e }
+                }
+                crate::muse_video::MusePollOutcome::Cancelled => VideoPollOutcome::Cancelled,
+            },
+        };
+        match outcome {
+            VideoPollOutcome::Pending { .. } | VideoPollOutcome::Running { .. } => continue,
+            VideoPollOutcome::Succeeded { download_url } => break download_url,
+            VideoPollOutcome::Failed { error } => return Err(format!("{provider_label} 生成失败：{error}")),
+            VideoPollOutcome::Cancelled => return Err(format!("{provider_label} 已取消生成任务")),
+        }
+    };
+
+    let final_path = if let Some(local) = download_url.strip_prefix("local://") {
+        PathBuf::from(local)
+    } else {
+        download_video_verified(&download_url, None, &out_mp4)?;
+        out_mp4
+    };
+    let probe = probe_media(&final_path)?;
+
+    Ok(NleGenerateI2vResult {
+        video_path: final_path.to_string_lossy().into_owned(),
+        provider_label,
+        model,
+        protocol,
+        duration_sec: probe.duration_sec,
+        width: probe.width,
+        height: probe.height,
+    })
+}
+
+#[tauri::command]
+pub async fn nle_probe_video_service(
+    state: tauri::State<'_, crate::AppState>,
+) -> Result<NleVideoServiceStatus, String> {
+    let root = state.data_root().to_path_buf();
+    Ok(probe_video_service_blocking(&root))
+}
+
+#[tauri::command]
+pub async fn nle_generate_i2v_clip(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, crate::AppState>,
+    request: NleGenerateI2vRequest,
+) -> Result<NleGenerateI2vResult, String> {
+    let root = state.data_root().to_path_buf();
+    let res = tauri::async_runtime::spawn_blocking(move || generate_i2v_clip_blocking(&root, &request))
+        .await
+        .map_err(|e| format!("AI 视频生成线程失败：{e}"))??;
+    #[cfg(feature = "protocol-asset")]
+    {
+        use tauri::Manager;
+        let _ = app.asset_protocol_scope().allow_file(Path::new(&res.video_path));
+    }
+    Ok(res)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3059,11 +3474,47 @@ mod tests {
         let (graph, dur, v_lbl, a_lbl) =
             build_nle_filter_graph(&req, &[true, false], 720, 1280, 30, None).expect("graph ok");
         assert!((dur - 6.5).abs() < 0.01, "expected 6.5 got {dur}");
+        assert!(graph.contains("scale=1440:2560"), "expected 2x oversampled spatial stage before zoompan:\n{graph}");
+        assert!(graph.contains("unsharp=3:3:0.30"), "expected subtle sharpening:\n{graph}");
+        assert!(graph.contains("loudnorm=I=-16:TP=-1.5:LRA=11"), "expected EBU R128 loudness mastering:\n{graph}");
         assert!(graph.contains("xfade=transition=fade:duration=0.500:offset=3.500"));
         assert!(graph.contains("acrossfade=d=0.500"));
         assert!(graph.contains("sidechaincompress"));
         assert_eq!(v_lbl, "[vx1]");
-        assert_eq!(a_lbl, "[aout]");
+        assert_eq!(a_lbl, "[amaster]");
+    }
+
+    #[test]
+    fn probes_and_generates_mock_i2v_clip() {
+        let Ok(_ffmpeg) = ffmpeg_path() else {
+            return;
+        };
+        let tmp = std::env::temp_dir().join(format!("yc-nle-i2v-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&tmp).unwrap();
+        crate::provider_mode::set(&tmp, crate::provider_mode::ProviderMode::Mock).unwrap();
+
+        let status = probe_video_service_blocking(&tmp);
+        assert!(status.configured);
+        assert!(status.mock_mode);
+        assert_eq!(status.protocol, "mock");
+
+        let res = generate_i2v_clip_blocking(
+            &tmp,
+            &NleGenerateI2vRequest {
+                prompt: "雪夜樱花树下缓慢推进特写，光影柔焦".to_owned(),
+                first_frame_path: None,
+                last_frame_path: None,
+                ratio: Some("16:9".to_owned()),
+                duration_sec: Some(5),
+            },
+        )
+        .expect("mock i2v clip ok");
+        assert!(Path::new(&res.video_path).is_file());
+        assert_eq!(res.width, Some(640));
+        assert_eq!(res.height, Some(360));
+        assert!(res.duration_sec >= 1.5);
+
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 
     #[test]

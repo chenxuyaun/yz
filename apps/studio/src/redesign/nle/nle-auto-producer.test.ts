@@ -152,6 +152,44 @@ describe("nle-auto-producer", () => {
     expect(res.warnings.length).toBeGreaterThan(0);
   });
 
+  it("drives I2V video clips with previous-shot continuity references in ai_videos mode", async () => {
+    const receivedRefs: Array<string[] | undefined> = [];
+    const deps: AutoProduceDeps = {
+      llmComplete: async () => null,
+      narrateTts: async (text) => ({
+        audioPath: "C:/tmp/vo_vid.mp3",
+        durationSec: 2.5,
+        cues: [{ start: 0, end: 2.5, text }],
+        estimatedTiming: false,
+        engine: "edge-tts",
+      }),
+      generateImage: async (prompt, _ratio, _sig, sourceImages) => {
+        receivedRefs.push(sourceImages);
+        const idx = receivedRefs.length;
+        return { ok: true, path: `C:/tmp/kf_${idx}.png` };
+      },
+      generateVideoClip: async (req) => ({
+        ok: true,
+        path: `${req.firstFramePath?.replace(".png", "")}.mp4`,
+      }),
+      importMedia: async (p) =>
+        p.endsWith(".mp4")
+          ? makeMockAsset({ sourcePath: p, mediaType: "video", durationSec: 4.0 })
+          : makeMockAsset({ sourcePath: p, mediaType: "audio", durationSec: 2.5 }),
+    };
+
+    const res = await produceFullAutoNleProject(
+      { topicOrScript: "雪夜重逢第一镜。樱花坡道第二镜。夏末约定第三镜。", visualMode: "ai_videos" },
+      undefined,
+      undefined,
+      deps,
+    );
+
+    expect(res.project.videoTrack.length).toBeGreaterThanOrEqual(3);
+    expect(res.project.videoTrack.every((v) => v.mediaType === "video")).toBe(true);
+    expect(receivedRefs).toHaveLength(3);
+  });
+
   it("converts EditorialDeck PNGs into a 9:16 contain multitrack project locked to voiceover", async () => {
     const deck = {
       id: "deck-1",

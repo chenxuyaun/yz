@@ -35,10 +35,13 @@ import { isTauriEnv, saiosAssetUrl } from "../../saios/saios-api";
 import { listLibraryVideoFiles } from "../autocut/autocut-api";
 import {
   extractNleAudioPeaks,
+  generateNleI2vClip,
   importNleMediaFile,
   pickNleMediaFiles,
+  probeNleVideoService,
   scanNleSmartCutShots,
   type NleShotSegment,
+  type NleVideoServiceStatus,
 } from "../nle/nle-api";
 import {
   composeSmartMashupFromShots,
@@ -127,6 +130,7 @@ export function VideoOsAssetsGenerateView({ ctx, viewMode }: Props) {
   const [contactSheetLoading, setContactSheetLoading] = useState(false);
   const [pinnedShotKeys, setPinnedShotKeys] = useState<Set<string>>(() => new Set());
   const [excludedShotKeys, setExcludedShotKeys] = useState<Set<string>>(() => new Set());
+  const [videoStatus, setVideoStatus] = useState<NleVideoServiceStatus | null>(null);
 
   const loadCollections = async () => {
     try {
@@ -151,6 +155,19 @@ export function VideoOsAssetsGenerateView({ ctx, viewMode }: Props) {
       cancelled = true;
     };
   }, []);
+
+  useEffect(() => {
+    if (!isTauriEnv()) return;
+    let cancelled = false;
+    void probeNleVideoService()
+      .then((st) => {
+        if (!cancelled) setVideoStatus(st);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [viewMode]);
 
   const syncStructuredPrompt = (nextFields: typeof structFields) => {
     setStructFields(nextFields);
@@ -441,25 +458,75 @@ export function VideoOsAssetsGenerateView({ ctx, viewMode }: Props) {
     if (!genPrompt.trim() || generating) return;
     setGenerating(true);
     try {
-      const refNotes = state.assets
-        .filter((a) => refAssetIds.includes(a.id))
+      const refImageAssets = state.assets.filter(
+        (a) => refAssetIds.includes(a.id) && a.mediaType !== "audio",
+      );
+      const refImagePaths = refImageAssets
+        .filter((a) => a.mediaType === "image")
+        .map((a) => a.sourcePath);
+      const refNotes = refImageAssets
         .map((a) => a.name.replace(/\.[^.]+$/, ""))
         .join(", ");
-      const fullPrompt = `${genStyle}, ${genFraming}, ${genLens} lens, ${refNotes ? `reference: ${refNotes}, ` : ""}${genPrompt.trim()}, no text, no watermark`;
-      const result = await generateShotImageViaJobs(fullPrompt, state.ratio);
-      if (!result.ok || !result.path) {
-        ctx.onError(result.error || "生成任务未返回文件路径");
-        return;
+      const fullPrompt = `${genStyle}, ${genFraming}, ${genLens} lens, ${
+        refNotes ? `consistent subject (${refNotes}), ` : ""
+      }${genPrompt.trim()}, crisp detail, no text, no watermark`;
+
+      const wantsVideo = genMode === "文生视频" || genMode === "图生视频";
+      let outputPath = "";
+      let producedVideo = false;
+
+      if (wantsVideo) {
+        let firstFramePath =
+          genMode === "图生视频" ? refImagePaths[0] : undefined;
+        if (!firstFramePath) {
+          const kfRes = await generateShotImageViaJobs(
+            fullPrompt,
+            state.ratio,
+            undefined,
+            refImagePaths,
+          );
+          if (!kfRes.ok || !kfRes.path) {
+            ctx.onError(kfRes.error || "首帧生成失败，无法驱动视频生成");
+            return;
+          }
+          firstFramePath = kfRes.path;
+        }
+
+        if (videoStatus?.configured) {
+          const vidRes = await generateNleI2vClip({
+            prompt: `${genStyle}, ${genFraming}, ${genLens}, ${genPrompt.trim()}`,
+            firstFramePath,
+            ratio: state.ratio,
+            durationSec: genDuration,
+          });
+          outputPath = vidRes.videoPath;
+          producedVideo = true;
+        } else {
+          outputPath = firstFramePath;
+        }
+      } else {
+        const result = await generateShotImageViaJobs(
+          fullPrompt,
+          state.ratio,
+          undefined,
+          refImagePaths,
+        );
+        if (!result.ok || !result.path) {
+          ctx.onError(result.error || "生成任务未返回文件路径");
+          return;
+        }
+        outputPath = result.path;
       }
-      const imported = await importNleMediaFile(result.path);
+
+      const imported = await importNleMediaFile(outputPath);
       const variant: VideoOsGenVariant = {
         id: makeNleId("gen"),
         name: `${genFraming}·${genStyle}`,
         sourcePath: imported.sourcePath,
-        kind: genMode.includes("视频") ? "视频" : "图像",
-        mode: genMode,
+        kind: producedVideo ? "视频" : "图像",
+        mode: producedVideo ? `${genMode}·I2V` : genMode,
         prompt: genPrompt.trim(),
-        duration: genDuration,
+        duration: producedVideo && imported.durationSec > 0.5 ? Math.round(imported.durationSec * 10) / 10 : genDuration,
       };
       ctx.onCommitState((prev) => {
         const curMeta = ensureVideoOsMeta(prev);
@@ -474,7 +541,11 @@ export function VideoOsAssetsGenerateView({ ctx, viewMode }: Props) {
           },
         };
       }, `AI 生成分镜「${variant.name}」`);
-      ctx.onNotify("镜头已生成并保存到资产与版本变体中");
+      ctx.onNotify(
+        producedVideo
+          ? `已调用「${videoStatus?.providerLabel || "视频模型"}」生成真实动态视频并入库`
+          : "已生成高清分镜画面（支持 2× 超采样防糊运镜）并保存到资产库",
+      );
     } catch (err) {
       ctx.onError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -486,27 +557,34 @@ export function VideoOsAssetsGenerateView({ ctx, viewMode }: Props) {
     ctx.onCommitState((prev) => {
       const targetClipId = makeNleId("vclip");
       const asset = prev.assets.find((a) => a.sourcePath === variant.sourcePath);
+      const isRealVideo =
+        asset?.mediaType === "video" ||
+        /\.(mp4|mov|mkv|webm|avi|m4v)$/i.test(variant.sourcePath);
+      const clipDur = Math.max(
+        1.5,
+        isRealVideo && asset?.durationSec ? asset.durationSec : variant.duration,
+      );
       const newClip = {
         id: targetClipId,
         assetId: asset?.id ?? makeNleId("asset"),
         sourcePath: variant.sourcePath,
-        mediaType: "image" as const,
+        mediaType: (isRealVideo ? "video" : "image") as "video" | "image",
         label: variant.name,
         sourceStart: 0,
-        sourceEnd: Math.max(1.5, variant.duration),
-        sourceDuration: Math.max(1.5, variant.duration),
+        sourceEnd: clipDur,
+        sourceDuration: clipDur,
         speed: 1,
         volume: 0,
         fit: asset ? recommendedFitForAsset(prev.ratio, asset.width, asset.height) : ("blur_fill" as const),
         framing: genFraming,
         lens: genLens,
         styleNote: variant.prompt,
-        motionPreset: genMotion === "none" ? ("zoom_in" as const) : genMotion,
+        motionPreset: isRealVideo ? ("none" as const) : genMotion === "none" ? ("zoom_in" as const) : genMotion,
         colorPreset: "none" as const,
         transitionAfter: "dissolve" as const,
-        transitionDuration: 0.5,
-        hasAudio: false,
-        thumbs: asset?.thumbs?.length ? asset.thumbs : [variant.sourcePath],
+        transitionDuration: 0.45,
+        hasAudio: asset?.hasAudio ?? false,
+        thumbs: asset?.thumbs?.length ? asset.thumbs : isRealVideo ? [] : [variant.sourcePath],
       };
       return {
         ...prev,
@@ -971,8 +1049,16 @@ export function VideoOsAssetsGenerateView({ ctx, viewMode }: Props) {
                 ))}
               </div>
               {genMode.includes("视频") && (
-                <p className="mt-1.5 rounded-xl bg-amber-50 px-2.5 py-1.5 text-[11px] text-amber-800">
-                  桌面端本地通过 AI 高清关键帧 + 自动动态运镜（{genMotion}）合成入轨；如需外部视频模型请于设置中心配置。
+                <p
+                  className={`mt-1.5 rounded-xl px-2.5 py-1.5 text-[11px] ${
+                    videoStatus?.configured
+                      ? "bg-emerald-50 text-emerald-800"
+                      : "bg-amber-50 text-amber-800"
+                  }`}
+                >
+                  {videoStatus?.configured
+                    ? `✓ 已直连视频模型「${videoStatus.providerLabel} (${videoStatus.model})」，将基于首帧/参考图直接产出真实动态 MP4 视频`
+                    : `未检测到视频模型服务（请在「设置 → 模型中心」配置火山 Seedance / 硅基流动 Wan2.2 / Muse）；当前将生成高清首帧并启用 2× 超采样抗糊运镜（${genMotion}）`}
                 </p>
               )}
             </div>
@@ -1176,28 +1262,41 @@ export function VideoOsAssetsGenerateView({ ctx, viewMode }: Props) {
               </div>
             ) : (
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                {meta.generated.map((v) => (
-                  <div key={v.id} className="tactile-card overflow-hidden rounded-2xl bg-paper-2/65 ring-1 ring-black/6">
-                    <div className="relative aspect-video bg-[#17191D]">
-                      <img src={saiosAssetUrl(v.sourcePath)} alt={v.name} className="h-full w-full object-cover" />
-                      <span className="absolute left-2 top-2 rounded-full bg-black/70 px-2 py-0.5 text-[10px] text-white">
-                        {v.mode} · {v.duration}s
-                      </span>
+                {meta.generated.map((v) => {
+                  const isVid = /\.(mp4|mov|mkv|webm|avi|m4v)$/i.test(v.sourcePath);
+                  return (
+                    <div key={v.id} className="tactile-card overflow-hidden rounded-2xl bg-paper-2/65 ring-1 ring-black/6">
+                      <div className="relative aspect-video bg-[#17191D]">
+                        {isVid ? (
+                          <video
+                            src={saiosAssetUrl(v.sourcePath)}
+                            controls
+                            muted
+                            loop
+                            className="h-full w-full object-cover"
+                          />
+                        ) : (
+                          <img src={saiosAssetUrl(v.sourcePath)} alt={v.name} className="h-full w-full object-cover" />
+                        )}
+                        <span className="absolute left-2 top-2 rounded-full bg-black/70 px-2 py-0.5 text-[10px] text-white">
+                          {v.mode} · {v.duration}s
+                        </span>
+                      </div>
+                      <div className="p-3">
+                        <div className="text-[12px] font-semibold text-ink">{v.name}</div>
+                        <p className="mt-0.5 line-clamp-2 text-[11px] text-ink-3">{v.prompt}</p>
+                        <button
+                          type="button"
+                          onClick={() => attachVariantToTimeline(v)}
+                          className="tactile-press mt-2.5 flex w-full items-center justify-center gap-1 rounded-xl bg-[#17191D] py-1.5 text-[11px] font-medium text-white"
+                        >
+                          <Check className="h-3.5 w-3.5 text-[#FF7545]" />
+                          采纳并排入 V1 时间线
+                        </button>
+                      </div>
                     </div>
-                    <div className="p-3">
-                      <div className="text-[12px] font-semibold text-ink">{v.name}</div>
-                      <p className="mt-0.5 line-clamp-2 text-[11px] text-ink-3">{v.prompt}</p>
-                      <button
-                        type="button"
-                        onClick={() => attachVariantToTimeline(v)}
-                        className="tactile-press mt-2.5 flex w-full items-center justify-center gap-1 rounded-xl bg-[#17191D] py-1.5 text-[11px] font-medium text-white"
-                      >
-                        <Check className="h-3.5 w-3.5 text-[#FF7545]" />
-                        采纳并排入 V1 时间线
-                      </button>
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </section>

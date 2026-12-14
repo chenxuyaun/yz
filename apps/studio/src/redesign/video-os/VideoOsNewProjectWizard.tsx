@@ -16,6 +16,8 @@ import {
   produceFullAutoNleProject,
   type AutoProduceProgress,
 } from "../nle/nle-auto-producer";
+import { probeNleVideoService } from "../nle/nle-api";
+import { isTauriEnv } from "../../saios/saios-api";
 import { createEmptyNleProject, makeNleId } from "../nle/nle-engine";
 import type { NleProjectState, NleRatio } from "../nle/nle-types";
 import { createMaedaAnimeFlashProject } from "./video-os-presets";
@@ -43,12 +45,13 @@ export function VideoOsNewProjectWizard({ onCancel, onCreateProject, onError }: 
     setAutoProgress(null);
     try {
       if (autoProduceFull) {
+        const videoSvc = isTauriEnv() ? await probeNleVideoService().catch(() => null) : null;
         const autoRes = await produceFullAutoNleProject(
           {
             topicOrScript: `${cleanName}：${cleanIntent}`,
             ratio: draft.ratio,
             subtitlePreset: draft.projectType.includes("动漫") ? "cinema" : "douyin",
-            visualMode: "ai_images",
+            visualMode: videoSvc?.configured ? "ai_videos" : "ai_images",
           },
           (p) => setAutoProgress(p),
         );

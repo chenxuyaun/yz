@@ -143,6 +143,42 @@ export interface NleDownloadedMusicResult {
   waveformPeaks: number[];
 }
 
+export interface NleVideoServiceStatus {
+  configured: boolean;
+  providerLabel: string;
+  protocol: string;
+  model: string;
+  mockMode: boolean;
+}
+
+export interface NleGenerateI2vRequest {
+  prompt: string;
+  firstFramePath?: string;
+  lastFramePath?: string;
+  ratio?: NleRatio;
+  durationSec?: number;
+}
+
+export interface NleGenerateI2vResult {
+  videoPath: string;
+  providerLabel: string;
+  model: string;
+  protocol: string;
+  durationSec: number;
+  width?: number | null;
+  height?: number | null;
+}
+
+export async function probeNleVideoService(): Promise<NleVideoServiceStatus> {
+  return saiosRpc<NleVideoServiceStatus>("nle_probe_video_service");
+}
+
+export async function generateNleI2vClip(
+  request: NleGenerateI2vRequest,
+): Promise<NleGenerateI2vResult> {
+  return saiosRpc<NleGenerateI2vResult>("nle_generate_i2v_clip", { request });
+}
+
 export async function searchNleMusicLibrary(
   query: string,
   source: "all" | "openverse" | "archive" = "all",

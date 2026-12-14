@@ -26,7 +26,7 @@ import {
   produceFullAutoNleProject,
   type AutoProduceProgress,
 } from "../nle/nle-auto-producer";
-import { scanNleSmartCutShots } from "../nle/nle-api";
+import { probeNleVideoService, scanNleSmartCutShots } from "../nle/nle-api";
 import {
   composeSmartMashupFromShots,
   detectBeatTimestampsFromPeaks,
@@ -186,13 +186,16 @@ export function VideoOsDirectorView({
     setAutoProg(null);
     try {
       const hasRealClips = state.assets.some((a) => a.mediaType === "video");
+      const videoSvc = !hasRealClips && isTauriEnv()
+        ? await probeNleVideoService().catch(() => null)
+        : null;
       const res = await produceFullAutoNleProject(
         {
           topicOrScript: topic,
           ratio: state.ratio,
           subtitlePreset: state.subtitlePreset,
           existingAssets: state.assets,
-          visualMode: hasRealClips ? "reuse_assets" : "ai_images",
+          visualMode: hasRealClips ? "reuse_assets" : videoSvc?.configured ? "ai_videos" : "ai_images",
         },
         (p) => setAutoProg(p),
       );
