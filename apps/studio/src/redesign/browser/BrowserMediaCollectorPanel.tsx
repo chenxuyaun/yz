@@ -15,14 +15,17 @@ import {
   Play,
   Radar,
   RefreshCw,
+  Search,
   Sparkles,
   Trash2,
 } from "lucide-react";
 import { saiosAssetUrl } from "../../saios/saios-api";
+import { searchNleAnimeClips } from "../nle/nle-api";
 import { TACTILE_SPRING } from "../utils/tactile-motion";
 import { browserApi } from "./browser-api";
 import {
   BUILD_MEDIA_SNIFFER_JS,
+  animeClipsToCollectorItems,
   downloadsToCollectorItems,
   formatBytesCompact,
   parseSniffedMediaPayload,
@@ -61,6 +64,9 @@ export function BrowserMediaCollectorPanel({
   const [importing, setImporting] = useState(false);
   const [statusNote, setStatusNote] = useState("");
   const [previewId, setPreviewId] = useState<string | null>(null);
+  const [hdOnly, setHdOnly] = useState(false);
+  const [animeQuery, setAnimeQuery] = useState("clannad");
+  const [animeSearching, setAnimeSearching] = useState(false);
   const audioRef = useRef<HTMLAudioElement | null>(null);
 
   const refreshDownloads = useCallback(async () => {
@@ -131,12 +137,41 @@ export function BrowserMediaCollectorPanel({
     return combined;
   }, [downloadItems, sniffed]);
 
+  const handleSearchAnimeClips = async (overrideQ?: string) => {
+    const q = (overrideQ ?? animeQuery).trim() || "clannad";
+    if (!isDesktop || animeSearching) return;
+    setAnimeSearching(true);
+    setStatusNote("");
+    try {
+      const res = await searchNleAnimeClips(q, hdOnly ? 720 : 480, 1);
+      const converted = animeClipsToCollectorItems(res.clips);
+      setSniffed((prev) => {
+        const seen = new Set(converted.map((c) => c.url));
+        return [...converted, ...prev.filter((p) => !seen.has(p.url))];
+      });
+      setFilter("video");
+      setStatusNote(
+        converted.length > 0
+          ? `直搜「${res.effectiveTags}」命中 ${converted.length} 条干净无字幕原画动画切片（已拦截 ${res.filteredLowResCount} 条过低清）`
+          : `未找到「${q}」原画切片，可尝试英文标签如 clannad / violet_evergarden / fighting`,
+      );
+    } catch (err) {
+      setStatusNote(err instanceof Error ? err.message : String(err));
+    } finally {
+      setAnimeSearching(false);
+    }
+  };
+
   const visibleItems = useMemo(() => {
-    if (filter === "downloaded") return downloadItems;
-    if (filter === "video") return pool.filter((x) => x.kind === "video" || x.kind === "image");
-    if (filter === "audio") return pool.filter((x) => x.kind === "audio");
-    return pool;
-  }, [downloadItems, filter, pool]);
+    let base = pool;
+    if (filter === "downloaded") base = downloadItems;
+    else if (filter === "video") base = pool.filter((x) => x.kind === "video" || x.kind === "image");
+    else if (filter === "audio") base = pool.filter((x) => x.kind === "audio");
+    if (hdOnly) {
+      base = base.filter((x) => x.kind === "audio" || !x.lowQualityWarning);
+    }
+    return base;
+  }, [downloadItems, filter, hdOnly, pool]);
 
   const selectedItems = useMemo(
     () => pool.filter((x) => selectedIds.has(x.id)),
@@ -237,6 +272,46 @@ export function BrowserMediaCollectorPanel({
             title="刷新内置浏览器已下载素材"
           >
             <RefreshCw className="h-3.5 w-3.5" />
+          </button>
+        </div>
+
+        {/* Sakugabooru 高清无字幕原画直搜（≥720P） */}
+        <div className="mt-2 flex items-center gap-1.5">
+          <div className="relative flex-1">
+            <Search className="pointer-events-none absolute left-2 top-1/2 h-3 w-3 -translate-y-1/2 text-ink-3" />
+            <input
+              type="text"
+              value={animeQuery}
+              onChange={(e) => setAnimeQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  void handleSearchAnimeClips();
+                }
+              }}
+              placeholder="搜动画原画切片（如 clannad / violet_evergarden / 特写）"
+              className="tactile-input w-full rounded-lg bg-[#F4F3F0] py-1 pl-6 pr-2 text-[11px] text-ink"
+            />
+          </div>
+          <button
+            type="button"
+            disabled={!isDesktop || animeSearching}
+            onClick={() => void handleSearchAnimeClips()}
+            className="tactile-press shrink-0 rounded-lg bg-[#7959F5] px-2.5 py-1 text-[11px] font-medium text-white disabled:opacity-45"
+          >
+            {animeSearching ? "检索中…" : "直搜原画"}
+          </button>
+          <button
+            type="button"
+            onClick={() => setHdOnly((v) => !v)}
+            className={`tactile-press shrink-0 rounded-lg px-2 py-1 text-[10.5px] font-medium ring-1 ${
+              hdOnly
+                ? "bg-emerald-50 text-emerald-700 ring-emerald-500/35"
+                : "bg-white text-ink-3 ring-black/8"
+            }`}
+            title="过滤 480P 以下低清预览碎片"
+          >
+            {hdOnly ? "✓ 过滤低清" : "全部画质"}
           </button>
         </div>
 
@@ -366,9 +441,22 @@ export function BrowserMediaCollectorPanel({
                             <Film className="h-6 w-6" />
                           </div>
                         )}
-                        <span className="absolute left-2 top-2 rounded-full bg-black/65 px-2 py-0.5 text-[10px] font-medium text-white backdrop-blur-sm">
-                          {item.formatLabel}
-                          {item.resolutionLabel ? ` · ${item.resolutionLabel}` : ""}
+                        <span className="absolute left-2 top-2 flex items-center gap-1 rounded-full bg-black/70 px-2 py-0.5 text-[10px] font-medium text-white backdrop-blur-sm">
+                          <span>{item.formatLabel}</span>
+                          {item.qualityTier && (
+                            <span
+                              className={`rounded px-1 text-[9px] font-semibold ${
+                                item.lowQualityWarning
+                                  ? "bg-amber-400/90 text-black"
+                                  : item.qualityTier === "1080P" || item.qualityTier === "4K"
+                                    ? "bg-emerald-400/90 text-black"
+                                    : "bg-sky-400/90 text-black"
+                              }`}
+                            >
+                              {item.lowQualityWarning ? "⚠ 低清" : item.qualityTier}
+                            </span>
+                          )}
+                          {item.resolutionLabel && !item.qualityTier ? ` · ${item.resolutionLabel}` : ""}
                         </span>
                         {(item.durationLabel || item.sizeBytes) && (
                           <span className="absolute bottom-2 right-2 rounded-full bg-black/65 px-2 py-0.5 text-[10px] text-white backdrop-blur-sm tabular-nums-strict">

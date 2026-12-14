@@ -91,6 +91,7 @@ export function VideoOsAssetsGenerateView({ ctx, viewMode }: Props) {
   const [cat, setCat] = useState<(typeof ASSET_CATS)[number]>("全部");
   const [layoutMode, setLayoutMode] = useState<"card" | "table">("card");
   const [query, setQuery] = useState("");
+  const [hdOnly, setHdOnly] = useState(false);
   const [selectedAssetId, setSelectedAssetId] = useState<string | null>(
     state.assets[0]?.id ?? null,
   );
@@ -188,10 +189,13 @@ export function VideoOsAssetsGenerateView({ ctx, viewMode }: Props) {
       if (cat === "AI生成" && !meta.generated.some((g) => g.sourcePath === a.sourcePath)) {
         return false;
       }
+      if (hdOnly && a.mediaType !== "audio" && a.width && a.height && Math.min(a.width, a.height) < 720) {
+        return false;
+      }
       if (q && !a.name.toLowerCase().includes(q)) return false;
       return true;
     });
-  }, [cat, meta.generated, query, state.assets]);
+  }, [cat, hdOnly, meta.generated, query, state.assets]);
 
   const selectedAsset: NleMediaAsset | null =
     state.assets.find((a) => a.id === selectedAssetId) ?? filteredAssets[0] ?? null;
@@ -735,6 +739,18 @@ export function VideoOsAssetsGenerateView({ ctx, viewMode }: Props) {
                 ))}
               </div>
               <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setHdOnly((v) => !v)}
+                  className={`tactile-press rounded-full px-2.5 py-1 text-[11px] font-medium ring-1 ${
+                    hdOnly
+                      ? "bg-emerald-50 text-emerald-700 ring-emerald-500/35"
+                      : "bg-paper-2 text-ink-3 ring-black/6"
+                  }`}
+                  title="只保留短边 ≥720px 的高清画面素材"
+                >
+                  {hdOnly ? "✓ 仅看 ≥720P 高清" : "全部画质"}
+                </button>
                 <div className="relative">
                   <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-3" />
                   <input
@@ -836,8 +852,29 @@ export function VideoOsAssetsGenerateView({ ctx, viewMode }: Props) {
                           mediaType={a.mediaType}
                           alt={a.name}
                         />
-                        <span className="pointer-events-none absolute left-2 top-2 rounded-full bg-black/70 px-2 py-0.5 text-[10px] text-white">
-                          {a.mediaType === "video" ? "视频" : a.mediaType === "image" ? "图像" : "音频"}
+                        <span className="pointer-events-none absolute left-2 top-2 flex items-center gap-1 rounded-full bg-black/75 px-2 py-0.5 text-[10px] text-white">
+                          <span>{a.mediaType === "video" ? "视频" : a.mediaType === "image" ? "图像" : "音频"}</span>
+                          {a.mediaType !== "audio" && a.width && a.height ? (
+                            <span
+                              className={`rounded px-1 text-[9px] font-semibold ${
+                                Math.min(a.width, a.height) < 480
+                                  ? "bg-amber-400 text-black"
+                                  : Math.min(a.width, a.height) >= 1080
+                                    ? "bg-emerald-400 text-black"
+                                    : Math.min(a.width, a.height) >= 720
+                                      ? "bg-sky-400 text-black"
+                                      : "bg-white/25 text-white"
+                              }`}
+                            >
+                              {Math.min(a.width, a.height) < 480
+                                ? "⚠ 低清"
+                                : Math.min(a.width, a.height) >= 1080
+                                  ? "1080P+"
+                                  : Math.min(a.width, a.height) >= 720
+                                    ? "720P"
+                                    : "SD"}
+                            </span>
+                          ) : null}
                         </span>
                       </div>
                       <div className="p-2.5">

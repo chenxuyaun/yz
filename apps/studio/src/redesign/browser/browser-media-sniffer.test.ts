@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   BUILD_MEDIA_SNIFFER_JS,
+  animeClipsToCollectorItems,
   downloadsToCollectorItems,
   formatBytesCompact,
   parseSniffedMediaPayload,
@@ -95,5 +96,53 @@ describe("browser-media-sniffer 网页媒体嗅探与下载归一", () => {
     });
     expect(formatBytesCompact(items[0]!.sizeBytes)).toBe("3.0MB");
     expect(formatBytesCompact(items[1]!.sizeBytes)).toBe("512KB");
+  });
+
+  it("识别高清等级并标记 480P 以下低清警告且按分辨率排序", () => {
+    const raw = JSON.stringify({
+      host: "example.com",
+      items: [
+        {
+          url: "https://cdn.example.com/preview_clip.mp4",
+          kindHint: "video",
+          title: "Low Preview",
+          resolutionLabel: "640x360",
+        },
+        {
+          url: "https://cdn.example.com/hd_clip.mp4",
+          kindHint: "video",
+          title: "Master HD",
+          resolutionLabel: "1920x1080",
+        },
+      ],
+    });
+    const parsed = parseSniffedMediaPayload(raw);
+    expect(parsed[0]!.title).toBe("Master HD");
+    expect(parsed[0]!.qualityTier).toBe("1080P");
+    expect(parsed[0]!.lowQualityWarning).toBe(false);
+    expect(parsed[1]!.qualityTier).toBe("SD");
+    expect(parsed[1]!.lowQualityWarning).toBe(true);
+
+    const anime = animeClipsToCollectorItems([
+      {
+        id: "sb-1002",
+        title: "clannad · sakura",
+        videoUrl: "https://www.sakugabooru.com/data/hd.mp4",
+        previewUrl: "https://www.sakugabooru.com/data/preview/hd.jpg",
+        width: 1920,
+        height: 1080,
+        fileSize: 4200000,
+        fileExt: "MP4",
+        tags: ["clannad"],
+        detailUrl: "https://www.sakugabooru.com/post/show/1002",
+        qualityTier: "1080P+",
+      },
+    ]);
+    expect(anime[0]).toMatchObject({
+      qualityTier: "1080P",
+      lowQualityWarning: false,
+      resolutionLabel: "1920×1080",
+      sourceHost: "sakugabooru.com",
+    });
   });
 });

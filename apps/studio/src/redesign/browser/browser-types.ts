@@ -42,6 +42,8 @@ export interface BrowserSniffedMediaItem {
   thumbUrl?: string;
   durationLabel?: string;
   resolutionLabel?: string;
+  qualityTier?: "4K" | "1080P" | "720P" | "480P" | "SD";
+  lowQualityWarning?: boolean;
   formatLabel: string;
   sourceHost: string;
   localPath?: string;

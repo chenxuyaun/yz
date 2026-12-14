@@ -179,6 +179,38 @@ export async function generateNleI2vClip(
   return saiosRpc<NleGenerateI2vResult>("nle_generate_i2v_clip", { request });
 }
 
+export interface NleAnimeClipItem {
+  id: string;
+  title: string;
+  videoUrl: string;
+  previewUrl: string;
+  width: number;
+  height: number;
+  fileSize: number;
+  fileExt: string;
+  tags: string[];
+  detailUrl: string;
+  qualityTier: string;
+}
+
+export interface NleAnimeClipSearchResponse {
+  clips: NleAnimeClipItem[];
+  effectiveTags: string;
+  filteredLowResCount: number;
+}
+
+export async function searchNleAnimeClips(
+  query: string,
+  minHeight = 720,
+  page = 1,
+): Promise<NleAnimeClipSearchResponse> {
+  return saiosRpc<NleAnimeClipSearchResponse>("nle_search_anime_clips", {
+    query,
+    minHeight,
+    page,
+  });
+}
+
 export async function searchNleMusicLibrary(
   query: string,
   source: "all" | "openverse" | "archive" = "all",

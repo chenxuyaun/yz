@@ -28,7 +28,7 @@
         "script-src": "'self'",
         "style-src": "'self' 'unsafe-inline'",
         "img-src": "'self' asset: http://asset.localhost blob: data: https:",
-        "media-src": "'self' asset: http://asset.localhost blob: data: https://*.freesound.org https://*.jamendo.com https://archive.org https://*.archive.org https://*.openverse.org https://upload.wikimedia.org https://*.mixkit.co https://*.dova-s.jp https://cdn.pixabay.com",
+        "media-src": "'self' asset: http://asset.localhost blob: data: https://*.freesound.org https://*.jamendo.com https://archive.org https://*.archive.org https://*.openverse.org https://upload.wikimedia.org https://*.mixkit.co https://*.dova-s.jp https://cdn.pixabay.com https://www.sakugabooru.com https://sakugabooru.com",
         "font-src": "'self' data:",
         "connect-src": "'self' ipc: http://ipc.localhost"
       },

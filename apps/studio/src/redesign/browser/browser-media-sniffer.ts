@@ -2,6 +2,7 @@
  * 云章内置浏览器「视觉媒体拾取台」网页音视频嗅探脚本与卡片归一化引擎。
  * 适配 Sakugabooru、Mixkit、DOVA-SYNDROME、Pixabay 及通用 HTML5 <video>/<audio>/直链页面。
  */
+import type { NleAnimeClipItem } from "../nle/nle-api";
 import type { BrowserDownloadEntry, BrowserSniffedMediaItem } from "./browser-types";
 
 export const BUILD_MEDIA_SNIFFER_JS = `(() => {
@@ -32,18 +33,25 @@ export const BUILD_MEDIA_SNIFFER_JS = `(() => {
     if (u) push(u, "audio", titleEl?.textContent || "", "", durEl?.textContent || "", "");
   });
 
-  // 2) 原生 <video> / <audio> / <source>
+  // 2) 原生 <video> / <audio> / <source>（自动过滤 <360px 装饰动图并优先最高清源）
   document.querySelectorAll("video").forEach((v) => {
+    if (v.videoWidth > 0 && v.videoHeight > 0 && Math.min(v.videoWidth, v.videoHeight) < 360) return;
     const card = v.closest("article, [class*='card'], [class*='post'], li, div") || document.body;
     const title = v.getAttribute("title") || v.getAttribute("aria-label") || card.querySelector("h1,h2,h3,[class*='title']")?.textContent || "";
     const poster = v.getAttribute("poster") || card.querySelector("img")?.getAttribute("src") || "";
     const res = v.videoWidth && v.videoHeight ? v.videoWidth + "x" + v.videoHeight : "";
     const dur = Number.isFinite(v.duration) && v.duration > 0 ? Math.round(v.duration) + "s" : "";
-    const src = v.currentSrc || v.getAttribute("src");
-    if (src) push(src, "video", title, poster, dur, res);
+    const candidates = [];
+    if (v.currentSrc) candidates.push(v.currentSrc);
+    if (v.getAttribute("src")) candidates.push(v.getAttribute("src"));
     v.querySelectorAll("source").forEach((s) => {
-      if (s.getAttribute("src")) push(s.getAttribute("src"), "video", title, poster, dur, res);
+      if (s.getAttribute("src")) candidates.push(s.getAttribute("src"));
     });
+    candidates.sort((a, b) => {
+      const rank = (u) => /1080|2160|4k|hd|orig/i.test(u) ? 2 : /240|360|preview|sample/i.test(u) ? -1 : 0;
+      return rank(b) - rank(a);
+    });
+    if (candidates[0]) push(candidates[0], "video", title, poster, dur, res);
   });
 
   document.querySelectorAll("audio").forEach((a) => {
@@ -57,13 +65,14 @@ export const BUILD_MEDIA_SNIFFER_JS = `(() => {
     });
   });
 
-  // 3) Sakugabooru 等画廊/切片缩略列表与直链
+  // 3) Sakugabooru 等画廊/切片缩略列表与直链（自动剔除 sample/preview 低清缩略版）
   document.querySelectorAll("a[href]").forEach((a) => {
     const href = a.getAttribute("href") || "";
     const low = href.split("?")[0].toLowerCase();
     const isVid = /\\.(mp4|webm|mov|mkv|m4v)$/.test(low);
     const isAud = /\\.(mp3|wav|ogg|m4a|aac|flac)$/.test(low);
     if (!isVid && !isAud) return;
+    if (isVid && /(_preview\\.|\\/sample\\/|thumbnail|240p|360p)/i.test(low)) return;
     const card = a.closest("article, li, [class*='post'], [class*='card'], div") || a;
     const img = card.querySelector("img");
     const thumb = img?.getAttribute("src") || img?.getAttribute("data-src") || "";
@@ -111,6 +120,25 @@ function inferTitleFromUrl(url: string): string {
   }
 }
 
+function computeQualityFromResolution(resLabel?: string): {
+  qualityTier?: "4K" | "1080P" | "720P" | "480P" | "SD";
+  lowQualityWarning: boolean;
+  heightNum: number;
+} {
+  if (!resLabel) return { lowQualityWarning: false, heightNum: 0 };
+  const m = resLabel.match(/(\d{2,4})\s*[x×]\s*(\d{2,4})/i);
+  if (!m) return { lowQualityWarning: false, heightNum: 0 };
+  const w = Number(m[1]) || 0;
+  const h = Number(m[2]) || 0;
+  const minDim = Math.min(w, h);
+  if (minDim <= 0) return { lowQualityWarning: false, heightNum: 0 };
+  if (h >= 2160 || w >= 3840) return { qualityTier: "4K", lowQualityWarning: false, heightNum: h };
+  if (minDim >= 1080) return { qualityTier: "1080P", lowQualityWarning: false, heightNum: h };
+  if (minDim >= 720) return { qualityTier: "720P", lowQualityWarning: false, heightNum: h };
+  if (minDim >= 480) return { qualityTier: "480P", lowQualityWarning: false, heightNum: h };
+  return { qualityTier: "SD", lowQualityWarning: minDim < 480, heightNum: h };
+}
+
 export function parseSniffedMediaPayload(raw: unknown, fallbackHost = "web"): BrowserSniffedMediaItem[] {
   let obj: { host?: string; items?: unknown[] } | null = null;
   if (typeof raw === "string") {
@@ -125,7 +153,7 @@ export function parseSniffedMediaPayload(raw: unknown, fallbackHost = "web"): Br
   if (!obj || !Array.isArray(obj.items)) return [];
 
   const host = (obj.host || fallbackHost || "web").replace(/^www\./, "");
-  const out: BrowserSniffedMediaItem[] = [];
+  const out: Array<{ item: BrowserSniffedMediaItem; rank: number }> = [];
   const seen = new Set<string>();
 
   for (let i = 0; i < obj.items.length; i++) {
@@ -136,20 +164,53 @@ export function parseSniffedMediaPayload(raw: unknown, fallbackHost = "web"): Br
     const kind = inferKind(url, typeof row.kindHint === "string" ? row.kindHint : undefined);
     const rawTitle = typeof row.title === "string" ? row.title.trim() : "";
     const title = rawTitle || inferTitleFromUrl(url);
+    const resolutionLabel =
+      typeof row.resolutionLabel === "string" && row.resolutionLabel ? row.resolutionLabel : undefined;
+    const q = computeQualityFromResolution(resolutionLabel);
     out.push({
-      id: `sniff-${i}-${url.slice(-16)}`,
-      url,
-      kind,
-      title,
-      thumbUrl: typeof row.thumbUrl === "string" && row.thumbUrl.startsWith("http") ? row.thumbUrl : undefined,
-      durationLabel: typeof row.durationLabel === "string" && row.durationLabel ? row.durationLabel : undefined,
-      resolutionLabel:
-        typeof row.resolutionLabel === "string" && row.resolutionLabel ? row.resolutionLabel : undefined,
-      formatLabel: inferFormatLabel(url, kind),
-      sourceHost: host,
+      rank: q.heightNum,
+      item: {
+        id: `sniff-${i}-${url.slice(-16)}`,
+        url,
+        kind,
+        title,
+        thumbUrl: typeof row.thumbUrl === "string" && row.thumbUrl.startsWith("http") ? row.thumbUrl : undefined,
+        durationLabel: typeof row.durationLabel === "string" && row.durationLabel ? row.durationLabel : undefined,
+        resolutionLabel,
+        qualityTier: q.qualityTier,
+        lowQualityWarning: q.lowQualityWarning,
+        formatLabel: inferFormatLabel(url, kind),
+        sourceHost: host,
+      },
     });
   }
-  return out;
+  out.sort((a, b) => b.rank - a.rank);
+  return out.map((e) => e.item);
+}
+
+export function animeClipsToCollectorItems(clips: readonly NleAnimeClipItem[]): BrowserSniffedMediaItem[] {
+  return clips.map((c) => ({
+    id: `anime-${c.id}`,
+    url: c.videoUrl,
+    kind: "video" as const,
+    title: c.title,
+    thumbUrl: c.previewUrl || undefined,
+    resolutionLabel: `${c.width}×${c.height}`,
+    qualityTier:
+      c.qualityTier === "4K"
+        ? "4K"
+        : c.qualityTier === "1080P+"
+          ? "1080P"
+          : c.qualityTier === "720P"
+            ? "720P"
+            : c.qualityTier === "480P"
+              ? "480P"
+              : "SD",
+    lowQualityWarning: c.height > 0 && c.height < 480,
+    formatLabel: c.fileExt || "MP4",
+    sourceHost: "sakugabooru.com",
+    sizeBytes: c.fileSize > 0 ? c.fileSize : undefined,
+  }));
 }
 
 export function downloadsToCollectorItems(downloads: readonly BrowserDownloadEntry[]): BrowserSniffedMediaItem[] {
